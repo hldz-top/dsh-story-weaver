@@ -138,7 +138,7 @@ const stageInstructions: Record<StagePromptKind, readonly string[]> = {
   ],
   body: [
     'Write the complete assigned chapter as ordered scene prose, preserving scene identities and required events from its chapter outline. Make the protagonist’s goal, conflict, decisive action, cost and resulting change legible through concrete action. Honor established character knowledge, ability costs, perspective, timeline and prior applied facts. End on the chapter’s actual outcome rather than a narrator’s thesis or promise about a future chapter.',
-    'The host counts the assembled chapter after generation and every repair, excluding titles and reports. Meet the configured chapter-total range in TASK_DATA.requirements; there is no per-scene ceiling. Do not invent a successful word count or pad the story with repeated explanations. Preserve unaffected passages when the task requests a targeted repair, then return the complete required candidate for another review.',
+    'The host counts the assembled chapter after generation and every repair, excluding titles and reports. Meet the configured chapter-total range in TASK_DATA.requirements; there is no per-scene ceiling. If the assembly is short, deepen scene actions, character interiority or consequential dialogue rather than repeating narration or adding unrelated incidents. Do not invent a successful word count or pad the story with repeated explanations. Preserve unaffected passages when the task requests a targeted repair, then return the complete required candidate for another review.',
   ],
   continuity: [
     'Use only the previous applied final continuity as the state base. For the first chapter, use the host-supplied initial state. Derive the complete next state and each delta from the actual reviewed body, retaining exact quoted prose evidence. Planned chapter events are not facts and must not be merged first or counted twice.',
@@ -236,11 +236,18 @@ const REVIEW_ACTION = 'Write each issue.message as one repair step: the location
 const REVIEW_BRIEF_ONLY = 'The creative brief is the only source of requirements. A blocking completeness or obligations issue must set briefQuote to one verbatim excerpt of the creative brief that states that requirement. Do not add a scene, event, or obligation the brief does not state. A genre premise is not a demand for a scene the brief never names. Consistency, continuity, and a host-measured length finding are not a new requirement and do not use briefQuote to invent one.'
 /** Version 8. The host rejects check.summary, issue.message, and evidence.problem that contain no Han character. */
 const REVIEW_CHINESE = 'Write every check.summary, issue.message, and evidence.problem in Chinese. Do not write those fields in English.'
-const REVIEW_BY_KIND: Partial<Record<StagePromptKind, string>> = {
+/**
+ * Version-6 body-review sentence for the AI-tone check. When aiToneBlocking is on (version 5+), the host enforces
+ * blocking independently of issue severity; that must be stated explicitly instead of "as the AI-tone instruction states",
+ * which would reference the wrong (version-3) wording when both guardrail sets are active together.
+ */
+const REVIEW_BODY_AI_TONE_ADVISORY = 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues stay category style and severity advisory, as the AI-tone instruction states.'
+const REVIEW_BODY_AI_TONE_BLOCKING = 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues are category style and severity advisory; the host enforces blocking for every covered marker independently, as the AI-tone instruction states.'
+
+const REVIEW_BY_KIND_STATIC: Partial<Record<Exclude<StagePromptKind, 'body'>, string>> = {
   settings: 'Do not demand motives or world detail from a classification dimension. On a free-form character dimension, a goal that contradicts the brief or an accepted dependency is a blocking consistency issue; missing color is advisory style.',
   'book-outline': 'An arc that states want, pressure and end state is complete. A thin but present arc is an advisory style note naming the character. A contradiction with accepted settings is a blocking consistency issue.',
   'chapter-outline': 'A scene.action that names the choice, motive and cost is complete even if the wording is plain. Missing required obligations are blocking. A vague but present plan is an advisory style note naming the scene id to sharpen.',
-  body: 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues stay category style and severity advisory, as the AI-tone instruction states.',
   continuity: 'Block when a new fact or a fulfilled obligation is not supported by the reviewed body, or when the chapter drops or alters a fact it does not change. A plain summary is not a block.',
   'continuity-snapshot': 'Block a character status, unrecovered note, or used bridge that the applied body and continuity do not support. Do not ask for a narrative-state graph or a foreshadowing ledger. A compact note the prose supports is complete.',
 }
@@ -292,6 +299,12 @@ function characterReviewLines(request: StagePromptRequest): readonly string[] {
   return [CHARACTER_REVIEW]
 }
 
+/** @param aiToneBlocking - Whether the run has aiToneBlocking set; selects the correct body-review AI-tone sentence. */
+function reviewByKind(reviewedKind: StagePromptKind, aiToneBlocking: boolean | undefined): string | undefined {
+  if (reviewedKind === 'body') return aiToneBlocking === true ? REVIEW_BODY_AI_TONE_BLOCKING : REVIEW_BODY_AI_TONE_ADVISORY
+  return REVIEW_BY_KIND_STATIC[reviewedKind as Exclude<StagePromptKind, 'body'>]
+}
+
 /** @param request - The stage being prompted. @returns Version-6 sentences for that stage, or none before version 6. */
 function qualityParagraphs(request: StagePromptRequest): readonly string[] {
   if ((request.promptVersion ?? 1) < 6) return []
@@ -321,7 +334,7 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
     case 'continuity-snapshot':
       return []
     case 'review': {
-      const specific = request.reviewedKind === undefined ? undefined : REVIEW_BY_KIND[request.reviewedKind]
+      const specific = request.reviewedKind === undefined ? undefined : reviewByKind(request.reviewedKind, request.aiToneBlocking)
       return specific === undefined ? [REVIEW_ACTION] : [REVIEW_ACTION, specific]
     }
   }
@@ -341,6 +354,7 @@ const guardrails: Partial<Record<StagePromptKind, readonly string[]>> = {
     'Do not use technical or financial metaphors, such as 「这条路的气密性比我的信用评级还差。」, even where a setting or outline asks for them.',
     'Let the protagonist carry each scene with dialogue that shows the personality the accepted settings give them.',
     'Take every prop and tool from the tool or equipment list in the settings; do not introduce devices the settings do not list.',
+    'Preserve every scene identity from the chapter outline; adjust scene depth or detail to meet the chapter-total length range, but do not silently drop, merge or reorder scenes.',
   ],
   'chapter-outline': [
     'Before returning, check every pair of constraints and scene actions for order, position and count requirements that cannot all hold, and rewrite them into one consistent plan.',
