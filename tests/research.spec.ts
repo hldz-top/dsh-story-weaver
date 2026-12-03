@@ -176,6 +176,7 @@ describe.each(['json', 'sqlite'] as const)('%s research evidence', backend => {
     const artifactId = parseArtifactId('artifact_00c38d7c-50d8-4a1b-93f0-188daf5a9859')
     const sessionId = SessionId('legacy-author')
     const text = '原版创作简报。'
+    // Written by an older release, which still stored the brief digest.
     const ref = { id: artifactId, kind: 'creative-brief' as const, revision: 1, sha256: createHash('sha256').update(text).digest('hex'), chars: [...text].length, bytes: Buffer.byteLength(text) }
     const h = await useStorage(backend, { maxArtifactBytes: 100_000, maxReadChars: 64 }, testResearchLimits, async (facility, root) => {
       const legacy = await facility.open(legacyDomain)
@@ -212,7 +213,7 @@ describe.each(['json', 'sqlite'] as const)('%s research evidence', backend => {
         callId, name: 'web_search', input: { queries: ['tide cycle'] }, callSeq: 11, resultSeq: 12,
         status: failed ? 'failed' : 'succeeded', error: failed ? 'Source unavailable' : null, rejectedSources: [],
         sources: failed ? [] : [{ sourceIndex: 0, url: 'https://example.test/tides', title: null,
-          bodyStart: 0, bodyEnd: [...excerpt].length, totalChars: [...excerpt].length, sha256: createHash('sha256').update(excerpt).digest('hex'), nativeTruncated: false,
+          bodyStart: 0, bodyEnd: [...excerpt].length, totalChars: [...excerpt].length, nativeTruncated: false,
           httpStatus: null, eligibility: excerpt === '' ? 'empty' : 'usable', retention: excerpt === '' ? 'unselected' : 'selected', excerpts: excerpt === '' ? [] : [{ offset: 0, limit: [...excerpt].length, text: excerpt }] }],
       }]
       if (observed.length > 0) {
@@ -248,7 +249,7 @@ describe.each(['json', 'sqlite'] as const)('%s research evidence', backend => {
     const observed: SelectedResearchObservation = {
       callId, name: 'web_fetch', input: { url: 'https://example.test/' }, callSeq: 11, resultSeq: 12, status: 'succeeded', error: null, rejectedSources: [],
       sources: [{ sourceIndex: 0, url: 'https://example.test/', title: null, bodyStart: 0, bodyEnd: 256,
-        totalChars: 256, sha256: createHash('sha256').update('a'.repeat(256)).digest('hex'), nativeTruncated: false, httpStatus: 200, eligibility: 'usable', retention: 'selected', excerpts: [{ offset: 0, limit: 256, text: 'a'.repeat(256) }] }],
+        totalChars: 256, nativeTruncated: false, httpStatus: 200, eligibility: 'usable', retention: 'selected', excerpts: [{ offset: 0, limit: 256, text: 'a'.repeat(256) }] }],
     }
     const complete = { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('complete'), findings: [{ questionId: 'fact', callIds: [callId], selections: [{ callId, sourceIndex: 0, offset: 0, limit: 256 }], conclusion: '结'.repeat(256), adequate: true }] }
     expect((await h.service.completeSelectedResearch(actor, complete, [observed])).outcome).toBe('succeeded')

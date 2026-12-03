@@ -7,7 +7,7 @@ import * as Story from '../src/index.ts'
 import type { RunExecutionLimits, WritingRun } from '../src/run-store.ts'
 import { useWritingFixture, type WritingFixtureOptions, type WritingFixtureStage } from './support/writing-fixture.ts'
 
-const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity']
 const BLOCKING_PHRASE = 'the host itself blocks the chapter'
 const ADVISORY_PHRASE = 'AI tone is never blocking'
@@ -19,7 +19,7 @@ function lastLine(text: string | null | undefined): Record<string, unknown> {
 }
 
 describe('prompt version 5', () => {
-  it('is no longer the version new runs record', () => { expect(CURRENT_PROMPT_VERSION).toBe(15) })
+  it('is no longer the version new runs record', () => { expect(CURRENT_PROMPT_VERSION).toBe(20) })
 
   it('keeps every stage byte-identical to version 4 unless a body review has the switch on', () => {
     for (const kind of kinds) for (const reviewedKind of [undefined, ...kinds]) {
@@ -376,7 +376,7 @@ describe('resume rules', () => {
   it('(3) refuses a current-version run whose recorded value differs from the current config, in the limit-mismatch style', async () => {
     const fixture = await useWritingFixture()
     const stopped = await begin(fixture, { ...fixture.runner.limits, aiToneBlocking: false })
-    expect(stopped).toMatchObject({ promptVersion: 15, executionLimits: { aiToneBlocking: false, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
+    expect(stopped).toMatchObject({ promptVersion: 20, executionLimits: { aiToneBlocking: false, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
     const outcome = await fixture.run(exec => fixture.runner.resume(exec, stopped.id, false))
     expect(outcome).toMatchObject({ status: 'rejected', reason: { code: 'run-limits', message: expect.stringContaining('Restore the captured writing and research limits before resuming') } })
     if (outcome.status !== 'rejected') throw new Error('Resume was not refused')

@@ -128,8 +128,8 @@ export const injections: readonly Injection[] = [
     mutate: output => ({ ...output, chapters: output.chapters.slice(0, 2) }), replacement: next,
     message: /Book chapters must cover the requested count in order from chapter 1: expected chapters 1–3, got \[1, 2\]/ },
   { id: 'book-review-target', stage: 'book outline review', violation: 'cross-reference (wrong reviewed version)', chapter: 0, match: stage => isReviewOf(stage, 'book-outline'),
-    mutate: output => ({ ...output, reviewed: { ...output.reviewed, sha256: '0'.repeat(64) } }), replacement: next,
-    message: /Reviewed artifact differs from the requested candidate version: got artifact_\S+@000000000000, expected/ },
+    mutate: output => ({ ...output, reviewed: { ...output.reviewed, artifactId: output.inputRefs[0]?.artifactId ?? output.reviewed.artifactId } }), replacement: next,
+    message: /Reviewed artifact differs from the requested candidate version: got artifact_\S+, expected/ },
   // Chapter outlines
   { id: 'outline-unknown-obligation', stage: 'chapter outline', violation: 'cross-reference (unknown obligation)', chapter: 1, match: stage => isChapterStage(stage, 'chapter-outline', 1),
     mutate: output => ({ ...output, scenes: output.scenes.map((scene: Output) => ({ ...scene, obligationIds: [...scene.obligationIds, 'ghost'] })) }), replacement: next,
@@ -142,8 +142,10 @@ export const injections: readonly Injection[] = [
   { id: 'outline-review-missing-check', stage: 'chapter outline review', violation: 'missing required check', chapter: 3, match: stage => isReviewOf(stage, 'chapter-outline', 3),
     mutate: dropCheck('obligations'), replacement: next, message: /Review is missing a required check: obligations/ },
   // Bodies
+  // Version 19 parses the scene markers, so an unplanned scene id re-captures the same key once instead of advancing the
+  // candidate round; the host admission wording is the same on both channels.
   { id: 'body-scene-order', stage: 'body', violation: 'cross-reference (unplanned scene id)', chapter: 1, match: stage => isChapterStage(stage, 'body', 1),
-    mutate: output => ({ ...output, scenes: output.scenes.map((scene: Output) => ({ ...scene, sceneId: 'extra-scene' })) }), replacement: next,
+    mutate: output => ({ ...output, scenes: output.scenes.map((scene: Output) => ({ ...scene, sceneId: 'extra-scene' })) }), replacement: same,
     message: /Body must contain every planned scene in the requested order: expected \["chapter-1-scene-1"\], got \["extra-scene"\]/ },
   { id: 'body-too-short', stage: 'body', violation: 'chapter too short (business: length repair)', chapter: 2, match: stage => isChapterStage(stage, 'body', 2),
     mutate: output => ({ ...output, scenes: output.scenes.map((scene: Output) => ({ ...scene, text: [...scene.text].slice(0, 300).join('') })) }), replacement: next,

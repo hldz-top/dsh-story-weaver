@@ -1,9 +1,10 @@
 /** One streaming ctx.llm call for a stage that only reads its inputs and writes text. */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent'
 import { BlockAssembler } from '@deepseek-ai/dsh-llm'
-import type { LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import type { LlmFailure, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionId as SessionIdentity } from '@deepseek-ai/dsh-session'
 import { assertObjectJsonSchema, validateJsonSchemaValue, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import { StageExecutionError, type StageResult } from './stage-executor.ts'
@@ -15,10 +16,21 @@ declare module '@deepseek-ai/dsh-llm' {
 /** Exact text the host already read for one immutable input. */
 export interface DirectStageInput {
   readonly artifactId: string
-  readonly sha256: string
   readonly kind: string
   readonly view: 'stored' | 'prose' | 'feed'
   readonly text: string
+}
+
+/**
+ * Version-19 plain-prose channel. When present, the stored prompt is the whole user message: no HOST_INPUTS JSON and
+ * no OUTPUT_SCHEMA JSON are appended, the model is asked for Chinese prose in the request's own system message, and
+ * the raw reply is parsed by the host before the published schema validates it. Omitted keeps the JSON path byte for byte.
+ */
+export interface DirectPlainProse {
+  /** System message for this call, e.g. the Chinese prose-writer brief. */
+  readonly system: string
+  /** Turns the aggregated reply text into the published stage value; a malformed value must throw `stage-malformed`. */
+  readonly parse: (raw: string) => unknown
 }
 
 /** One prepared text stage and the inputs the host inlines for the model. */
@@ -29,6 +41,8 @@ export interface DirectStageRequest {
   readonly inputs: readonly DirectStageInput[]
   /** Persists the generation receipt before the model stream is admitted. */
   readonly onStarted: (generationId: SessionIdentity) => Promise<void>
+  /** Version-19 plain-prose channel. Omitted for every version 1–18 stage and for a version-19 patch. */
+  readonly plainProse?: DirectPlainProse
 }
 
 /** Finite limits for the single model call. An omitted model stays the parent Agent's selection. */
@@ -37,6 +51,8 @@ export interface DirectStageConfig {
   readonly stageTimeoutMs: number
   /** Explicit host provider and model for this stream. Omit to inherit the parent Agent. */
   readonly model?: { readonly provider: string; readonly model: string }
+  /** Explicit reasoning effort for this stream. Omit to inherit the parent Agent's effort. */
+  readonly reasoningEffort?: 'low' | 'high' | 'max'
 }
 
 const MALFORMED_RESPONSE_CODE = 'MALFORMED_RESPONSE'
@@ -66,6 +82,20 @@ function bounded(text: string): string {
  */
 export function directModelPrompt(prompt: string, inputs: readonly DirectStageInput[], outputSchema: object): string {
   return [prompt, `HOST_INPUTS\n\n${JSON.stringify(inputs)}`, `OUTPUT_SCHEMA\n\n${JSON.stringify(outputSchema)}`].join('\n\n')
+}
+
+/**
+ * @param raw - Aggregated assistant text.
+ * @param parse - Host parser of the plain-prose channel.
+ * @returns The parsed value, or a malformed-stage error for the existing automatic retry.
+ */
+function parsePlainProse(raw: string, parse: (text: string) => unknown): unknown {
+  try { return parse(raw) }
+  catch (cause) {
+    if (cause instanceof StageExecutionError) throw cause
+    const detail = cause instanceof Error ? cause.message : 'invalid plain-prose reply'
+    throw new StageExecutionError('stage-malformed', `Writing stage's model response could not be decoded (${MALFORMED_RESPONSE_CODE}): ${bounded(detail)}`, { cause: cause instanceof Error ? cause : undefined })
+  }
 }
 
 /** @param text - Aggregated assistant text. @returns Parsed JSON, or a malformed-stage error. */
@@ -132,11 +162,6 @@ export async function executeDirectStage(ctx: Context, exec: ToolExecution, requ
     throw new StageExecutionError('stage-config', 'stageTimeoutMs must be an integer between 1 and 2147483647')
   }
   assertObjectJsonSchema(request.outputSchema)
-  for (const input of request.inputs) {
-    if (input.view !== 'stored') continue
-    const digest = createHash('sha256').update(input.text).digest('hex')
-    if (digest !== input.sha256) throw new StageExecutionError('stage-audit', `Direct stage input ${input.artifactId} does not match its stored digest`)
-  }
   const inherited = parent.model.current()
   const route = config.model
   if (route !== undefined) {
@@ -151,7 +176,8 @@ export async function executeDirectStage(ctx: Context, exec: ToolExecution, requ
   }
   const provider = route?.provider ?? inherited!.provider
   const model = route?.model ?? inherited!.model
-  const modelPrompt = directModelPrompt(request.prompt, request.inputs, request.outputSchema)
+  // The plain-prose channel sends the stored prompt as the whole user message; the JSON channel keeps its exact bytes.
+  const modelPrompt = request.plainProse === undefined ? directModelPrompt(request.prompt, request.inputs, request.outputSchema) : request.prompt
   const controller = new AbortController()
   const signal = AbortSignal.any([exec.signal, controller.signal])
   const deadline = setTimeout(() => controller.abort(new StageExecutionError('stage-timeout', 'Writing stage exceeded its execution deadline')), config.stageTimeoutMs)
@@ -175,8 +201,8 @@ export async function executeDirectStage(ctx: Context, exec: ToolExecution, requ
     try {
       for await (const chunk of ctx.llm.stream({
         provider, model,
-        ...(route === undefined && inherited?.reasoningEffort !== undefined ? { reasoningEffort: inherited.reasoningEffort } : {}),
-        purpose: 'story-writing-stage', sessionId: generationId, system: SYSTEM, signal,
+        ...(config.reasoningEffort !== undefined ? { reasoningEffort: brandString<ReasoningEffortId>(config.reasoningEffort) } : route === undefined && inherited?.reasoningEffort !== undefined ? { reasoningEffort: inherited.reasoningEffort } : {}),
+        purpose: 'story-writing-stage', sessionId: generationId, system: request.plainProse?.system ?? SYSTEM, signal,
         messages: [{ role: 'user', content: [{ type: 'text', text: modelPrompt }] }],
       })) assembler.push(chunk as StreamChunk)
     } catch (cause) {
@@ -188,7 +214,7 @@ export async function executeDirectStage(ctx: Context, exec: ToolExecution, requ
       throw cause
     }
     const raw = aggregatedText(assembler, signal)
-    const structured = parseStageJson(raw)
+    const structured = request.plainProse === undefined ? parseStageJson(raw) : parsePlainProse(raw, request.plainProse.parse)
     const violations = validateJsonSchemaValue(request.outputSchema, structured)
     if (violations.length > 0) {
       const rejected = new StageExecutionError('stage-malformed', `Writing stage's model response could not be decoded (${MALFORMED_RESPONSE_CODE}): ${bounded(violations.join('; '))}`)

@@ -112,7 +112,7 @@ function buildStoryTool(options: never): ToolDefinition {
   const run = tool.execute.bind(tool)
   tool.execute = async (args, exec) => {
     try {
-      return await run(args, exec)
+      return withoutDigests(await run(args, exec))
     } catch (error) {
       const translated = idTypeError(error)
       if (translated !== undefined) throw translated
@@ -120,6 +120,21 @@ function buildStoryTool(options: never): ToolDefinition {
     }
   }
   return tool
+}
+
+/**
+ * Copy one tool result without any legacy content digest.
+ * A record written before digests were removed still carries `sha256` on its references, and the published tool
+ * schemas do not declare that field, so every payload leaves through this filter.
+ * @param value - Tool result.
+ * @returns A plain JSON copy with every `sha256` property removed.
+ */
+function withoutDigests<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(item => withoutDigests(item)) as unknown as T
+  if (value === null || typeof value !== 'object') return value
+  const copy: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) if (key !== 'sha256') copy[key] = withoutDigests(item)
+  return copy as T
 }
 
 /** Same call-site inference as defineTool, with id type errors translated after schema validation. */
@@ -130,7 +145,6 @@ export const artifactProperties = {
   id: { type: 'string', required: true },
   kind: { type: 'string', required: true, enum: artifactKinds },
   revision: { type: 'integer', required: true },
-  sha256: { type: 'string', required: true },
   chars: { type: 'integer', required: true },
   bytes: { type: 'integer', required: true },
 } as const
@@ -176,6 +190,24 @@ export async function writingActor(ctx: Context, exec: ToolExecution): Promise<A
  * @param service - Single writing-service owner for this host.
  * @param previewDirectory - Configured Session-relative version directory.
  */
+/**
+ * Host-decided view for one artifact read inside a writing child.
+ * A review reads prose everywhere, and its book outline alone is trimmed to the reviewed chapter. A body child reads
+ * both outlines as the thin feed. Every other child reads stored text.
+ * @param kind - Stored artifact kind, when the Session serves a non-stored view.
+ * @param prose - The Session is a prose reader.
+ * @param feedChapter - Chapter of a body child's outline feed.
+ * @param reviewChapter - Reviewed chapter of a review child's book-outline feed.
+ * @returns The view, and the chapter whose feed applies.
+ */
+function readView(kind: string | undefined, prose: boolean, feedChapter: number | undefined, reviewChapter: number | undefined): { readonly view: 'stored' | 'prose' | 'feed'; readonly feedChapter?: number } {
+  if (prose) {
+    return reviewChapter !== undefined && kind === 'book-outline' ? { view: 'feed', feedChapter: reviewChapter } : { view: 'prose' }
+  }
+  if (feedChapter !== undefined && (kind === 'book-outline' || kind === 'chapter-outline')) return { view: 'feed', feedChapter }
+  return { view: 'stored' }
+}
+
 export function registerWritingTools(ctx: Context, service: WritingService, previewDirectory: string): void {
   ctx.effect(() => ctx.tools.register(defineStoryTool({
     name: 'story_create_novel',
@@ -225,7 +257,6 @@ export function registerWritingTools(ctx: Context, service: WritingService, prev
           artifactId: { type: 'string', required: true },
           kind: { type: 'string', required: true, enum: artifactKinds },
           revision: { type: 'integer', required: true },
-          sha256: { type: 'string', required: true },
           offset: { type: 'integer', required: true },
           nextOffset: { type: 'integer', required: true },
           totalChars: { type: 'integer', required: true },
@@ -244,12 +275,13 @@ export function registerWritingTools(ctx: Context, service: WritingService, prev
       const actor = await writingActor(ctx, exec)
       const novelId = parseToolNovelId(args.novelId)
       const artifactId = parseToolArtifactId(args.artifactId)
+      const prose = service.readsProse(sessionId)
       const feedChapter = service.bodyFeedChapter(sessionId)
-      const kind = feedChapter === undefined ? undefined : service.getArtifact(actor, { novelId, artifactId }).kind
-      const view = service.readsProse(sessionId) ? 'prose'
-        : feedChapter !== undefined && (kind === 'book-outline' || kind === 'chapter-outline') ? 'feed' : 'stored'
+      const reviewChapter = service.reviewOutlineChapter(sessionId)
+      const kind = prose || feedChapter !== undefined ? service.getArtifact(actor, { novelId, artifactId }).kind : undefined
+      const served = readView(kind, prose, feedChapter, reviewChapter)
       return service.readArtifact(actor, {
-        ...args, novelId, artifactId, view, ...(view === 'feed' && feedChapter !== undefined ? { feedChapter } : {}),
+        ...args, novelId, artifactId, view: served.view, ...(served.feedChapter === undefined ? {} : { feedChapter: served.feedChapter }),
       })
     },
   })))
@@ -328,7 +360,7 @@ export function registerWritingTools(ctx: Context, service: WritingService, prev
       const novel = service.getNovel(actor, novelId)
       const artifact = service.getArtifact(actor, { novelId, artifactId: parseToolArtifactId(args.artifactId) })
       const imported = artifact.kind === 'settings-dimension' && service.getSettings(actor, novelId).history.some(item => item.artifact.id === artifact.id && item.origin === 'import')
-      return projectPublishedArtifact(ctx, exec, actor, novel, artifact, previewDirectory, service, imported)
+      return projectPublishedArtifact(ctx, exec, actor, novel, artifact, previewDirectory, imported)
     },
   })))
 }

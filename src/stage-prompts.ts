@@ -30,15 +30,46 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * Version 15, for new runs only, is the gate for plants, hook rotation, the chapter-1 opening, character cards,
  * scene cast and character review. Each of those sentences is added by its own check and only when that check is on.
  * Versions 1–14 stay frozen.
+ * Version 16, for new runs only, adds three body prose-craft sentences, the short-chapter sentences and the
+ * narrator-only voice rule that replaces the version-2 financial-metaphor ban. It changes nothing a version 1–15
+ * prompt already states, so those prompts stay frozen.
+ * Version 17, for new runs only, trims what a review reads: research evidence and an earlier review are dropped, and a
+ * chapter's book outline is served as that chapter's feed. The declared reference set is unchanged. Versions 1–16 stay
+ * frozen.
+ * Version 18, for new runs only, changes the prose architecture rather than adding another guardrail patch. A book
+ * outline plans 3–5 outcome-level obligations per chapter and names no mechanical audit formula. A chapter outline
+ * plans 2–4 substantial scenes, and the host rejects a fifth scene for repair. The body stage replaces the stacked
+ * English negative patches with one Chinese positive craft brief that keeps the world and supporting cast heavy, folds
+ * dialogue into action and pauses, forbids bystander translation of a misread, and deepens one or two scenes instead of
+ * rescaling every scene. A body review prioritises hard facts and does not fail a misread delivered through action.
+ * Versions 1–17 keep their prompt bytes.
+ * Version 19, for new runs only, rebuilds the prose chassis. The body stage leaves the JSON capture path: the host
+ * sends a plain Chinese brief (settings served as a hard-fact card rather than the whole gazetteer) and parses the
+ * scene-marked Markdown reply into the same body schema, so a resume, review, continuity and preview keep reading
+ * the stored body. A chapter outline writes at most 5 constraints and 80–160 characters of action per scene, and the
+ * host rejects an outline that exceeds 240 characters or 5 constraints. Its review is told that a plan is not prose,
+ * so it cannot ask for spoken lines, sensory padding or a longer scene. The body aim returns to the range midpoint.
+ * Versions 1–18 keep their prompt bytes.
+ * Version 20, for new runs only, adds the dramatic tension engine on top of the version-19 chassis. A book outline
+ * shapes every chapter as a pressure-and-release wave (external pressure, stretched build-up, reversal or payoff, a
+ * new open question) and forbids a frictionless chapter or a payoff that was never earned by pressure. A chapter
+ * outline adds one short `pressure`, `turn` and `valueShift` sentence per scene plus a chapter `cliffhanger`, and the
+ * host sends back an outline that leaves any of them blank. Its review adds three editor-in-chief tension checks as
+ * blocking defects while still refusing to ask for spoken lines or sensory padding. The body brief gains the
+ * anti-RLHF dramatic rule (no frictionless walkthrough, no one-round win, no polite wrap-up) and a per-scene reference
+ * length. A body patch gains paragraph-anchor previews so a repair targets the intended paragraph. Versions 1–19
+ * keep their prompt bytes and their published schemas.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20
+/** Every prompt version this build can rebuild, in ascending order. */
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 15
+export const CURRENT_PROMPT_VERSION: PromptVersion = 20
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'continuity' | 'continuity-snapshot'
 /** Bounded reader metadata for one exact immutable input version. */
-export interface StagePromptInput { readonly artifactId: ArtifactId; readonly sha256: string; readonly kind: string; readonly chars: number; readonly view?: 'prose' | 'feed' }
+export interface StagePromptInput { readonly artifactId: ArtifactId; readonly kind: string; readonly chars: number; readonly view?: 'prose' | 'feed'; /** Legacy fixtures and frozen replays only. */ readonly sha256?: string }
 /** Host-selected stage and quoted task data; the native child publishes its output schema. */
 export interface StagePromptRequest {
   readonly kind: StagePromptKind
@@ -138,7 +169,7 @@ const stageInstructions: Record<StagePromptKind, readonly string[]> = {
   ],
   body: [
     'Write the complete assigned chapter as ordered scene prose, preserving scene identities and required events from its chapter outline. Make the protagonist’s goal, conflict, decisive action, cost and resulting change legible through concrete action. Honor established character knowledge, ability costs, perspective, timeline and prior applied facts. End on the chapter’s actual outcome rather than a narrator’s thesis or promise about a future chapter.',
-    'The host counts the assembled chapter after generation and every repair, excluding titles and reports. Meet the configured chapter-total range in TASK_DATA.requirements; there is no per-scene ceiling. If the assembly is short, deepen scene actions, character interiority or consequential dialogue rather than repeating narration or adding unrelated incidents. Do not invent a successful word count or pad the story with repeated explanations. Preserve unaffected passages when the task requests a targeted repair, then return the complete required candidate for another review.',
+    'The host counts the assembled chapter after generation and every repair, excluding titles and reports. Meet the configured chapter-total range in TASK_DATA.requirements; there is no per-scene ceiling. Do not invent a successful word count or pad the story with repeated explanations. Preserve unaffected passages when the task requests a targeted repair, then return the complete required candidate for another review.',
   ],
   continuity: [
     'Use only the previous applied final continuity as the state base. For the first chapter, use the host-supplied initial state. Derive the complete next state and each delta from the actual reviewed body, retaining exact quoted prose evidence. Planned chapter events are not facts and must not be merged first or counted twice.',
@@ -237,17 +268,15 @@ const REVIEW_BRIEF_ONLY = 'The creative brief is the only source of requirements
 /** Version 8. The host rejects check.summary, issue.message, and evidence.problem that contain no Han character. */
 const REVIEW_CHINESE = 'Write every check.summary, issue.message, and evidence.problem in Chinese. Do not write those fields in English.'
 /**
- * Version-6 body-review sentence for the AI-tone check. When aiToneBlocking is on (version 5+), the host enforces
- * blocking independently of issue severity; that must be stated explicitly instead of "as the AI-tone instruction states",
- * which would reference the wrong (version-3) wording when both guardrail sets are active together.
+ * Version-6 review sentence per reviewed stage; `body` is here too. The body sentence says AI tone stays advisory
+ * because the host raises its own AI-tone block separately, and no version after 6 may restate it: the run passes
+ * `aiToneBlocking` to the prompt only below version 7, so a later version would always receive this same sentence.
  */
-const REVIEW_BODY_AI_TONE_ADVISORY = 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues stay category style and severity advisory, as the AI-tone instruction states.'
-const REVIEW_BODY_AI_TONE_BLOCKING = 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues are category style and severity advisory; the host enforces blocking for every covered marker independently, as the AI-tone instruction states.'
-
-const REVIEW_BY_KIND_STATIC: Partial<Record<Exclude<StagePromptKind, 'body'>, string>> = {
+const REVIEW_BY_KIND: Partial<Record<StagePromptKind, string>> = {
   settings: 'Do not demand motives or world detail from a classification dimension. On a free-form character dimension, a goal that contradicts the brief or an accepted dependency is a blocking consistency issue; missing color is advisory style.',
   'book-outline': 'An arc that states want, pressure and end state is complete. A thin but present arc is an advisory style note naming the character. A contradiction with accepted settings is a blocking consistency issue.',
   'chapter-outline': 'A scene.action that names the choice, motive and cost is complete even if the wording is plain. Missing required obligations are blocking. A vague but present plan is an advisory style note naming the scene id to sharpen.',
+  body: 'A consistency issue quotes a choice that uses knowledge, a motive or a physical fact the accepted settings and prior continuity deny. A continuity issue quotes the prior applied fact and the sentence that breaks it. An obligations issue names the required event and shows the prose does not perform it. AI-tone issues stay category style and severity advisory, as the AI-tone instruction states.',
   continuity: 'Block when a new fact or a fulfilled obligation is not supported by the reviewed body, or when the chapter drops or alters a fact it does not change. A plain summary is not a block.',
   'continuity-snapshot': 'Block a character status, unrecovered note, or used bridge that the applied body and continuity do not support. Do not ask for a narrative-state graph or a foreshadowing ledger. A compact note the prose supports is complete.',
 }
@@ -280,7 +309,13 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   const version = request.promptVersion ?? 1
   if (version < 8 || request.kind !== 'review') return []
   const lines = [REVIEW_BRIEF_ONLY, REVIEW_CHINESE]
-  if (version >= 12 && request.reviewedKind === 'body') return [...lines, POV_LIMITED_REVIEW]
+  if (version >= 12 && request.reviewedKind === 'body') lines.push(POV_LIMITED_REVIEW)
+  // Version 18 appends the hard-fact priority and the no-subtitle rule to a body review.
+  if (version >= 18 && request.reviewedKind === 'body') lines.push(...REVIEW_BODY_V18)
+  // Version 19 tells a chapter-outline review that the candidate is a plan, so it cannot ask for prose.
+  if (version >= 19 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V19)
+  // Version 20 appends the editor-in-chief dramatic-tension checks after the version-19 plan-is-not-prose rule.
+  if (version >= 20 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V20)
   return lines
 }
 
@@ -299,11 +334,148 @@ function characterReviewLines(request: StagePromptRequest): readonly string[] {
   return [CHARACTER_REVIEW]
 }
 
-/** @param aiToneBlocking - Whether the run has aiToneBlocking set; selects the correct body-review AI-tone sentence. */
-function reviewByKind(reviewedKind: StagePromptKind, aiToneBlocking: boolean | undefined): string | undefined {
-  if (reviewedKind === 'body') return aiToneBlocking === true ? REVIEW_BODY_AI_TONE_BLOCKING : REVIEW_BODY_AI_TONE_ADVISORY
-  return REVIEW_BY_KIND_STATIC[reviewedKind as Exclude<StagePromptKind, 'body'>]
-}
+/**
+ * Version 16 prose-craft sentences for the body stage. They turn three review-only preferences into generation
+ * requirements: show the story instead of arguing it, never narrate from a later time, and break the sentence rhythm.
+ * Three boundaries keep them from over-firing: the ban on explaining is the author's reasoning in narration and not a
+ * viewpoint character's own thinking, the no-later-time rule scopes its general sentence to the scene, and the rhythm
+ * rule states a clustered density rather than an interval, so a sample of action prose is not forced into a metronome.
+ */
+const PROSE_CRAFT_V16 = [
+  'Show the story, never the author’s reasoning. In narration, do not explain why a route is dangerous, why a cost matters or why a plan holds: no chain such as 「A 就是 B，B 就是 C」, and never restate a chapter-outline constraint, a cost or a risk as narration. The viewpoint character may still think in their own terms, including an accounting mind; cut only what the reader can infer from what a character does, sees or says.',
+  'Never narrate from a later time. Do not write 后来会想起, 后来会说, 多年以后, or any sentence that reports what a later chapter, a later investigation or another character will conclude. Within a scene, information reaches the reader only as it happens: through action, dialogue, or the viewpoint character’s present perception.',
+  'Break the rhythm with short sentences rather than with commas. In action or physical-stakes passages, keep roughly one sentence of four Han characters or fewer per six sentences, gathered where a beat lands instead of spaced evenly, and use at most one two-Han-character sentence in the chapter, at its biggest beat. Do not write paragraph after paragraph of uniformly long sentences.',
+]
+
+/**
+ * Version 16 replacement for the version-2 financial-metaphor ban. It forbids the narrator's borrowed jargon, and it
+ * reserves the ledger form for what the chapter outline requires, so the rule cannot veto a panel the brief demands.
+ * The second sentence also settles the ordering that the version-3 AI-tone paragraph states the other way round.
+ */
+const BODY_VOICE_V16 = 'The narrator must not use technical or financial metaphors, such as 「这条路的气密性比我的信用评级还差。」. A character may speak in their own accounting diction in dialogue and interior monologue, because that is how they talk; keep it as speech. Where the AI-tone paragraph says the ban on technical metaphors comes first, that ban covers the narrator only. A ledger, a set of columns or a report that the chapter outline requires keeps its planned lines and labels; render exactly what the outline names and never invent extra rows.'
+
+/**
+ * Version 16 short-chapter sentences. Versions 1–15 state the chapter-total range and the no-padding rule only; the
+ * instruction to deepen action and interiority instead of padding, and to keep every scene identity while adjusting
+ * scene depth, arrives with version 16 so those historical prompts stay frozen.
+ */
+const BODY_LENGTH_V16 = [
+  'If the assembled chapter is short, deepen scene actions, character interiority or consequential dialogue rather than repeating narration or adding unrelated incidents.',
+  'Preserve every scene identity from the chapter outline; adjust scene depth or detail to meet the chapter-total length range, but do not silently drop, merge or reorder scenes.',
+]
+
+/**
+ * Version 18 book outlines plan outcomes, not a shot list. Each chapter gets 3–5 obligations that name a state change
+ * or a turning point, and the writing guidance must not smuggle in a mechanical audit formula that later turns prose
+ * into line-item receipting. Versions 1–17 keep the version-6 motive sentence only.
+ */
+const BOOK_OUTLINE_V18 = [
+  '每章只规划 3–5 条结果级必做事件（obligations）。每条义务写清本章必须达成的状态变化或关键转折，不要写过程中的细碎动作：严禁把「摔几跤、算几文钱、谁插什么话、谁替谁翻译笑点」等过程细节拆成细碎义务，也不要同一场戏拆成多条来凑数。',
+  '写作指导里严禁出现「每场必须落一个可复算数字」「笑点必须由在场者说出口翻译」「每 N 句写一句短句」等机械审计公式；它们会把正文变成逐条销账的分镜表。',
+]
+
+/**
+ * Version 20 book outlines carry a dramatic wave per chapter. The version-6/18 rules stay; this sentence states the
+ * shape: pressure, stretched build-up, reversal or payoff, then a new open question. A chapter that runs smoothly from
+ * start to finish, or pays off a big beat that was never compressed and staked, is not a chapter this book plans.
+ * Versions 1–19 keep the version-6/18 text only.
+ */
+const BOOK_OUTLINE_V20 = [
+  '每章必须形成一条完整的情绪波浪：压抑或外部阻力 → 蓄势拉锯 → 反转或爽点兑现 → 新的悬念。严禁把整章安排成一路顺风、没有阻力的流水账或种田记账；大爽点兑现之前，必须先拉满压迫、赌注与代价，再让转机把局势掀翻。',
+]
+
+/**
+ * Version 18 chapter outlines plan 2–4 big scenes. The host rejects a fifth scene for repair, so each scene has room
+ * for a full dramatic push and pull (about 900–1500 characters) instead of one beat per scene. The final scene states
+ * the situation and tension and does not pre-write the protagonist's closing decision or a bystander's translation.
+ */
+const CHAPTER_OUTLINE_V18 = [
+  '每章只规划 2–4 个大场（scenes，宿主硬上限 4 场，超过直接拒收返修）。每个大场要承载完整的戏剧推拉与呼吸感，篇幅约 900–1500 字；多条义务合并进同一大场，严禁一事一场拆成分镜。',
+  '章末场只写清现场局势与悬念张力，不要写死「主角决定怎么收尾」的摘要句，也不要把错位笑点写成路人翻译台词。',
+]
+
+/**
+ * Version 19 chapter outlines stop at the plan, not the script. They still plan 2–4 big scenes, but each scene's
+ * action is 80–160 characters (the host rejects anything over 240), so the outline states intent, resistance and
+ * the change of situation instead of writing full lines or beat-by-beat micro-actions. The constraint list is capped
+ * at 5 hard red lines (the host rejects more), so detail belongs in the scene action rather than the constraint table.
+ * The opening premise and the per-chapter quota are stated as facts, because a compression that drops them loses the
+ * very premise the chapter is written from.
+ */
+const CHAPTER_OUTLINE_V19 = [
+  '每章只规划 2–4 个大场（scenes，宿主硬上限 4 场，超过直接拒收返修）。每个大场要承载完整的戏剧推拉与呼吸感，篇幅约 900–1500 字；多条义务合并进同一大场，严禁一事一场拆成分镜。',
+  '每场 action 严控 80–160 字（宿主硬上限 240 字，超过直接拒收返修）。只写「主角意图 → 外部阻力 → 局势变化」，严禁在章纲里写死整句台词原话或逐拍微动作；对白与细节留给正文。',
+  '创作简报指定的开局设定（如穿越/前世来历）与每章硬性配额必须用精炼事实句逐条落进场景 action，宁可省环境细节，也不可漏掉硬前提。',
+  'constraints 最多 5 条硬红线（宿主硬上限 5 条，超过直接拒收返修）。只写不能破的硬红线（已知信息边界、硬事实、必须保住的状态），不再把细节、表演或过场动作塞进约束表。',
+  '章末场只写清现场局势与悬念张力，不要写死「主角决定怎么收尾」的摘要句，也不要把错位笑点写成路人翻译台词。',
+]
+
+/**
+ * Version 20 chapter outlines keep every version-19 rule and add the on-page dramatic skeleton. Each scene states
+ * `pressure` (who presses and what the unresolved stake is), `turn` (at least one blocked attempt or escalation, never
+ * a one-round win) and `valueShift` (the polarity flip from entering state to leaving state), and the chapter states one
+ * `cliffhanger` it stops on. The fields are short sentences, not dialogue or prose, so a plan stays a plan.
+ * Versions 1–19 never receive these sentences.
+ */
+const CHAPTER_OUTLINE_V20 = [
+  ...CHAPTER_OUTLINE_V19,
+  '每场必须填写精炼短句 pressure（谁或什么在本场施压、不解决的赌注是什么）、turn（至少一次尝试受阻或事态升级的 Try-Fail / Yes-But / No-And 转折，严禁一回合速通）与 valueShift（进场状态 → 离场状态的极性翻转，例如「濒临赔光 → 靠试吃破局站稳」）。三者都用短句写结构，不写整句台词；禁止连续两场同向一路顺风。',
+  '全章必须填写 cliffhanger（章末断章卡点）：明确停在哪个未解决的威胁、被打断的动作或炸开的变故瞬间，严禁和平收口、体面散场或用次日计划收尾。',
+]
+
+/**
+ * Version 19 chapter-outline reviews judge a plan, not prose. The stage now writes 80–160 characters of action per
+ * scene and no spoken lines, so a review that asks for dialogue, sensory detail or a longer scene would undo the plan
+ * and spend a repair round on the wrong defect. `throughLine` is the chapter summary by design, not an opening spoiler.
+ */
+const REVIEW_CHAPTER_OUTLINE_V19 = [
+  '本稿是章节大纲（chapter-outline），不是正文（body）。它只规划「主角意图 → 外部阻力 → 局势变化」，正文由后续阶段去写；throughLine 本就是全章摘要，把整章推进压成几句是它的正常写法，严禁把它当成「正文开篇剧透」或「章纲口吻」来批评。',
+  '按 v19 规则，章纲刻意只写精炼的意图、阻力与局势变化，禁写整句台词原话、感官铺陈与逐拍微动作，对白与细节留给正文。评审严禁在 blocking 或 advisory 中要求往章纲里补台词原话、感官细节或扩写场景，也不得把这类缺席记成缺陷。',
+  '只要必做义务、创作简报的开局前提（如穿越/前世来历）与每章硬配额在精炼的 action 中事实落点清楚、逻辑自洽，即算合格。',
+]
+
+/**
+ * Version 20 chapter-outline reviews add three editor-in-chief dramatic-tension checks as blocking defects: a
+ * frictionless chapter without real external pressure or stakes, a key conflict won in one round with no Try-Fail
+ * escalation, and a chapter ending that dissolves the suspense into a polite settlement or a next-day plan. They judge
+ * dramatic structure and conflict intensity only; the version-19 rule still forbids asking a plan to carry spoken
+ * lines or sensory padding. Versions 1–19 keep the version-19 review text only.
+ */
+const REVIEW_CHAPTER_OUTLINE_V20 = [
+  '总编级张力硬核查一：整章是否一路顺风、缺乏真实外部阻力或赌注，或连续两场毫无受阻、价值极性未翻转。若存在，判 blocking，要求在对应场景补足施压与赌注，并把至少一场的核心状态做出极性翻转。',
+  '总编级张力硬核查二：关键冲突是否一回合被轻松化解，缺少 Try-Fail 的拉锯与事态升级。若存在，判 blocking，要求先写足至少一轮受挫、卡壳或事态恶化，再让转机发生。',
+  '总编级张力硬核查三：章末 cliffhanger 或末场是否把悬念聊散、达成体面和解，或用次日日程收尾。若存在，判 blocking，要求改回停在未解决威胁、被打断动作或突发变故的未完成瞬间。',
+  '这三条总编张力核查针对的是戏剧结构与冲突强度，仍然遵守 v19 规则：绝不要求往章纲里补整句台词原话或感官描写，也不得把「章纲不是正文」当成不查张力的理由。',
+]
+
+/**
+ * Version 18 body craft. One positive Chinese brief replaces the version-2/4/6/16 patches for this stage: they
+ * accumulated negative rules that contradicted one another, and two of them (a four-character-sentence quota and a
+ * proportional length rule) produced mechanical or padded prose. The six paragraphs below are the whole craft brief;
+ * the demonstration is an unrelated scene, cited only for pressure and natural dialogue density.
+ * Versions 1–17 do not receive it.
+ */
+const BODY_CRAFT_V18 = [
+  '世界与配角写“重”、写“真”，严禁降智捧哏。大人物按自己的身份、城府、规矩与骄傲行事，不围着主角转；喜感与张力来自庄重威压与主角务实求生之间的真实落差，不靠配角说傻话、装呆萌或刻意抖包袱。',
+  '九成（90%）扎实自然的叙事，一成（10%）精准的反差落地。感官落到实处；不强行造怪异俏皮的比喻，不物化身体部位，也不堆花哨类比；不高频塞现代职场段子；不默写长串换算乘法表。角色自己的职业口吻留在对白和自然念头里，旁白不借用现代技术或金融术语打比方。大纲明确要求的面板、账单、表格照原样保留，不多编一行。',
+  '对话嵌进动作、停顿与心理拉扯，严禁乒乓球式的短问答。不要连续写三行以上干瘪单句的一问一答；人物说话要有顾忌、犹豫、卡壳，有咽回去的半句话。',
+  '严禁让路人或旁白当笑点字幕。错位靠动作、停顿，以及对方顺着歪理做出的举动来呈现；绝不写「有人低声说：原来是……」替读者翻译，也不用旁白解释笑点。严格守住第三人称限知，不钻进旁人脑子写内心独白。',
+  '硬防线：绝不从未来视角回顾，禁「后来会想起」「后来他才知道」「多年以后」；禁时代穿帮词，古风或修仙场景不要误用现代器物词；少用「不是……而是……」「说到底」「这意味着」以及句首的「然而」「因此」「此外」；破折号全章不超过 2 处；不用「恐怖如斯」「深不可测」「高深莫测」「倒吸一口凉气」「众人皆惊」这类空洞套话；大纲与约束是写作指引，绝不复述或改写成旁白总结句；若字数偏短，只深化最薄弱或最有戏的一两个大场，不按比例均匀注水。',
+  '附一段无关题材的正经笔法示范，只参考威压感与自然对话密度，与本书无关，严禁照搬人物、情节或设定：\n【笔法示范·无关题材】老将军坐在堂上没抬头，只慢条斯理擦着刀背。堂下跪着的小吏后背早湿透了，偷眼瞧了瞧那把能削铁的横刀，咽了口唾沫，硬着头皮把手里那本缺了角的账册往前推了半寸：“大人，军粮的数对得上，就是……上个月押车的骡子病死两头，那六两银子的槽头费，您看是不是签个字冲了？”擦刀的手停住了。堂侧两名亲兵齐刷刷按住刀柄，老将军缓缓抬眼，打量他半晌，竟把刀插回鞘里，冲门外喊了一声：“去，把户部送来的那批陈粮全退回去，人家眼里揉不得沙子。”小吏张着嘴，愣在原地不敢动弹。',
+]
+
+/**
+ * Version 18 body reviews check hard facts first and do not fail a misread that the prose performs through another
+ * character's action, pause or decision. A narrator summary is advisory style and is not evidence of performance.
+ * Versions 1–17 keep their previous review sentences.
+ */
+const REVIEW_BODY_V18 = [
+  '正文评审先查硬事实，再谈文风：人物性别与称谓是否前后一致；关键物价、数字与换算是否自洽；有没有时代穿帮词（古代或修仙场景误用现代器物词）；与前章已应用的事实是否连续；有没有越过第三人称限知（pov-limited）；有没有从未来视角回顾，例如「后来才知道」「后来会想起」。这些是优先核查项。',
+  '不卡字幕：错位或误解类必做事件，只要对方后续的动作、停顿，或顺着歪理做出的决定让它在正文里成立，就算完成，绝不因为没写旁白点破、也没有路人替读者翻译而判缺义务。旁白替全场做结论记为 advisory style，不能当作义务完成的证据。',
+]
+
+/** The version-2 financial-metaphor sentence, kept verbatim for versions 1–15. */
+const BODY_FINANCIAL_V2 = 'Do not use technical or financial metaphors, such as 「这条路的气密性比我的信用评级还差。」, even where a setting or outline asks for them.'
 
 /** @param request - The stage being prompted. @returns Version-6 sentences for that stage, or none before version 6. */
 function qualityParagraphs(request: StagePromptRequest): readonly string[] {
@@ -311,8 +483,14 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
   switch (request.kind) {
     case 'settings':
       return [request.settingsDimensionKind !== undefined && ENUM_SETTINGS_KINDS.has(request.settingsDimensionKind) ? SETTINGS_CLASSIFICATION_BOUND : SETTINGS_PEOPLE, SETTINGS_READER, REVISION_SCOPE]
-    case 'book-outline':
-      return [BOOK_MOTIVE, REVISION_SCOPE]
+    case 'book-outline': {
+      const lines = [BOOK_MOTIVE, REVISION_SCOPE]
+      // Version 18 appends its outcome-level obligation rules after the version-6 sentences.
+      if ((request.promptVersion ?? 1) >= 18) lines.push(...BOOK_OUTLINE_V18)
+      // Version 20 adds the per-chapter dramatic wave after the version-18 obligation rules.
+      if ((request.promptVersion ?? 1) >= 20) lines.push(...BOOK_OUTLINE_V20)
+      return lines
+    }
     case 'chapter-outline': {
       const version = request.promptVersion ?? 1
       const lines = [CHAPTER_MOTIVE]
@@ -320,13 +498,29 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if (version >= 15 && request.hookRotation !== false) lines.push(hookTypePromptLine())
       if (version >= SCENE_CAST_PROMPT_VERSION && request.sceneCast !== false) lines.push(SCENE_CAST_OUTLINE)
       lines.push(REVISION_SCOPE)
+      // Version 18 appends the big-scene plan after the version-6/15 sentences. Version 19 replaces it with the
+      // script-free plan: shorter scene actions and a five-constraint ceiling. Version 20 keeps every version-19
+      // rule and adds the pressure / turn / valueShift / cliffhanger skeleton.
+      if (version >= 20) lines.push(...CHAPTER_OUTLINE_V20)
+      else if (version >= 19) lines.push(...CHAPTER_OUTLINE_V19)
+      else if (version >= 18) lines.push(...CHAPTER_OUTLINE_V18)
       return lines
     }
     case 'body': {
       const version = request.promptVersion ?? 1
+      // Version 18 replaces the accumulated negative body patches with one positive Chinese craft brief. The host
+      // contracts (opening check, cast cards, length range) stay, because they are acceptance facts rather than style.
+      if (version >= 18) {
+        const lines: string[] = []
+        if (request.openingIn50 !== false) lines.push(OPENING_IN_50)
+        if (request.sceneCast !== false && request.castInjection !== false) lines.push(SCENE_CAST_BODY)
+        lines.push(...BODY_CRAFT_V18)
+        return lines
+      }
       const lines = [BODY_MOTIVE]
       if (version >= 15 && request.openingIn50 !== false) lines.push(OPENING_IN_50)
       if (version >= SCENE_CAST_PROMPT_VERSION && request.sceneCast !== false && request.castInjection !== false) lines.push(SCENE_CAST_BODY)
+      if (version >= 16) lines.push(...PROSE_CRAFT_V16, ...BODY_LENGTH_V16)
       return lines
     }
     case 'continuity':
@@ -334,7 +528,7 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
     case 'continuity-snapshot':
       return []
     case 'review': {
-      const specific = request.reviewedKind === undefined ? undefined : reviewByKind(request.reviewedKind, request.aiToneBlocking)
+      const specific = request.reviewedKind === undefined ? undefined : REVIEW_BY_KIND[request.reviewedKind]
       return specific === undefined ? [REVIEW_ACTION] : [REVIEW_ACTION, specific]
     }
   }
@@ -351,10 +545,9 @@ const guardrails: Partial<Record<StagePromptKind, readonly string[]>> = {
   ],
   body: [
     'The chapter outline’s constraints and scene actions are instructions for writing, not text: never restate or paraphrase them as narration or summary sentences; show payoffs and costs through action.',
-    'Do not use technical or financial metaphors, such as 「这条路的气密性比我的信用评级还差。」, even where a setting or outline asks for them.',
+    BODY_FINANCIAL_V2,
     'Let the protagonist carry each scene with dialogue that shows the personality the accepted settings give them.',
     'Take every prop and tool from the tool or equipment list in the settings; do not introduce devices the settings do not list.',
-    'Preserve every scene identity from the chapter outline; adjust scene depth or detail to meet the chapter-total length range, but do not silently drop, merge or reorder scenes.',
   ],
   'chapter-outline': [
     'Before returning, check every pair of constraints and scene actions for order, position and count requirements that cannot all hold, and rewrite them into one consistent plan.',
@@ -433,11 +626,16 @@ function stageLines(request: StagePromptRequest): readonly string[] {
   return lines
 }
 
-/** @param request - The stage being prompted. @returns Version-2 guardrails. Version 7 keeps the measured-beat sentence on body reviews only. */
+/** @param request - The stage being prompted. @returns Version-2 guardrails. Version 7 keeps the measured-beat sentence on body reviews only. Version 18's body stage carries {@link BODY_CRAFT_V18} instead. */
 function guardrailLines(request: StagePromptRequest): readonly string[] {
-  if ((request.promptVersion ?? 1) < 2) return []
+  const version = request.promptVersion ?? 1
+  if (version < 2) return []
+  // Version 18 removes the version-2/16 body patches entirely: their rules were negative, partly contradictory, and
+  // the craft brief states the same boundaries positively.
+  if (version >= 18 && request.kind === 'body') return []
   const lines = guardrails[request.kind] ?? []
-  if ((request.promptVersion ?? 1) >= 7 && request.kind === 'review' && request.reviewedKind !== 'body') return lines.filter(line => line !== MEASURED_BEATS)
+  if (version >= 7 && request.kind === 'review' && request.reviewedKind !== 'body') return lines.filter(line => line !== MEASURED_BEATS)
+  if (version >= 16 && request.kind === 'body') return lines.map(line => (line === BODY_FINANCIAL_V2 ? BODY_VOICE_V16 : line))
   return lines
 }
 
@@ -451,6 +649,18 @@ function aiToneLines(request: StagePromptRequest): readonly string[] {
   return aiToneGuardrails[request.kind] ?? []
 }
 
+/**
+ * @param request - The stage being prompted.
+ * @returns The version-4 AI-tone writing rule, or none before version 4. A version-18 body stage omits it because
+ * {@link BODY_CRAFT_V18} states the tone boundaries positively and the old English rule conflicts with the craft brief.
+ */
+function aiToneWritingLines(request: StagePromptRequest): readonly string[] {
+  const version = request.promptVersion ?? 1
+  if (version < 4) return []
+  if (version >= 18 && request.kind === 'body') return []
+  return aiToneWritingGuardrails[request.kind] ?? []
+}
+
 export function buildStagePrompt(request: StagePromptRequest): string {
   const instructions = [
     'You perform one novel-writing stage inside DSH. Return a candidate for the host to validate; only the host can accept reviews, apply versions, advance chapters or publish continuity.',
@@ -462,7 +672,7 @@ export function buildStagePrompt(request: StagePromptRequest): string {
     ...stageLines(request),
     ...guardrailLines(request),
     ...aiToneLines(request),
-    ...((request.promptVersion ?? 1) >= 4 ? aiToneWritingGuardrails[request.kind] ?? [] : []),
+    ...aiToneWritingLines(request),
     ...qualityParagraphs(request),
     ...reviewConstraintLines(request),
     ...metricsLines(request),

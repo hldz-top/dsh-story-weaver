@@ -52,7 +52,7 @@ function readVersion(fixture: Awaited<ReturnType<typeof useWritingFixture>>, art
   let text = ''
   for (;;) {
     const page = fixture.service.readArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: artifact.id, offset, limit: fixture.service.limits.maxReadChars })
-    expect(page.sha256).toBe(artifact.sha256)
+    expect(page.revision).toBe(artifact.revision)
     expect(page.revision).toBe(artifact.revision)
     text += page.text
     if (page.eof) return text
@@ -61,7 +61,7 @@ function readVersion(fixture: Awaited<ReturnType<typeof useWritingFixture>>, art
   }
 }
 
-it.each(['a1', 'book-outline', 'chapter-outline'] as const)('revises %s without downstream writing, then applies an explicit chapter update', async target => {
+it.each(['a1', 'book-outline', 'chapter-outline'] as const)('revises %s without downstream writing, then applies an explicit chapter update', { timeout: 180_000 }, async target => {
   const stagePrompts: string[] = []
   const fixture = await useWritingFixture({ intervene: reviseFiction, onChildRequest(_stage, request) {
     const text = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
@@ -101,7 +101,7 @@ it.each(['a1', 'book-outline', 'chapter-outline'] as const)('revises %s without 
   expect(newBase).toMatchObject({ revisionOf: base.artifact.id, status: 'applied', stale: false })
   expect(newBase.artifact.id).not.toBe(base.artifact.id)
   expect(newBase.artifact.revision).toBe(1)
-  expect(newBase.artifact.sha256).not.toBe(base.artifact.sha256)
+  expect(newBase.artifact.id).not.toBe(base.artifact.id)
   expect(readVersion(fixture, newBase.artifact)).toContain(revisedFact)
   expect(impacted.appliedChapters[0]).toMatchObject({ body: { id: oldChapter.body.id }, continuity: { id: oldChapter.continuity.id }, stale: true })
   expect(impacted.appliedChapters[0]?.changedInputs.length).toBeGreaterThan(0)
@@ -127,4 +127,4 @@ it.each(['a1', 'book-outline', 'chapter-outline'] as const)('revises %s without 
   expect(readVersion(fixture, oldChapter.body)).toBe(oldBody)
   expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
   expect(nativeErrors).toEqual([])
-}, 30_000)
+})

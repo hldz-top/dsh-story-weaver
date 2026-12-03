@@ -5,6 +5,7 @@
  * field names, identifiers, digests and JSON punctuation removed; plain-text artifacts are served unchanged.
  */
 import { assembleBody } from './body-text.ts'
+import { settingsCollectionSchema } from './manuscript-records.ts'
 import { StageOutputSchemas } from './stage-output.ts'
 
 /** A string value that is only an identifier, digest, code or enum literal, never reader-facing prose. */
@@ -51,6 +52,121 @@ export function bodyFeed(kind: string, text: string, chapterNumber: number): str
   }
   const outline = StageOutputSchemas['chapter-outline'].safeParse(parsed)
   if (!outline.success || outline.data.chapterNumber !== chapterNumber) return text
+  // Version 20 outlines carry the scene dramatic skeleton and the chapter cliffhanger. They are served as a readable
+  // Chinese structure instead of one bare line per scene, and the obligation list is left to the body brief's
+  // dedicated `本章必做事件` block so the same events are not pasted twice.
+  const scenes = outline.data.scenes
+  const dramatic = outline.data.cliffhanger !== undefined
+    || scenes.some(scene => scene.pressure !== undefined || scene.turn !== undefined || scene.valueShift !== undefined)
+  if (dramatic) {
+    const lines = [outline.data.title, outline.data.throughLine]
+    for (const scene of scenes) {
+      lines.push(`### 场景 ${scene.id}`, `目标：${scene.purpose}`)
+      if (scene.pressure !== undefined) lines.push(`施压与赌注：${scene.pressure}`)
+      if (scene.turn !== undefined) lines.push(`受阻升级：${scene.turn}`)
+      if (scene.valueShift !== undefined) lines.push(`极性反转：${scene.valueShift}`)
+      lines.push(`动作要点：${scene.action}`)
+    }
+    if (outline.data.cliffhanger !== undefined) lines.push('## 章末断章卡点', outline.data.cliffhanger)
+    return lines.join('\n')
+  }
+  // A version-1–19 outline keeps the historical feed byte for byte.
   return [outline.data.title, outline.data.throughLine, ...outline.data.obligations.map(item => item.description),
-    ...outline.data.scenes.flatMap(scene => [scene.purpose, scene.action])].join('\n')
+    ...scenes.flatMap(scene => [scene.purpose, scene.action])].join('\n')
+}
+
+/** Default cap of the version-19 hard-fact card, in Unicode code points. */
+export const SETTINGS_FACT_CARD_CHARS = 2500
+/** Longest line that may still count as one hard-fact sentence rather than an essay paragraph. */
+const MAX_FACT_LINE_CHARS = 50
+/**
+ * A short line that states a fact rather than narrating: it carries a number, a colon, a bracketed name, or a Latin
+ * proper noun. A longer paragraph, however factual, is dropped so the card keeps facts and loses the gazetteer prose.
+ */
+const SHORT_FACT_LINE = /[\d０-９]|[：:]|[\u4e00-\u9fff]{2,4}[（(]|\b[A-Z][A-Za-z]{1,}\b/u
+
+/** @param text - Any text. @param maxChars - Positive code-point cap. @returns The text cut to the cap without splitting a surrogate pair. */
+function boundedText(text: string, maxChars: number): string {
+  const chars = [...text]
+  return chars.length <= maxChars ? text : chars.slice(0, maxChars).join('')
+}
+
+/**
+ * Hard-fact lines of one dimension's Markdown. Headings, list items and table rows survive whole so the e5/e6
+ * character tables and the price/rank lists reach the writer; a short fact sentence survives; a long narrative
+ * paragraph is dropped. Duplicates keep their first occurrence.
+ * @param markdown - The dimension's stored `contentMarkdown`.
+ * @returns The retained lines in their original order.
+ */
+function hardFactLines(markdown: string): string[] {
+  const kept: string[] = []
+  const seen = new Set<string>()
+  for (const raw of markdown.split(/\r?\n/u)) {
+    const line = raw.trim()
+    if (line.length === 0 || seen.has(line)) continue
+    const structured = /^#{1,3}\s/u.test(line) || /^[-*•]\s/u.test(line) || line.startsWith('|')
+    if (!structured && ([...line].length > MAX_FACT_LINE_CHARS || !SHORT_FACT_LINE.test(line))) continue
+    seen.add(line)
+    kept.push(line)
+  }
+  return kept
+}
+
+/**
+ * Version-19 body view of the assembled settings: the hard facts a writer must not contradict, without the long cold
+ * gazetteer prose. Facts and the e5/e6 character tables are kept first, then the remaining lines are trimmed evenly
+ * across dimensions until the cap is reached. Anything that is not a settings collection is returned truncated, so
+ * the stage still has bounded material.
+ * @param text - Exact stored settings text (a settings collection JSON, or any other text).
+ * @param maxChars - Code-point cap of the card. Defaults to {@link SETTINGS_FACT_CARD_CHARS}.
+ * @returns The hard-fact card, never longer than `maxChars`.
+ */
+export function settingsFactCard(text: string, maxChars = SETTINGS_FACT_CARD_CHARS): string {
+  const cap = Number.isSafeInteger(maxChars) && maxChars > 0 ? maxChars : SETTINGS_FACT_CARD_CHARS
+  if (!/^\s*[[{]/u.test(text)) return boundedText(text, cap)
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch { return boundedText(text, cap) }
+  const collection = settingsCollectionSchema.safeParse(parsed)
+  if (!collection.success) return boundedText(text, cap)
+  const seen = new Set<string>()
+  const blocks = collection.data.dimensions.map(dimension => {
+    const header = `[${dimension.dimensionCode}]`
+    const priority: string[] = []
+    const secondary: string[] = []
+    const take = (line: string): boolean => {
+      if (seen.has(line)) return false
+      seen.add(line)
+      return true
+    }
+    for (const fact of dimension.facts) {
+      const statement = fact.statement.trim()
+      if (statement.length > 0 && take(statement)) priority.push(statement)
+    }
+    const table = dimension.dimensionCode === 'e5' || dimension.dimensionCode === 'e6'
+    for (const line of hardFactLines(dimension.contentMarkdown)) {
+      if (table && line.startsWith('|')) { if (take(line)) priority.push(line); continue }
+      if (take(line)) secondary.push(line)
+    }
+    return { header, priority, secondary, secondaryTaken: 0 }
+  })
+  const mandatory = blocks.flatMap(block => [block.header, ...block.priority])
+  const mandatoryText = mandatory.join('\n')
+  if ([...mandatoryText].length >= cap) return boundedText(mandatoryText, cap)
+  let remaining = cap - [...mandatoryText].length
+  // Round-robin one line per dimension at a time, so one long list cannot starve the other dimensions.
+  for (let added = true; added && remaining > 0;) {
+    added = false
+    for (const block of blocks) {
+      const line = block.secondary[block.secondaryTaken]
+      if (line === undefined) continue
+      const cost = [...line].length + 1
+      if (cost > remaining) continue
+      block.secondaryTaken += 1
+      remaining -= cost
+      added = true
+      if (remaining <= 0) break
+    }
+  }
+  const rendered = blocks.flatMap(block => [block.header, ...block.priority, ...block.secondary.slice(0, block.secondaryTaken)])
+  return boundedText(rendered.join('\n'), cap)
 }

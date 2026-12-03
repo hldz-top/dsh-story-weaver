@@ -51,7 +51,7 @@ it('skips settings when the brief text and roots match a snapshot, and runs them
   const first = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
   if (first.status === 'rejected') throw first.reason
   expect(first.value.status).toBe('completed')
-  const snapshot = fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, fixture.novel.brief.sha256, ['a1'])
+  const snapshot = fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, fixture.novel.brief.id, ['a1'])
   expect(snapshot?.artifactId).toBeDefined()
   const again = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, requestId: parseRequestId('writing-fixture-again'), chapterCount: 1, throughChapter: 1 }))
   if (again.status === 'rejected') throw again.reason
@@ -63,8 +63,8 @@ it('skips settings when the brief text and roots match a snapshot, and runs them
   if (third.status === 'rejected') throw third.reason
   expect(third.value.status).toBe('completed')
   expect(third.value.attempts.some(item => item.key === 'settings/batch/a1/draft')).toBe(true)
-  expect(fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, fixture.novel.brief.sha256, ['a1'])?.artifactId).toBe(snapshot?.artifactId)
-  expect(fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, changed.brief.sha256, ['a1'])?.artifactId).not.toBe(snapshot?.artifactId)
+  expect(fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, fixture.novel.brief.id, ['a1'])?.artifactId).toBe(snapshot?.artifactId)
+  expect(fixture.service.findSettingsSnapshot(fixture.actor, fixture.novel.id, changed.brief.id, ['a1'])?.artifactId).not.toBe(snapshot?.artifactId)
 }, 180_000)
 
 it('does not reuse a snapshot when reuseSettingsSnapshot is off, even if the brief text is unchanged', async () => {
@@ -73,7 +73,7 @@ it('does not reuse a snapshot when reuseSettingsSnapshot is off, even if the bri
   if (first.status === 'rejected') throw first.reason
   const text = fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: fixture.novel.brief.id }).text
   const same = await fixture.service.saveBrief(fixture.actor, { novelId: fixture.novel.id, requestId: parseRequestId('brief-same-text'), expectedRevision: 1, text })
-  expect(same.brief.sha256).toBe(fixture.novel.brief.sha256)
+  expect(same.brief.id).not.toBe(fixture.novel.brief.id)
   const runner = new WritingRunner(fixture.ctx, fixture.service, fixture.runs, fixture.runner.limits, new StageDeliveries(fixture.ctx, fixture.service, fixture.runs, '.dsh-story'), { allowIncompleteSettings: true, reuseSettingsSnapshot: false })
   const outcome = await fixture.run(exec => runner.start(exec, { ...fixture.input, briefArtifactId: same.brief.id, requestId: parseRequestId('writing-flag-off'), mode: 'update', chapterCount: 1, throughChapter: 1 }))
   await runner.close()

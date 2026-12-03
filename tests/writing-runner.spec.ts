@@ -47,7 +47,8 @@ function scaledFirstBody(sceneCounts: readonly number[]): (stage: WritingFixture
   return (stage, output) => {
     if (stage.kind === 'chapter-outline') {
       const outline = StageOutputSchemas['chapter-outline'].parse(output)
-      return { ...outline, scenes: [...outline.scenes, ...[2, 3].map(number => ({ id: `chapter-${outline.chapterNumber}-scene-${number}`, purpose: `Scene ${number} advances the chapter.`, action: `The keeper acts in scene ${number}.`, obligationIds: [] }))] }
+      return { ...outline, scenes: [...outline.scenes, ...[2, 3].map(number => ({ id: `chapter-${outline.chapterNumber}-scene-${number}`, purpose: `Scene ${number} advances the chapter.`, action: `The keeper acts in scene ${number}.`, obligationIds: [],
+        ...(outline.cliffhanger === undefined ? {} : { pressure: `A rival blocks scene ${number} and the keeper cannot leave empty-handed.`, turn: `The first attempt fails in scene ${number}, and the delay raises the cost.`, valueShift: `Blocked at the door → allowed in under a harder condition in scene ${number}.` }) }))] }
     }
     if (stage.kind !== 'body' || (stage.task?.validationError ?? null) !== null) return output
     const body = StageOutputSchemas.body.parse(output)
@@ -96,7 +97,7 @@ it('writes three reviewed chapters through native research and stages before com
   for (const item of delivered) {
     if (item.source.kind !== 'artifact') throw new Error('Successful fixture unexpectedly produced rejected output')
     const artifact = fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: parseArtifactId(item.source.artifactId) })
-    expect(await readFile(item.path)).toEqual(Buffer.from(artifactMarkdown(artifact, { specIds: fixture.service.specIdentityMap(fixture.actor, fixture.novel.id) }), 'utf8'))
+    expect(await readFile(item.path)).toEqual(Buffer.from(artifactMarkdown(artifact), 'utf8'))
   }
 })
 
@@ -312,19 +313,25 @@ it('threads the host chapter-total range and settings kind-awareness correctly a
     const text = stage.prompt
     // The acceptance range is a body check. Outline stages are not given the number as a planning budget, and they are not given an aim.
     const expectChapterRange = stage.kind === 'body' || (stage.kind === 'review' && reviewedKind === 'body')
+    // Version 19's body state the range and the midpoint aim in Chinese prose, with no JSON requirement array.
+    const plainBody = stage.kind === 'body' && !text.includes('\n\nTASK_DATA\n\n')
     const label = `kind=${stage.kind} reviewedKind=${String(reviewedKind)}`
-    expect(text.includes('chapter-total range is 3000–5000'), label).toBe(expectChapterRange)
+    expect(text.includes('chapter-total range is 3000–5000'), label).toBe(expectChapterRange && !plainBody)
     const isReview = stage.kind === 'review'
-    expect(text.includes('Story counting:'), label).toBe(expectChapterRange)
-    expect(text.includes('aim for about 3000'), label).toBe(stage.kind === 'body')
+    expect(text.includes('Story counting:'), label).toBe(expectChapterRange && !plainBody)
+    expect(text.includes('aim for about 3000'), label).toBe(false)
     expect(text.includes('aim for about 4000'), label).toBe(false)
     expect(text.includes('is not a length defect'), label).toBe(expectChapterRange && isReview)
-    if (expectChapterRange) expect(loggedRequirements(text), label).toContain(stage.kind === 'body' ? lines.body : lines.review)
+    if (plainBody) {
+      expect(text, label).toContain('目标篇幅约 4000 字')
+      expect(text, label).toContain('可接受范围 3000–5000 字')
+      expect(text, label).toContain('按中文计字')
+    } else if (expectChapterRange) expect(loggedRequirements(text), label).toContain(stage.kind === 'body' ? lines.body : lines.review)
     if (stage.kind === 'chapter-outline') expect(text, label).not.toContain('pacing guidance for scene allocation')
     if (stage.kind === 'review' && reviewedKind === 'chapter-outline') expect(text, label).not.toContain('task.measuredBeats')
     if (stage.kind === 'review' && reviewedKind === 'body') expect(text, label).toContain('task.measuredBeats')
-    seen.counting += Number(text.includes('Story counting:'))
-    seen.aim += Number(text.includes('aim for about'))
+    seen.counting += Number(!plainBody && text.includes('Story counting:'))
+    seen.aim += Number(!plainBody && text.includes('aim for about'))
     seen.notDefect += Number(text.includes('is not a length defect'))
     if (stage.kind === 'settings') {
       expect(text).toContain('catalog classification, not a world-building dimension')
@@ -343,8 +350,9 @@ it('threads the host chapter-total range and settings kind-awareness correctly a
   }
   // settings draft, consistency review, book-outline/chapter-outline/body/continuity and each manuscript review. The snapshot is host-copied and has no model stage.
   expect(checked).toBe(10)
-  // The counting rule and the not-a-defect sentence reach the body and its review. The aim reaches only the body.
-  expect(seen).toEqual({ counting: 2, aim: 1, notDefect: 1 })
+  // The counting rule and the not-a-defect sentence reach the version-19 body's Chinese brief (in prose) and the review
+  // (in the frozen English requirement), so only the review carries the historical English phrases.
+  expect(seen).toEqual({ counting: 1, aim: 0, notDefect: 1 })
 })
 
 it('tells every real logged research-planning and research child that a catalog-embedded kind names no predefined option list', async () => {
@@ -434,7 +442,7 @@ it('repairs a settings review whose quote adds words to its source by rewriting 
   expect(saved.checks[0]!.evidence[0]!.quote).not.toContain('进一步确认')
 })
 
-it('serves every review input as plain prose, never stored JSON, while other stages keep reading stored text', async () => {
+it('serves review inputs as plain prose, trims the book outline to the reviewed chapter, while other stages keep reading stored text', async () => {
   const fixture = await useWritingFixture()
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
@@ -442,8 +450,16 @@ it('serves every review input as plain prose, never stored JSON, while other sta
   const reviews = [...fixture.stages.values()].filter(stage => stage.kind === 'review')
   expect(reviews.length).toBeGreaterThan(0)
   for (const stage of reviews) for (const source of stage.sources.values()) {
-    expect(source.view, `${stage.sessionId} ${source.kind}`).toBe('prose')
+    // A chapter review reads the book outline as that chapter's feed; every other input is reader-facing prose.
+    expect(source.view, `${stage.sessionId} ${source.kind}`).toBe(source.kind === 'book-outline' && source.view === 'feed' ? 'feed' : 'prose')
     for (const scaffolding of ['"sceneId"', '"chapterNumber"', '"inputRefs"', '"sha256"']) expect(source.text).not.toContain(scaffolding)
+  }
+  // A chapter review never sees the whole book plan: a feed is the reviewed chapter alone.
+  for (const stage of reviews) {
+    for (const source of [...stage.sources.values()].filter(item => item.view === 'feed')) {
+      const stored = fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: source.artifactId })
+      expect([...source.text].length, `${stage.sessionId} book outline`).toBeLessThan([...stored.text].length)
+    }
   }
   const bodyReview = reviews.find(stage => [...stage.sources.values()].some(source => source.kind === 'body' && source.artifactId === stage.task?.reviewed?.artifactId))!
   const bodySource = bodyReview.sources.get(bodyReview.task!.reviewed!.artifactId)!
@@ -624,7 +640,7 @@ it('replays a rejected over-bound settings candidate deterministically on resume
 it.each([
   { label: 'too long', limits: { minChapterWords: 3000, maxChapterWords: 4501 }, sceneCounts: [2200, 1899, 1500], direction: 'over' },
   { label: 'too short', limits: { minChapterWords: 3000, maxChapterWords: 5000 }, sceneCounts: [900, 700, 500], direction: 'under' },
-] as const)('tells a $label first body its exact count, the range, every scene count and a proportional rescale, with the length repair line', async ({ limits, sceneCounts, direction }) => {
+] as const)('tells a $label first body its exact count, the range, every scene count and a scene-targeted repair, with the length repair line', async ({ limits, sceneCounts, direction }) => {
   const fixture = await useWritingFixture({ executionLimits: limits, intervene: scaledFirstBody(sceneCounts) })
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
@@ -644,13 +660,29 @@ it.each([
   const [firstId, first] = bodies[0]!
   const [repairId, repair] = bodies[1]!
   const line = rangeLines(min, max).body
-  const firstRequirements = loggedRequirements(await loggedPrompt(fixture, firstId))
-  expect(firstRequirements).toContain(line)
-  expect(firstRequirements).not.toContain(lengthRepairLine)
-  expect(firstRequirements).not.toContain(reviewRepairLine)
+  // Version 19 aims at the range midpoint, while the containment range stays the configured one.
+  const aim = Math.round((min + max) / 2)
+  const firstPrompt = await loggedPrompt(fixture, firstId)
+  if (firstPrompt.includes('\n\nTASK_DATA\n\n')) {
+    const firstRequirements = loggedRequirements(firstPrompt)
+    expect(firstRequirements).toContain(line)
+    expect(firstRequirements).not.toContain(lengthRepairLine)
+    expect(firstRequirements).not.toContain(reviewRepairLine)
+  } else {
+    expect(firstPrompt).toContain(`目标篇幅约 ${aim} 字`)
+    expect(firstPrompt).toContain(`可接受范围 ${min}–${max} 字`)
+    expect(firstPrompt).not.toContain(lengthRepairLine)
+    expect(firstPrompt).not.toContain(reviewRepairLine)
+  }
   expect(first.task?.validationError ?? null).toBeNull()
   const gap = direction === 'over' ? `${total - max} over the maximum` : `${min - total} under the minimum`
-  expect(repair.task?.validationError).toBe(`The host counted ${total} Story-counted words (accepted ${min}–${max}): ${gap}. Scene counts: chapter-1-scene-1 ${sceneCounts[0]}, chapter-1-scene-2 ${sceneCounts[1]}, chapter-1-scene-3 ${sceneCounts[2]}. Return the complete chapter at about ${min} words by ${direction === 'over' ? 'condensing' : 'expanding'} every scene proportionally; keep every required event, scene identity and the chapter's actual outcome.`)
+  // Version 18 repairs length where the chapter is weakest. It does not ask for an equal proportional rescale.
+  const repairInstruction = direction === 'over'
+    ? `Tighten redundant explanation and repeated passages, keeping the chapter’s core dramatic push and pull, every sceneId and every required event. Return the complete chapter at about ${aim} words.`
+    : `Deepen only the weakest or most dramatically charged one or two scenes with concrete action, pauses, interior push and pull and natural dialogue; do not stretch every scene proportionally. Keep every sceneId and every required event, and return the complete chapter at about ${aim} words.`
+  expect(repair.task?.validationError).toBe(`The host counted ${total} Story-counted words (accepted ${min}–${max}): ${gap}. Scene counts: chapter-1-scene-1 ${sceneCounts[0]}, chapter-1-scene-2 ${sceneCounts[1]}, chapter-1-scene-3 ${sceneCounts[2]}. ${repairInstruction}`)
+  expect(repair.task?.validationError).not.toContain('by condensing every scene proportionally')
+  expect(repair.task?.validationError).not.toContain('by expanding every scene proportionally')
   const repairRequirements = loggedRequirements(await loggedPrompt(fixture, repairId))
   expect(repairRequirements).toEqual([BODY_PATCH_REQUIREMENT])
   expect(repairRequirements).not.toContain(lengthRepairLine)

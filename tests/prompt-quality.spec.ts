@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { nativeStageOutputSchema } from '../src/native-stage-schema.ts'
 import { buildStagePrompt, type StagePromptKind } from '../src/stage-prompts.ts'
 
-const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity']
 const REPAIR_STEP = 'one repair step'
 const PEOPLE = 'one present want'
@@ -66,7 +66,10 @@ it('asks the reviewer for one repair step and keeps taste advisory', () => {
   }
   expect(review('body')).toContain('prior applied fact and the sentence that breaks it')
   expect(review('body')).toContain('the host itself blocks the chapter')
+  // The version-6 body sentence is frozen, and no later version may restate it: a run only passes aiToneBlocking below 7.
   expect(review('body')).toContain('AI-tone issues stay category style')
+  const later = buildStagePrompt({ ...base, kind: 'review', promptVersion: 16, aiToneBlocking: true, reviewedKind: 'body' })
+  expect(later).toContain('AI-tone issues stay category style')
   expect(review('chapter-outline')).toContain('vague but present plan')
   expect(review('book-outline')).toContain('thin but present arc')
   expect(review('continuity')).toContain('A plain summary is not a block')

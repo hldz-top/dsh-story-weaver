@@ -3,12 +3,13 @@ import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { describe, expect, it } from 'vitest'
 import { parseArtifactId } from '../src/contracts.ts'
 import { nativeStageOutputSchema } from '../src/native-stage-schema.ts'
-import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, type OutlinePatch } from '../src/outline-repair.ts'
+import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, V19_CHAPTER_OUTLINE_PATCH_RULE, type OutlinePatch, type OutlineRepairKind } from '../src/outline-repair.ts'
 import { splitParagraphTexts } from '../src/paragraphs.ts'
 import { StageValidationRejection } from '../src/stage-rejection.ts'
 import { parseBookOutlineOutput, parseChapterOutlineOutput, StageOutputSchemas } from '../src/stage-output.ts'
+import type { PromptVersion } from '../src/stage-prompts.ts'
 
-const source = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
+const source = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001') }
 const book = {
   version: 1 as const,
   inputRefs: [source],
@@ -80,7 +81,7 @@ describe('outline patch apply', () => {
     expect(splitParagraphTexts(sample)).toEqual(['甲段。', '乙段不变。', '丙段。'])
     const prompt = buildOutlineRepairPrompt({
       novelId: 'novel_00000000-0000-4000-8000-000000000000', kind: 'book-outline', prior: { ...book, contentMarkdown: sample },
-      inputs: [{ artifactId: source.artifactId, sha256: source.sha256, kind: 'book-outline', chars: sample.length }],
+      inputs: [{ artifactId: source.artifactId, kind: 'book-outline', chars: sample.length }],
       task: { kind: 'book-outline', chapterCount: 2, validationError: 'Resolve the blocking issues in the exact supplied review.' },
       inputRefs: [source],
     })
@@ -132,5 +133,48 @@ describe('outline patch apply', () => {
       expect(outlineRepairUsesPatch(version, 'chapter-outline', true)).toBe(false)
     }
     expect(StageOutputSchemas['book-outline'].safeParse(book).success).toBe(true)
+  })
+})
+
+/** A repair prompt for one admitted outline at one prompt version; the task is the same in every case. */
+function repairPrompt(kind: OutlineRepairKind, promptVersion?: PromptVersion): string {
+  return buildOutlineRepairPrompt({
+    novelId: 'novel_00000000-0000-4000-8000-000000000000', kind, prior: kind === 'chapter-outline' ? chapter : book,
+    inputs: [{ artifactId: source.artifactId, kind, chars: 120 }],
+    task: { kind, chapterNumber: 1, validationError: 'prompt version 19 allows at most 240 characters of action per scene' },
+    inputRefs: [source],
+    ...(promptVersion === undefined ? {} : { promptVersion }),
+  })
+}
+
+describe('version-19 chapter-outline patch rule', () => {
+  it('keeps the earlier chapter-outline prompt bytes when no version or version 18 is given', () => {
+    const omitted = repairPrompt('chapter-outline')
+    expect(omitted).not.toContain(V19_CHAPTER_OUTLINE_PATCH_RULE)
+    expect(omitted).not.toContain('宿主硬上限 240 字')
+    expect(repairPrompt('chapter-outline', 18)).toBe(omitted)
+    expect(repairPrompt('chapter-outline', 19)).not.toBe(omitted)
+  })
+
+  it('states the 80–160 target, the 240 ceiling and the facts a compression must keep, after the patch instructions', () => {
+    const prompt = repairPrompt('chapter-outline', 19)
+    expect(prompt).toContain(V19_CHAPTER_OUTLINE_PATCH_RULE)
+    expect(prompt).toContain('80–160 字（宿主硬上限 240 字，超过直接拒收）')
+    expect(prompt).toContain('op "set" 替换单场 action')
+    expect(prompt).toContain('op "set-strings" 替换 constraints 数组')
+    expect(prompt).toContain('严禁删掉创作简报指定的开局设定（如穿越/前世背景）、每章硬性配额或已落地的义务事实')
+    expect(prompt).toContain('忽略评审把章纲当正文点评的 advisory 感官或对白扩写建议')
+    // The rule sits between the shared patch instructions and TASK_DATA, and the task envelope is unchanged.
+    const rule = prompt.indexOf(V19_CHAPTER_OUTLINE_PATCH_RULE)
+    expect(rule).toBeGreaterThan(prompt.indexOf('You repair one admitted book outline or chapter outline'))
+    expect(rule).toBeLessThan(prompt.indexOf('\n\nTASK_DATA\n\n'))
+    expect(prompt).toContain('Return an outline patch of only the fields or paragraphs that change')
+  })
+
+  it('never adds the chapter-outline rule to a book outline', () => {
+    const prompt = repairPrompt('book-outline', 19)
+    expect(prompt).not.toContain(V19_CHAPTER_OUTLINE_PATCH_RULE)
+    expect(prompt).toBe(repairPrompt('book-outline', 18))
+    expect(prompt).toContain('Return an outline patch')
   })
 })

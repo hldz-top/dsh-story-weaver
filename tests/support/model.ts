@@ -1,11 +1,13 @@
 /** Deterministic model responses exercise the real loop without network access. */
-import { LlmAdapter, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
+import { LlmAdapter, ReasoningEffortId, ToolCallId, type GenerateOptions, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 
 export class ScriptedModel extends LlmAdapter {
   readonly requests: GenerateOptions[] = []
   constructor(private readonly reply: (request: GenerateOptions, index: number) => StreamChunk[] | Promise<StreamChunk[]>) { super() }
   override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
-    return Promise.resolve({ provider, id: model, name: model })
+    // The fixture route advertises the three efforts a real writing model publishes, so an explicit stage effort is admissible.
+    return Promise.resolve({ provider, id: model, name: model,
+      reasoning: { efforts: [{ id: ReasoningEffortId('low'), name: 'Low' }, { id: ReasoningEffortId('high'), name: 'High' }, { id: ReasoningEffortId('max'), name: 'Max' }] } })
   }
   override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
     const index = this.requests.push(options) - 1

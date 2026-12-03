@@ -15,7 +15,7 @@ const fixtureInput: ChapterMetricsInput = {
 }
 const prompt = {
   novelId: 'novel_00000000-0000-4000-8000-000000000000' as never,
-  inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'body', chars: 10 }],
+  inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'body', chars: 10 }],
   task: '{"x":1}', requirements: ['r1'],
 }
 

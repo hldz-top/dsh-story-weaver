@@ -10,7 +10,7 @@ const inputs = { version: 1, novelId, briefArtifactId: artifactId, sessionId: 'a
 
 function artifact(kind: ArtifactKind, text: string): Artifact {
   return { id: artifactId, novelId, kind, revision: 1, text, chars: [...text].length,
-    bytes: Buffer.byteLength(text), sha256: createHash('sha256').update(text).digest('hex') }
+    bytes: Buffer.byteLength(text), }
 }
 
 it('preserves every creative-brief byte including existing Markdown and line endings', () => {
@@ -36,7 +36,7 @@ it('shows recorded Markdown as inert readable text and exposes native sources an
     findings: [{ questionId: 'tides', callIds: ['native-search'], conclusion: '证据不足。', adequate: false, outcome: 'insufficient' }],
     observations: [{ callId: 'native-search', name: 'web_search', input: { queries: ['tidal cycle'] }, callSeq: 11, resultSeq: 12, status: 'succeeded', error: null,
       sources: [{ sourceIndex: 0, url: 'https://example.test/>[evil](javascript:bad)', title: null, excerpt: hostile,
-        offset: 3, totalChars: 100, sha256: 'a'.repeat(64), truncated: true }] }],
+        offset: 3, totalChars: 100, truncated: true }] }],
   })
   const markdown = artifactMarkdown(artifact('research-evidence', text))
   expect(markdown).toContain('# Research evidence\n')
@@ -52,7 +52,7 @@ it('shows recorded Markdown as inert readable text and exposes native sources an
   expect(markdown).not.toContain('<script>')
   expect(markdown).toContain('Excerpt truncated: Yes')
   expect(markdown).toContain('Call sequence: 11; result sequence: 12')
-  expect(markdown).toContain('Recorded source SHA-256: ' + 'a'.repeat(64))
+  expect(markdown).not.toContain('SHA-256')
 })
 
 it('refuses malformed or structurally invalid persisted research JSON', () => {
@@ -63,7 +63,7 @@ it('refuses malformed or structurally invalid persisted research JSON', () => {
 
 it('renders the complete settings dimension, facts and exact input versions as a candidate document', () => {
   const content = '# Harbor\n' + 'The lighthouse remains dark.\n'.repeat(400) + '`````\n# Embedded heading\nEND-SETTINGS'
-  const text = JSON.stringify({ version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId, sha256: 'a'.repeat(64) }],
+  const text = JSON.stringify({ version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId }],
     facts: [{ id: 'genre', statement: 'A mystery.' }, { id: 'world', statement: 'A fictional harbor.' }], contentMarkdown: content })
   const markdown = artifactMarkdown(artifact('settings-dimension', text))
   expect(markdown).toContain('# Settings dimension\n')
@@ -76,7 +76,8 @@ it('renders the complete settings dimension, facts and exact input versions as a
   expect(markdown).toContain('## Fact 1\n\nFact ID\n\ngenre\n\nStatement\n\nA mystery.')
   expect(markdown).toContain('## Fact 2\n\nFact ID\n\nworld\n\nStatement\n\nA fictional harbor.')
   expect(markdown).toContain('Input 1 artifact: ' + artifactId)
-  expect(markdown).toContain('Input 1 SHA-256: ' + 'a'.repeat(64))
+  // The readable projection carries no content digest: the artifact id names the exact stored version.
+  expect(markdown).not.toContain('SHA-256')
   expect(markdown).toContain('Kind: settings-dimension')
   expect(markdown).toMatch(/\n$/)
 })
@@ -84,8 +85,8 @@ it('renders the complete settings dimension, facts and exact input versions as a
 it('renders review checks, blocking and advisory issues, quoted evidence and exact reviewed identity', () => {
   const reviewedId = parseArtifactId('artifact_00000000-0000-4000-8000-000000000002')
   const quote = '````\n# A quoted heading\nThe lighthouse was dark.'
-  const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId, sha256: 'a'.repeat(64) }],
-    reviewed: { artifactId: reviewedId, sha256: 'b'.repeat(64) },
+  const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId }],
+    reviewed: { artifactId: reviewedId },
     checks: [{ category: 'consistency', summary: 'The two versions disagree.', evidence: [{ artifactId, quote }] }],
     issues: [
       { id: 'light', severity: 'blocking', category: 'consistency', location: 'Opening scene', message: 'Keep the light off.', evidence: [{ artifactId, quote }] },
@@ -105,16 +106,15 @@ it('renders review checks, blocking and advisory issues, quoted evidence and exa
   expect(markdown).toContain('Vary the sentence rhythm.')
   expect(markdown).toContain('Source artifact: ' + reviewedId + '\n\n> The harbor waited.')
   expect(markdown).toContain('Reviewed artifact: ' + reviewedId)
-  expect(markdown).toContain('Reviewed SHA-256: ' + 'b'.repeat(64))
   expect(markdown).toContain('Input 1 artifact: ' + artifactId)
-  expect(markdown).toContain('Input 1 SHA-256: ' + 'a'.repeat(64))
+  expect(markdown).not.toContain('SHA-256')
   expect(markdown).not.toContain('Status: Applied')
 })
 
 it.each([false, true])('reports no blocking findings without claiming adoption (advisory issue: %s)', advisory => {
   const evidence = [{ artifactId, quote: 'The harbor waited.' }]
-  const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId, sha256: 'a'.repeat(64) }],
-    reviewed: { artifactId, sha256: 'b'.repeat(64) },
+  const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId }],
+    reviewed: { artifactId },
     checks: [{ category: 'completeness', summary: 'The required facts are present.', evidence }],
     issues: advisory ? [{ id: 'rhythm', severity: 'advisory', category: 'style', location: 'Final paragraph', message: 'Vary the rhythm.', evidence }] : [],
   })
@@ -126,10 +126,10 @@ it.each([false, true])('reports no blocking findings without claiming adoption (
 })
 
 it.each(['settings-dimension', 'review'] as const)('refuses malformed and incomplete persisted %s JSON', kind => {
-  const settings = { version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId, sha256: 'a'.repeat(64) }],
+  const settings = { version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId }],
     facts: [], contentMarkdown: 'A mystery.' }
-  const review = { version: 1, inputRefs: [{ artifactId, sha256: 'a'.repeat(64) }],
-    reviewed: { artifactId, sha256: 'b'.repeat(64) }, checks: [], issues: [] }
+  const review = { version: 1, inputRefs: [{ artifactId }],
+    reviewed: { artifactId }, checks: [], issues: [] }
   for (const text of ['{', JSON.stringify(kind === 'settings-dimension' ? settings : review)]) {
     expect(() => artifactMarkdown(artifact(kind, text))).toThrowError(expect.objectContaining({ code: 'corrupt-artifact', cause: expect.any(Error) }))
   }
@@ -162,7 +162,8 @@ it('renders chapter plans, complete scene prose and actual continuity without dr
   const body = { version: 1, inputRefs, chapterNumber: 1, scenes: [{ sceneId: 'search', text: prose }] }
   const chapter = artifactMarkdown(artifact('body', JSON.stringify(body)))
   expect(chapter).toContain('## Prose\n\n' + '夜色沉沉。'.repeat(1000) + '  \nEND-BODY\n\n## Provenance\n\n- Artifact: ' + artifactId + '\n- Kind: body\n- Revision: 1\n')
-  expect(chapter).toContain('\n- Scene: search\n- Input artifact: ' + artifactId + '\n- Input SHA-256: ' + 'a'.repeat(64) + '\n')
+  expect(chapter).toContain('\n- Scene: search\n- Input artifact: ' + artifactId + '\n')
+  expect(chapter).not.toContain('SHA-256')
   expect(chapter).not.toContain('```')
   const continuity = { version: 1, inputRefs, chapterNumber: 1, summary: 'The keeper has the manifest.', characters: [{ name: 'Keeper', state: 'At the tower.' }],
     timeline: [{ event: 'Manifest recovered.', evidence: [{ artifactId, quote: 'END-BODY' }] }],
@@ -199,7 +200,7 @@ it('keeps the previous fenced rendering byte-exact so unmodified older preview f
   const stored = artifact('body', JSON.stringify(body))
   expect(legacyArtifactMarkdown(stored)).toBe([
     '# Chapter 2', 'Story word count: 7', '## Prose', '```text\n潮水退去。``\n\n灯亮了。\n```', '## Provenance',
-    `\`\`\`text\nArtifact: ${artifactId}\nKind: body\nRevision: 1\nArtifact SHA-256: ${stored.sha256}\nNovel: ${novelId}\nScene: dock\nScene: tower\nInput artifact: ${artifactId}\nInput SHA-256: ${'a'.repeat(64)}\n\`\`\``,
+    `\`\`\`text\nArtifact: ${artifactId}\nKind: body\nRevision: 1\nArtifact SHA-256: ${createHash('sha256').update(stored.text).digest('hex')}\nNovel: ${novelId}\nScene: dock\nScene: tower\nInput artifact: ${artifactId}\nInput SHA-256: ${'a'.repeat(64)}\n\`\`\``,
   ].join('\n\n') + '\n')
   expect(artifactMarkdown(stored)).toContain('## Prose\n\n潮水退去。&#96;&#96;\n\n灯亮了。\n\n## Provenance\n\n- Artifact: ')
   const brief = artifact('creative-brief', '# 简报')

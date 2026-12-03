@@ -44,7 +44,8 @@ it.each(['text', 'artifact-revision', 'rewritten-artifact', 'matching-character-
   const artifact = document.tables.artifacts[novel.brief.id]
   const reference = document.tables.novels[novel.id]?.briefHistory[0]
   if (artifact === undefined || reference === undefined) throw new Error('Persisted fixture version is missing')
-  if (change === 'text') artifact.text = '变造要求。'
+  // Without a stored digest an in-place edit is caught by the counts, so the replacement text has another length.
+  if (change === 'text') artifact.text = '变造后的要求。'
   if (change === 'artifact-revision') artifact.revision = 2
   if (change === 'rewritten-artifact') {
     artifact.text = '变造后的不同文本。'

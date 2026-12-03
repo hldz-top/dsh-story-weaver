@@ -9,9 +9,8 @@ import { parseReviewOutput } from '../src/stage-output.ts'
 import { buildStagePrompt, type StagePromptKind } from '../src/stage-prompts.ts'
 import type { RunExecutionLimits, WritingRun } from '../src/run-store.ts'
 import { useWritingFixture, type WritingFixtureOptions, type WritingFixtureStage } from './support/writing-fixture.ts'
-import { createHash } from 'node:crypto'
 
-const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot']
 const sourceId = parseArtifactId('artifact_00000000-0000-4000-8000-000000000001')
 const quote = '灯塔终于亮了。'
@@ -122,7 +121,8 @@ describe('version 13 prompt and schema', () => {
     expect(published.properties?.issues?.items?.properties?.poison?.enum).toEqual(['false-target', 'synonym', 'forced', 'none'])
     expect(published.properties?.issues?.items?.required).not.toContain('poison')
     const paragraph = { paragraphId: 'p1', problem: '灯塔终于亮了。' }
-    const review = { version: 1, inputRefs: [{ artifactId: sourceId, sha256: 'a'.repeat(64) }], reviewed: { artifactId: sourceId, sha256: 'a'.repeat(64) },
+    // Version 13 still publishes the content digest as a required reference field.
+    const review = { version: 1, inputRefs: [{ artifactId: sourceId, sha256: 'a'.repeat(64) }], reviewed: { artifactId: sourceId, sha256: 'b'.repeat(64) },
       checks: [{ category: 'completeness', summary: '完整。', evidence: [paragraph] }], issues: [] }
     expect(validateJsonSchemaValue(published, review)).toEqual([])
     const styleIssue = { id: 'ai-tone-1', severity: 'advisory', category: 'style', location: '旁白', message: '破折号过密。', evidence: [paragraph] }
@@ -132,7 +132,7 @@ describe('version 13 prompt and schema', () => {
   })
 
   it('keeps poison on a style issue and rejects it everywhere else', () => {
-    const reviewed = { artifactId: sourceId, sha256: 'a'.repeat(64) }
+    const reviewed = { artifactId: sourceId }
     const evidence = [{ artifactId: sourceId, quote }]
     const expected = { reviewed, inputRefs: [reviewed], requiredChecks: ['completeness'] as const, evidenceSources: [{ artifactId: sourceId, text: quote }] }
     const review = (issue: object) => ({ version: 1, inputRefs: [reviewed], reviewed, checks: [{ category: 'completeness', summary: '完整。', evidence }], issues: [issue] })
@@ -148,10 +148,10 @@ describe('version 13 prompt and schema', () => {
   it('renders poison when the stored issue has one', () => {
     const novelId = parseNovelId('novel_00c38d7c-50d8-4a1b-93f0-188daf5a9859')
     const id = parseArtifactId('artifact_00c38d7c-50d8-4a1b-93f0-188daf5a9859')
-    const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId: id, sha256: 'a'.repeat(64) }], reviewed: { artifactId: id, sha256: 'b'.repeat(64) },
+    const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId: id }], reviewed: { artifactId: id },
       checks: [{ category: 'completeness', summary: '完整。', evidence: [{ artifactId: id, quote }] }],
       issues: [{ id: 'ai-tone-1', severity: 'advisory', category: 'style', location: '旁白', message: '破折号过密。', poison: 'forced', evidence: [{ artifactId: id, quote }] }] })
-    const artifact = (kind: ArtifactKind, body: string): Artifact => ({ id, novelId, kind, revision: 1, text: body, chars: [...body].length, bytes: Buffer.byteLength(body), sha256: createHash('sha256').update(body).digest('hex') })
+    const artifact = (kind: ArtifactKind, body: string): Artifact => ({ id, novelId, kind, revision: 1, text: body, chars: [...body].length, bytes: Buffer.byteLength(body) })
     expect(artifactMarkdown(artifact('review', text))).toContain('Poison: forced')
     const plain = text.replace(',"poison":"forced"', '')
     expect(artifactMarkdown(artifact('review', plain))).not.toContain('Poison:')

@@ -1,5 +1,4 @@
 /** Research evidence admission from persisted native DSH tool results. */
-import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
@@ -32,7 +31,7 @@ function argumentsValue(text: string): unknown {
 
 function nativeSource(sourceIndex: number, url: string, title: string | null, content: string, nativeTruncated: boolean, bodyStart: number, bodyEnd: number, httpStatus: number | null): NativeResearchSource {
   return { sourceIndex, url, title, content, nativeTruncated, bodyStart, bodyEnd, httpStatus,
-    totalChars: [...content].length, sha256: createHash('sha256').update(content).digest('hex') }
+    totalChars: [...content].length }
 }
 
 /** The body excludes the exact installed formatter's display prefix and truncation suffix. */

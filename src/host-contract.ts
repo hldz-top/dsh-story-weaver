@@ -1,7 +1,15 @@
-/** Exact host package this plugin has been verified against. Not a range. */
+/**
+ * Exact host package versions this plugin may load on. Not a range: every entry names one package version whose
+ * module export was resolved, never a release family. `0.2.2-rc.3` is the development target the test suite runs
+ * against. `0.2.3-alpha.2` is the desktop runtime this release is installed into; it is exercised by the release
+ * acceptance run, so a new entry must come with that run and not from a range check.
+ */
 import { createRequire } from 'node:module'
 
 export const VERIFIED_DSH_SUBAGENT_VERSION = '0.2.2-rc.3'
+
+/** Every accepted host package version, newest last. Loading requires an exact membership match. */
+export const VERIFIED_DSH_SUBAGENT_VERSIONS: readonly string[] = [VERIFIED_DSH_SUBAGENT_VERSION, '0.2.3-alpha.2']
 
 const require = createRequire(import.meta.url)
 
@@ -31,11 +39,11 @@ export interface HostSubagentService { start?: unknown; startActivation?: unknow
  */
 export function assertVerifiedDshHost(subagentVersion: string, subagents: HostSubagentService | undefined, agents: unknown): void {
   const resolved = subagentVersion === '' ? 'unresolved' : JSON.stringify(subagentVersion)
-  if (subagentVersion !== VERIFIED_DSH_SUBAGENT_VERSION) {
-    throw new Error(`dsh-story-weaver requires the resolved @deepseek-ai/dsh-subagent package ${VERIFIED_DSH_SUBAGENT_VERSION}. Resolved ${resolved}. The package.json export identifies that module only; it is not a DSH application version, and startActivation existing does not identify a release.`)
+  if (!VERIFIED_DSH_SUBAGENT_VERSIONS.includes(subagentVersion)) {
+    throw new Error(`dsh-story-weaver requires the resolved @deepseek-ai/dsh-subagent package to be one of ${VERIFIED_DSH_SUBAGENT_VERSIONS.join(', ')}. Resolved ${resolved}. The package.json export identifies that module only; it is not a DSH application version, and startActivation existing does not identify a release.`)
   }
   if (subagents === undefined || typeof subagents.startActivation !== 'function' || typeof subagents.start === 'function') {
-    throw new Error(`The loaded subagents service does not match the verified ${VERIFIED_DSH_SUBAGENT_VERSION} contract: startActivation must be a function and start must be absent. This shape check does not identify any other DSH release.`)
+    throw new Error(`The loaded subagents service does not match the verified ${subagentVersion} contract: startActivation must be a function and start must be absent. This shape check does not identify any other DSH release.`)
   }
-  if (agents === undefined) throw new Error(`dsh-story-weaver requires the host agents service on DSH ${VERIFIED_DSH_SUBAGENT_VERSION} before writing storage opens.`)
+  if (agents === undefined) throw new Error(`dsh-story-weaver requires the host agents service on DSH ${subagentVersion} before writing storage opens.`)
 }

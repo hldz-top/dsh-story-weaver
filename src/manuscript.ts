@@ -1,13 +1,12 @@
 /** Manuscript version publication and reviewed adoption over one writing domain. */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import { planSettings } from './settings-plan.ts'
 import { manuscriptTargetSchema, settingsCollectionSchema, type ManuscriptRecord } from './manuscript-records.ts'
 import { paragraphsOfStoredCandidate } from './candidate-paragraphs.ts'
 import { hasParagraphCitation } from './paragraphs.ts'
 import { parseBodyOutput, parseBookOutlineOutput, parseChapterOutlineOutput, parseContinuityOutput, parseContinuitySnapshot, parseReviewOutput, StageOutputSchemas, type ReviewAdmission } from './stage-output.ts'
-import { WritingError } from './contracts.ts'
+import { nextArtifactId, WritingError } from './contracts.ts'
 import { checkModelArtifactBytes, parseModelOutput } from './stage-rejection.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { Domain } from '@deepseek-ai/dsh-storage-domain'
@@ -437,7 +436,6 @@ export class ManuscriptStore {
   private generatedOutput(actor: Actor, novel: NovelRecord, target: GeneratedManuscriptTarget, refs: readonly StageInputRef[], researchPlanId: ArtifactId, value: unknown, revisionOf: ArtifactId | null) {
     const allSources = refs.map(ref => {
       const source = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: ref.artifactId })
-      if (source.sha256 !== ref.sha256) throw new WritingError('corrupt-artifact', 'Manuscript input hash differs from saved content')
       return source
     })
     if (revisionOf !== null) {
@@ -589,7 +587,6 @@ export class ManuscriptStore {
     const refs = [inputRef(candidate.artifact), ...candidate.inputRefs]
     const evidenceSources = refs.map(ref => {
       const source = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: ref.artifactId })
-      if (source.sha256 !== ref.sha256) throw new WritingError('corrupt-artifact', 'Manuscript review input hash differs from saved content')
       return { artifactId: source.id, text: source.kind === 'body' ? assembleBody(StageOutputSchemas.body.parse(JSON.parse(source.text))) : source.text }
     })
     const stored = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: candidate.artifact.id })
@@ -680,7 +677,6 @@ export class ManuscriptStore {
       const value: unknown = JSON.parse(stored.text)
       const sources = candidate.inputRefs.map(ref => {
         const artifact = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: ref.artifactId })
-        if (artifact.sha256 !== ref.sha256) throw new Error('Input hash differs from immutable content')
         const upstream = novel.manuscriptHistory.find(item => item.artifact.id === ref.artifactId)
         if (upstream !== undefined) this.validateCandidate(actor, novel, upstream, path)
         return artifact
@@ -770,7 +766,7 @@ export class ManuscriptStore {
   private artifact<K extends ManuscriptKind | 'review'>(novelId: NovelId, kind: K, text: string): Artifact<K> {
     const bytes = Buffer.byteLength(text, 'utf8')
     if (bytes > this.owner.limits.maxArtifactBytes) throw new WritingError('artifact-too-large', 'Artifact exceeds the configured UTF-8 byte limit')
-    return { id: brandString<ArtifactId>(`artifact_${randomUUID()}`), novelId, kind, revision: 1, text, sha256: createHash('sha256').update(text).digest('hex'), chars: [...text].length, bytes }
+    return { id: nextArtifactId(id => this.domain.table('artifacts').get(id) !== undefined), novelId, kind, revision: 1, text, chars: [...text].length, bytes }
   }
 }
 
@@ -783,10 +779,10 @@ function convergenceOf(reviewId: ArtifactId, convergence: { readonly failCount: 
 }
 function digest(value: unknown): string { return createHash('sha256').update(JSON.stringify(value)).digest('hex') }
 function sameRequest(stored: string, received: string): void { if (stored !== received) throw new WritingError('request-conflict', 'Request ID was already used with different input') }
-function inputRef(ref: ArtifactRef): StageInputRef { return { artifactId: ref.id, sha256: ref.sha256 } }
+function inputRef(ref: ArtifactRef): StageInputRef { return { artifactId: ref.id, ...(ref.sha256 === undefined ? {} : { sha256: ref.sha256 }) } }
 function reference<K extends ManuscriptKind | 'review'>(artifact: Artifact<K>): ArtifactRef<K> {
-  const { id, kind, revision, sha256, chars, bytes } = artifact
-  return { id, kind, revision, sha256, chars, bytes }
+  const { id, kind, revision, chars, bytes, sha256 } = artifact
+  return { id, kind, revision, chars, bytes, ...(sha256 === undefined ? {} : { sha256 }) }
 }
 
 function slot(target: ManuscriptTarget): string { return `${target.kind}:${'chapterNumber' in target ? target.chapterNumber : null}` }
@@ -801,5 +797,5 @@ function requiredChecks(kind: ManuscriptKind): ReviewCategory[] {
 function sameRefs(left: readonly StageInputRef[], right: readonly StageInputRef[]): boolean {
   return left.length === right.length && new Set(left.map(ref => ref.artifactId)).size === left.length
     && new Set(right.map(ref => ref.artifactId)).size === right.length
-    && left.every(ref => right.some(other => ref.artifactId === other.artifactId && ref.sha256 === other.sha256))
+    && left.every(ref => right.some(other => ref.artifactId === other.artifactId))
 }

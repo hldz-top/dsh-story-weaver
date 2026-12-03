@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { buildStagePrompt, type StagePromptKind } from '../src/stage-prompts.ts'
 
-const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity']
 
 it('keeps versions 1 through 6 free of the version-7 sentences', () => {

@@ -17,7 +17,7 @@ const base: ResearchStageRequest = {
   briefArtifactId: parseArtifactId('artifact_00000000-0000-4000-8000-0000000000a1'),
   purpose: 'Establish the evidence needed for settings dimension a1.',
   requestId: parseRequestId('settings-retrieval-request'),
-  inputs: [{ id: parseArtifactId('artifact_00000000-0000-4000-8000-0000000000a1'), kind: 'creative-brief', revision: 1, sha256: 'b'.repeat(64), chars: 40, bytes: 80 }],
+  inputs: [{ id: parseArtifactId('artifact_00000000-0000-4000-8000-0000000000a1'), kind: 'creative-brief', revision: 1, chars: 40, bytes: 80 }],
 }
 const inputOnly = { mode: 'input-only' as const, reason: 'The supplied premise defines this fictional output.', questions: [{ id: 'local', kind: 'creative' as const, question: 'Which fictional label fits?', reason: 'The brief already chooses it.' }], externalRequirements: [] }
 const external = { mode: 'external-required' as const, reason: 'A real place name is missing.', questions: [{ id: 'place', kind: 'external' as const, question: 'Which harbor is this?', reason: 'The scene needs a real coast.' }], externalRequirements: [{ questionId: 'place', outputDecision: 'Name the harbor.', missingFact: 'The real harbor name.' }] }

@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { bodyFeed } from '../src/prose-view.ts'
 
-const inputRefs = [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001', sha256: 'a'.repeat(64) }]
+const inputRefs = [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' }]
 const book = JSON.stringify({
   version: 1, inputRefs, contentMarkdown: '全书 20%–40% 是追查。七场配额 400／310。', ending: '船队返航。',
   characterArcs: [{ character: '沈遥', development: '他从隐瞒走向核对。' }],

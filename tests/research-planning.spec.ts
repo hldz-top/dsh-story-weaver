@@ -12,7 +12,7 @@ const request: Omit<ResearchPlanningRequest, 'outputTarget'> = {
   briefArtifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'),
   purpose: 'Establish the evidence needed for settings dimension a3.',
   requestId: parseRequestId('planning-request'),
-  inputs: [{ id: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), kind: 'creative-brief', revision: 1, sha256: 'a'.repeat(64), chars: 3100, bytes: 6200 }],
+  inputs: [{ id: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), kind: 'creative-brief', revision: 1, chars: 3100, bytes: 6200 }],
 }
 
 it('quotes stage data while scoping research to exactly TASK_DATA.outputTarget', () => {

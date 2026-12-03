@@ -13,7 +13,8 @@ const artifactRefSchema = z.strictObject({
   id: artifactIdSchema,
   kind: z.literal('creative-brief'),
   revision: z.number().int().positive(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  /** Legacy records only: newer artifacts are identified by id alone. */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   chars: z.number().int().nonnegative(),
   bytes: z.number().int().nonnegative(),
 })
@@ -39,7 +40,7 @@ const legacyNovelSchema = z.strictObject({
 const legacySettingsRecordSchema = z.strictObject({
   artifact: artifactRefSchema.extend({ kind: z.literal('settings-dimension') }),
   dimensionCode: z.string().min(1), researchPlanId: artifactIdSchema,
-  inputRefs: z.array(z.strictObject({ artifactId: artifactIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) })).nonempty(),
+  inputRefs: z.array(z.strictObject({ artifactId: artifactIdSchema, /** Legacy records only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() })).nonempty(),
   childSessionId: z.string().min(1).transform(brandString<SessionId>),
   request: requestReceiptSchema,
   reviewHistory: z.array(z.strictObject({ artifact: artifactRefSchema.extend({ kind: z.literal('review') }), request: requestReceiptSchema, childSessionId: z.string().min(1).transform(brandString<SessionId>), blocking: z.boolean() })),
@@ -55,7 +56,10 @@ const legacyManuscriptRecordSchema = z.strictObject(legacyManuscriptFields).refi
 const manuscriptNovelSchema = z.strictObject({ ...settingsNovelSchema.shape, recordVersion: z.literal(4), ...manuscriptFields, manuscriptHistory: z.array(legacyManuscriptRecordSchema) })
 /** Written after a settings layer passes. Absent on novels saved before snapshot reuse. `briefId` is absent on snapshots saved before project specification ids. */
 const settingsSnapshotSchema = z.strictObject({
-  briefSha256: z.string().regex(/^[a-f0-9]{64}$/),
+  /** The brief this collection was built for. Rewritten as an artifact id; older records keep the digest. */
+  briefArtifactId: artifactIdSchema.optional(),
+  /** Legacy records only. */
+  briefSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   briefId: z.string().regex(/^[a-f0-9]{8}$/).optional(),
   roots: z.array(z.string().regex(/^[a-z][a-z0-9]*$/)).nonempty(),
   artifactId: artifactIdSchema,

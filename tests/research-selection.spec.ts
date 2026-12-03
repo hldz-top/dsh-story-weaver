@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { expect, it } from 'vitest'
@@ -38,8 +37,7 @@ const sampleCallId = brandString<ToolCallId>('sample-call')
 const questions = [{ id: 'fact', kind: 'external' as const, question: 'What happened?', reason: 'The required scene needs the recorded real fact.' }]
 function sampleLog(content: string, httpStatus: number | null = null): NativeResearchObservation[] {
   return [{ callId: sampleCallId, name: httpStatus === null ? 'web_search' : 'web_fetch', input: httpStatus === null ? { queries: ['fact'] } : { url: 'https://example.test/fact' },
-    callSeq: 1, resultSeq: 2, status: 'succeeded', error: null, rejectedSources: [], sources: [{ sourceIndex: 0, url: 'https://example.test/fact', title: 'Recorded fact', content,
-      sha256: createHash('sha256').update(content).digest('hex'), totalChars: [...content].length, bodyStart: 0, bodyEnd: [...content].length, httpStatus, nativeTruncated: false }] }]
+    callSeq: 1, resultSeq: 2, status: 'succeeded', error: null, rejectedSources: [], sources: [{ sourceIndex: 0, url: 'https://example.test/fact', title: 'Recorded fact', content, totalChars: [...content].length, bodyStart: 0, bodyEnd: [...content].length, httpStatus, nativeTruncated: false }] }]
 }
 function finding(offset: number, limit: number): ResearchSelectedFinding {
   return { questionId: 'fact', callIds: [sampleCallId], adequate: true, conclusion: 'The supplied passage supports the scene.', selections: [{ callId: sampleCallId, sourceIndex: 0, offset, limit }] }

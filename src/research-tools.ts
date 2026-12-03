@@ -36,7 +36,7 @@ const researchOutput = {
 
 const nullableText = { required: true, oneOf: [{ type: 'string' }, { type: 'null' }] } as const
 const sourceProperties = {
-  sourceIndex: integer, url: text, title: nullableText, sha256: text, totalChars: integer,
+  sourceIndex: integer, url: text, title: nullableText, totalChars: integer,
   bodyStart: integer, bodyEnd: integer,
   httpStatus: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] },
   nativeTruncated: { type: 'boolean', required: true },

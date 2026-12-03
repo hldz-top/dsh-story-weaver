@@ -40,7 +40,7 @@ export const CHARACTER_SHEET_PATCH_REQUIREMENT = 'Return a settings patch that s
 export function buildCharacterSheetRepairPrompt(request: {
   novelId: string
   prior: SettingsDimensionOutput
-  inputs: readonly { artifactId: string; sha256: string; kind: string; chars: number }[]
+  inputs: readonly { artifactId: string; kind: string; chars: number; sha256?: string }[]
   task: object
   inputRefs: readonly unknown[]
 }): string {

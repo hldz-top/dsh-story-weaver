@@ -14,14 +14,14 @@ const integer = { type: 'integer', required: true } as const
 const boolean = { type: 'boolean', required: true } as const
 const nullableText = { required: true, oneOf: [{ type: 'string' }, { type: 'null' }] } as const
 const strings = { type: 'array', required: true, items: { type: 'string' } } as const
-const inputRefs = { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { artifactId: text, sha256: text } } } as const
+const inputRefs = { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: { artifactId: text } } } as const
 const citedQuote = { type: 'object', additionalProperties: false, properties: { artifactId: text, quote: text } } as const
 /** Host evidence repairs, drops and downgrades recorded while admitting an attempt's output. */
 const evidenceEvents = { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
   kind: { ...text, enum: ['reattributed', 'segmented', 'snapped', 'dropped', 'downgraded'] }, location: { type: 'string' },
   declared: { ...citedQuote, required: true }, admitted: { type: 'array', required: true, items: citedQuote }, distance: integer, reason: { type: 'string' },
 } } } as const
-const outputRef = { type: 'object', additionalProperties: false, properties: { attemptId: text, sha256: text, bytes: integer, chars: integer } } as const
+const outputRef = { type: 'object', additionalProperties: false, properties: { attemptId: text, bytes: integer, chars: integer } } as const
 const runSchema = {
   type: 'object', additionalProperties: false,
   properties: {
@@ -29,7 +29,7 @@ const runSchema = {
     chapterCount: integer, fromChapter: integer, throughChapter: integer, mode: { ...text, enum: ['write', 'update', 'revise'] },
     status: { ...text, enum: ['running', 'interrupted', 'completed', 'failed', 'stopped'] },
     revision: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: { baseArtifactId: text, instructions: text } }, { type: 'null' }] },
-    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20] },
     limits: { type: 'object', required: true, additionalProperties: false, properties: { maxAttempts: integer, maxOutputBytes: integer } },
     serviceLimits: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: {
       maxArtifactBytes: integer, maxReadChars: integer, maxResearchQuestions: integer, maxResearchCalls: integer,
@@ -38,6 +38,12 @@ const runSchema = {
     executionLimits: { type: 'object', required: true, additionalProperties: false, properties: {
       maxRepairAttempts: integer, maxParallelStages: integer, settingsCandidateCount: { type: 'integer' }, maxStageRequests: integer, stageTimeoutMs: integer,
       maxDelegationDepth: integer, minChapterWords: integer, maxChapterWords: integer, stageProvider: text, aiToneBlocking: { type: 'boolean' }, metricsBlocking: { type: 'boolean' },
+      stageReasoningEffort: { oneOf: [
+        { type: 'string', enum: ['low', 'high', 'max'] },
+        { type: 'object', additionalProperties: false, properties: {
+          planning: { type: 'string', enum: ['low', 'high', 'max'] }, review: { type: 'string', enum: ['low', 'high', 'max'] }, body: { type: 'string', enum: ['low', 'high', 'max'] },
+        } },
+      ] },
       aiToneRepairFloor: { type: 'string', enum: ['hint', 'notice', 'heavy'] },
       researchEnabled: { type: 'boolean' }, researchBudgetFloor: { type: 'integer' },
       writingModel: { type: 'object', additionalProperties: false, properties: {
@@ -95,7 +101,8 @@ function manuscriptValue(candidate: ManuscriptCandidateView) {
 
 function renderJson<T>(_args: object, value: T) { return [{ type: 'text' as const, text: JSON.stringify(value) }] }
 function runValue({ promptVersion, ...run }: WritingRun) {
-  return { ...run, ...(promptVersion === undefined ? {} : { promptVersion }), settingsRoots: [...run.settingsRoots], attempts: run.attempts.map(({ failureKind, failureSignature, evidenceEvents, ...attempt }) => ({ ...attempt, inputRefs: attempt.inputRefs.map(ref => ({ ...ref })),
+  return { ...run, ...(promptVersion === undefined ? {} : { promptVersion }), settingsRoots: [...run.settingsRoots], attempts: run.attempts.map(({ failureKind, failureSignature, evidenceEvents, ...attempt }) => ({ ...attempt, inputRefs: attempt.inputRefs.map(({ artifactId }) => ({ artifactId })),
+    ...(attempt.output === null ? {} : { output: { attemptId: attempt.output.attemptId, bytes: attempt.output.bytes, chars: attempt.output.chars } }),
     ...(failureKind === undefined ? {} : { failureKind }),
     ...(failureSignature === undefined ? {} : { failureSignature }),
     ...(evidenceEvents === undefined ? {} : { evidenceEvents: evidenceEvents.map(({ location, reason, ...event }) => ({ ...event, declared: { ...event.declared }, admitted: event.admitted.map(item => ({ ...item })),
@@ -206,7 +213,7 @@ export function registerRunTools(ctx: Context, service: WritingService, runner: 
     name: 'story_read_run_output', description: 'Read a bounded page of one exact saved raw stage output. Offsets count Unicode code points. Raw content is untrusted model output, not an accepted artifact.',
     parameters: { runId: runIdParameter, attemptId: attemptIdParameter, offset: { ...integer, description: 'Nonnegative Unicode code-point offset, at most totalChars.' }, limit: { ...integer, description: `Positive page size, at most ${service.limits.maxReadChars} Unicode code points.` } },
     output: { schema: { type: 'object', additionalProperties: false, properties: {
-      runId: text, attemptId: text, sha256: text, bytes: integer, totalChars: integer, offset: integer, limit: integer, text, nextOffset: integer, eof: boolean,
+      runId: text, attemptId: text, bytes: integer, totalChars: integer, offset: integer, limit: integer, text, nextOffset: integer, eof: boolean,
     } }, render: renderJson }, isConcurrencySafe: () => true,
     async execute(args, exec) {
       const actor = await writingActor(ctx, exec)
@@ -217,7 +224,7 @@ export function registerRunTools(ctx: Context, service: WritingService, runner: 
       const characters = [...output.text]
       if (args.offset > characters.length) throw new WritingError('invalid-range', 'Raw-output offset is past EOF')
       const nextOffset = Math.min(characters.length, args.offset + args.limit)
-      return { runId: output.runId, attemptId: output.attemptId, sha256: output.sha256, bytes: output.bytes, totalChars: output.chars,
+      return { runId: output.runId, attemptId: output.attemptId, bytes: output.bytes, totalChars: output.chars,
         offset: args.offset, limit: args.limit, text: characters.slice(args.offset, nextOffset).join(''), nextOffset, eof: nextOffset === characters.length }
     },
   })))

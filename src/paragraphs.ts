@@ -1,5 +1,4 @@
 /** Stable paragraph ids for review citations. The host re-splits the candidate body; the model cites an id. */
-import { createHash } from 'node:crypto'
 import { echo, StageValidationRejection } from './stage-rejection.ts'
 
 /** One block of candidate body text, in reading order. `id` is its position in this split (`p1`, `p12`). */
@@ -8,8 +7,6 @@ export interface NumberedParagraph {
   readonly id: string
   /** Exact paragraph text the id maps back to. */
   readonly text: string
-  /** SHA-256 of `text`. The same wording keeps the same hash after a later re-split. */
-  readonly sha256: string
 }
 
 const PARAGRAPH_ID = /^p[1-9][0-9]*$/u
@@ -38,7 +35,6 @@ export function numberParagraphs(sources: readonly string[]): readonly NumberedP
   return blocks.map((text, index) => ({
     id: `p${index + 1}`,
     text,
-    sha256: createHash('sha256').update(text).digest('hex'),
   }))
 }
 

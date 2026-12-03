@@ -15,6 +15,7 @@ it.each(kinds)('publishes %s through the installed native object-schema validato
   expect(() => assertObjectJsonSchema(nativeStageOutputSchema(kind))).not.toThrow()
 })
 
+// These samples exercise versions that still publish the content digest as a required reference field.
 const source = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
 const common = { version: 1, inputRefs: [source] }
 const citation = { artifactId: source.artifactId, quote: 'The keeper opens the log.' }
@@ -78,7 +79,7 @@ it('publishes optional name_note on version 9 continuity and keeps versions 1–
   const expected = { inputRefs: [source], chapterNumber: 1, obligationIds: [] as string[], reviewedBodyId: source.artifactId, evidenceSources: [{ artifactId: source.artifactId, text: 'The keeper opens the log.' }] }
   expect(parseContinuityOutput(noted, expected).characters[0]).toEqual(noted.characters[0])
   expect(parseContinuityOutput(legacy, expected)).toEqual(legacy)
-  const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: source.artifactId, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+  const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: source.artifactId, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
   for (const kind of kinds) expect(buildStagePrompt({ ...prompt, kind, promptVersion: 9 }), kind).toBe(buildStagePrompt({ ...prompt, kind, promptVersion: 8 }))
   for (const kind of kinds) expect(buildStagePrompt({ ...prompt, kind, promptVersion: 10 }), kind).toBe(buildStagePrompt({ ...prompt, kind, promptVersion: 9 }))
   for (const kind of kinds) expect(JSON.stringify(nativeStageOutputSchema(kind, 10)), kind).toBe(JSON.stringify(nativeStageOutputSchema(kind, 9)))

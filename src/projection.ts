@@ -1,12 +1,12 @@
 /** Version-specific Markdown files are projections of immutable writing artifacts. */
+import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { FsError, type FsPathInfo, type FsTarget } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { Actor, Artifact, NovelView } from './contracts.ts'
 import type { StoryArtifactPreview } from './preview-result.ts'
-import { artifactMarkdown, legacyArtifactMarkdown, referencedContentDigests } from './artifact-markdown.ts'
-import type { WritingService } from './service.ts'
+import { artifactMarkdown, legacyArtifactMarkdown } from './artifact-markdown.ts'
 
 const previewAttempts = 8
 const previewSidecars = 32
@@ -43,14 +43,25 @@ async function readProjection(ctx: Context, exec: ToolExecution, target: FsTarge
  * Those older strings are recognized only so a faithful preview can be replaced. They are not returned to the user.
  * @param artifact - Exact stored version.
  * @param imported - Settings dimension adopted through author import.
- * @param specIds - Allocated project specification ids, keyed by content digest.
  * @returns The text to publish and the earlier derived texts that may be replaced.
  */
-export function projectionTexts(artifact: Artifact, imported = false, specIds?: ReadonlyMap<string, string>): { readonly current: string; readonly previous: readonly string[] } {
-  const current = artifactMarkdown(artifact, specIds === undefined ? { imported } : { imported, specIds })
-  const previousReadable = artifactMarkdown(artifact, { imported })
-  const legacy = legacyArtifactMarkdown(artifact)
-  return { current, previous: previousReadable === current ? [legacy] : [previousReadable, legacy] }
+export function projectionTexts(artifact: Artifact, imported = false): { readonly current: string; readonly previous: readonly string[] } {
+  const current = artifactMarkdown(artifact, { imported })
+  // Earlier releases wrote one of two shapes: the fenced legacy rendering, or a readable one that still carried
+  // content digests. Both remain recognizable so an unmodified file is replaced rather than duplicated.
+  return { current, previous: [readableWithDigests(artifact, imported), legacyArtifactMarkdown(artifact)] }
+}
+
+/**
+ * The readable rendering as it was published before digests left the projection.
+ * @param artifact - Exact stored version.
+ * @param imported - Settings dimension adopted through author import.
+ * @returns That earlier text.
+ */
+function readableWithDigests(artifact: Artifact, imported: boolean): string {
+  const current = artifactMarkdown(artifact, { imported })
+  const ownDigest = `- Artifact SHA-256: ${createHash('sha256').update(artifact.text).digest('hex')}\n`
+  return current.replace(/^- Revision: \d+\n/m, match => `${match}${ownDigest}`)
 }
 
 /**
@@ -61,15 +72,13 @@ export function projectionTexts(artifact: Artifact, imported = false, specIds?: 
  * @param novel - Ownership-checked novel metadata.
  * @param artifact - Ownership-checked exact stored version.
  * @param directory - Configured relative projection directory.
- * @param service - Writing service that owns specification identities.
  * @param imported - The artifact is a settings dimension adopted through author import.
  * @returns Persistable metadata used by the existing document preview.
  */
 export async function projectPublishedArtifact(
-  ctx: Context, exec: ToolExecution, actor: Actor, novel: NovelView, artifact: Artifact, directory: string, service: WritingService, imported = false,
+  ctx: Context, exec: ToolExecution, actor: Actor, novel: NovelView, artifact: Artifact, directory: string, imported = false,
 ): Promise<StoryArtifactPreview> {
-  await service.allocateSpecIdentities(actor, novel.id, referencedContentDigests(artifact))
-  return projectArtifact(ctx, exec, actor, novel, artifact, directory, imported, service.specIdentityMap(actor, novel.id))
+  return projectArtifact(ctx, exec, actor, novel, artifact, directory, imported)
 }
 
 /**
@@ -81,14 +90,12 @@ export async function projectPublishedArtifact(
  * @param artifact - Ownership-checked exact stored version.
  * @param directory - Configured relative projection directory.
  * @param imported - The artifact is a settings dimension adopted through author import.
- * @param specIds - Allocated project specification ids. Omitted, the readable labels stay the stored digests.
  * @returns Persistable metadata used by the existing document preview.
  */
 export async function projectArtifact(
   ctx: Context, exec: ToolExecution, actor: Actor, novel: NovelView, artifact: Artifact, directory: string, imported = false,
-  specIds?: ReadonlyMap<string, string>,
 ): Promise<StoryArtifactPreview> {
-  const texts = projectionTexts(artifact, imported, specIds)
+  const texts = projectionTexts(artifact, imported)
   const path = await projectDocument(ctx, exec, actor, `${directory}/${novel.id}/${artifact.id}.md`, texts.current, { derivedPredecessors: texts.previous, upgradeDerived: true })
   return {
     kind: 'story-artifact-preview', version: 1,

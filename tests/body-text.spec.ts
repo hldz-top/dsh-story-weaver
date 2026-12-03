@@ -5,7 +5,7 @@ import type { BodyOutput } from '../src/stage-output.ts'
 
 function body(...texts: string[]): BodyOutput {
   return {
-    version: 1, inputRefs: [{ artifactId: artifactIdSchema.parse('artifact_11111111-1111-4111-8111-111111111111'), sha256: 'a'.repeat(64) }],
+    version: 1, inputRefs: [{ artifactId: artifactIdSchema.parse('artifact_11111111-1111-4111-8111-111111111111') }],
     chapterNumber: 1, scenes: texts.map((text, index) => ({ sceneId: `scene-${index + 1}`, text })),
   }
 }

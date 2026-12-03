@@ -11,7 +11,7 @@ import { SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { artifactMarkdown } from '../src/artifact-markdown.ts'
+import { legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
 import { parseRequestId } from '../src/contracts.ts'
 import { openWritingService } from '../src/service.ts'
 import { openRunStore } from '../src/run-store.ts'
@@ -110,7 +110,7 @@ it('keeps a user-edited stage file and presents a separate current projection', 
     expect(current.path).not.toBe(path)
     expect(await readFile(current.path, 'utf8')).toBe(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text)
     expect(service.getNovel(actor, novel.id)).toEqual(novel)
-    expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).sha256).toBe(novel.brief.sha256)
+    expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text).toContain('Full chapter source.')
     const handle = await ctx.sessionPersistence.open(parent.session.id, 'read')
     try {
       const { events } = await handle.read()
@@ -156,7 +156,7 @@ it('does not present again after the current path is recorded, and keeps both ed
     expect(activity()).toEqual(afterMove)
     expect(fixture.ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!.calls[0]!.deliveries[0]!.path).toBe(moved)
     expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text).toBe(brief)
-    expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).sha256).toBe(novel.brief.sha256)
+    expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text).toContain('Full chapter source.')
   })
   if (outcome.status === 'rejected') throw outcome.reason
 })
@@ -169,19 +169,19 @@ it('replaces an unmodified 0.2.1 stage preview with specification ids', async ()
   const evidence = await service.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('stage-evidence'),
     findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
   if (evidence.result === null) throw new Error('Expected completed research')
-  const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id }))
   const output = { version: 1 as const, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-main', statement: 'The story is a mystery.' }], contentMarkdown: '# Genre\nMystery.' }
   const candidate = await service.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('stage-candidate'),
     dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('stage-child') })
   const stored = service.getArtifact(actor, { novelId: novel.id, artifactId: candidate.artifact.id })
   const file = join(actor.workspace, '.dsh-story', novel.id, `${stored.id}.md`)
   await mkdir(join(actor.workspace, '.dsh-story', novel.id), { recursive: true })
-  await writeFile(file, artifactMarkdown(stored), 'utf8')
+  await writeFile(file, legacyArtifactMarkdown(stored), 'utf8')
   const outcome = await fixture.run(async exec => {
     await publisher.publishArtifact(exec, run.id, novel.id, stored.id)
-    expect(await readFile(file, 'utf8')).toContain('Input 1 ID:')
+    expect(await readFile(file, 'utf8')).toContain('Input 1 artifact:')
     expect(await readFile(file, 'utf8')).not.toContain('Input 1 SHA-256:')
-    expect(await readFile(file, 'utf8')).toContain(`Artifact SHA-256: ${stored.sha256}`)
+    expect(await readFile(file, 'utf8')).not.toContain('SHA-256')
     expect(service.getArtifact(actor, { novelId: novel.id, artifactId: stored.id })).toEqual(stored)
   })
   if (outcome.status === 'rejected') throw outcome.reason

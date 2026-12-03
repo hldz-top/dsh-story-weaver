@@ -28,8 +28,8 @@ it('warns once when three present characters share one address form', () => {
 })
 
 it('admits a version-14 review without character and rejects a version-15 review that omits a character item', () => {
-  const ref = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
-  const reviewed = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002'), sha256: 'b'.repeat(64) }
+  const ref = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001') }
+  const reviewed = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002') }
   const evidence = [{ artifactId: reviewed.artifactId, quote: '林澜站在门口' }]
   const sources = { reviewed, inputRefs: [ref], evidenceSources: [{ artifactId: reviewed.artifactId, text: '林澜站在门口。' }, { artifactId: ref.artifactId, text: '雾港。' }] }
   const checks = [
@@ -55,7 +55,7 @@ it('publishes the character category only at version 15', () => {
   expect(JSON.stringify(nativeStageOutputSchema('review', 14))).not.toContain('character')
   expect(JSON.stringify(nativeStageOutputSchema('review', 15))).toContain('character')
   expect(JSON.stringify(nativeStageOutputSchema('review', 15, { characterReview: false }))).toBe(JSON.stringify(nativeStageOutputSchema('review', 14)))
-  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings' as const, chars: 10 }], task: '{"x":1}', requirements: ['r1'], kind: 'review' as const, reviewedKind: 'body' as const }
+  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings' as const, chars: 10 }], task: '{"x":1}', requirements: ['r1'], kind: 'review' as const, reviewedKind: 'body' as const }
   expect(buildStagePrompt({ ...base, promptVersion: 15 })).toContain('character-voice')
   expect(buildStagePrompt({ ...base, promptVersion: 15, characterReview: false })).toBe(buildStagePrompt({ ...base, promptVersion: 14 }))
 })

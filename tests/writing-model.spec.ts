@@ -18,7 +18,10 @@ it('sends body text to the named model and leaves planning on the parent route',
   expect(outcome.value.status).toBe('completed')
   const kindOf = (request: typeof fixture.childRequests[number]) => {
     const marker = '\n\nTASK_DATA\n\n'
-    const text = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' && block.text.includes(marker) ? [block.text] : []))[0]
+    const texts = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+    // A version-19 body request is the plain Chinese brief, with no TASK_DATA envelope to read its kind from.
+    if (texts.some(text => text.includes('# 写作要求') && text.includes('=== SCENE'))) return 'body'
+    const text = texts.find(item => item.includes(marker))
     if (text === undefined) return undefined
     const body = text.slice(text.indexOf(marker) + marker.length)
     const hosted = body.indexOf('\n\nHOST_INPUTS\n\n')

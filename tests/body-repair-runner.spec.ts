@@ -62,17 +62,19 @@ it('stores a patched body when a repair is requested, and the model reply is onl
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.error).toBeNull()
   expect(outcome.value.status).toBe('completed')
-  expect(outcome.value.promptVersion).toBe(15)
+  expect(outcome.value.promptVersion).toBe(20)
 
   const draft = [...fixture.stages.values()].find(stage => stage.kind === 'body' && stage.task?.validationError == null)
   const repair = [...fixture.stages.values()].find(stage => asksForBodyPatch(stage))
-  expect(draft?.prompt).toContain('Write the complete assigned chapter')
+  // Version 19 writes the first draft as scene-marked Chinese Markdown, with no JSON capture protocol at all.
+  expect(draft?.prompt).toContain('# 写作要求')
+  expect(draft?.prompt).toContain('=== SCENE')
+  expect(draft?.prompt).not.toContain('OUTPUT_SCHEMA')
   expect(draft?.prompt).not.toContain(BODY_PATCH_REQUIREMENT)
   expect(repair?.prompt).toContain(BODY_PATCH_REQUIREMENT)
   expect(repair?.prompt).toContain('Do not return the complete body')
   expect(repair?.prompt).not.toContain('return the entire candidate')
   const published = (prompt: string | undefined) => prompt?.split('\n\nOUTPUT_SCHEMA\n\n')[1] ?? ''
-  expect(published(draft?.prompt)).toContain('scenes')
   expect(published(draft?.prompt)).not.toContain('"changes"')
   expect(published(repair?.prompt)).toContain('"changes"')
   expect(published(repair?.prompt)).not.toContain('sceneId')
@@ -157,7 +159,9 @@ it('rejects the candidate when the patch and the full-body fallback are both inv
       return output
     },
   })
-  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, settingsRoots: ['a1'], chapterCount: 1, throughChapter: 1 }))
+  // This case proves the frozen version-18 complete-body fallback rejects an invalid reply; version 19 keeps the same
+  // guarantee on its plain-prose channel and covers it in prompt19-body-chassis.spec.ts.
+  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, promptVersion: 18, settingsRoots: ['a1'], chapterCount: 1, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.status).toBe('failed')
   expect(outcome.value.error).toContain('Repair limit was exhausted for body/1')

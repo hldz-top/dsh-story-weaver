@@ -4,7 +4,7 @@ import { buildStagePrompt } from '../src/stage-prompts.ts'
 
 const novelId = parseNovelId('novel_00000000-0000-4000-8000-000000000001')
 const artifactId = parseArtifactId('artifact_00000000-0000-4000-8000-000000000001')
-const inputs = [{ artifactId, sha256: 'a'.repeat(64), kind: 'chapter-outline', chars: 7200 }]
+const inputs = [{ artifactId, kind: 'chapter-outline', chars: 7200 }]
 
 it('directs body writing through exact bounded artifact reads and host-owned chapter length', () => {
   const prompt = buildStagePrompt({ kind: 'body', novelId, inputs,
@@ -89,7 +89,6 @@ it('records the model-visible review instructions', () => {
       "inputs": [
         {
           "artifactId": "artifact_00000000-0000-4000-8000-000000000001",
-          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
           "kind": "chapter-outline",
           "chars": 7200
         }

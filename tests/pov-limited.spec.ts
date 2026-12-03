@@ -22,8 +22,8 @@ it('flags another person\'s mind and not the viewpoint\'s own thoughts', () => {
 })
 
 it('requires paragraphId on a pov-limited issue and does not require the check before version 12', () => {
-  const ref = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
-  const reviewed = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002'), sha256: 'b'.repeat(64) }
+  const ref = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001') }
+  const reviewed = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002') }
   const evidence = [{ artifactId: reviewed.artifactId, quote: '韩铁衣心想这人一定在撒谎' }]
   const checks = [
     { category: 'completeness', summary: '已读候选并完成完整性检查。', evidence },
@@ -82,7 +82,7 @@ it('passes an other-mind hint to the version-12 reviewer and still applies the c
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.status, outcome.value.error ?? '').toBe('completed')
-  expect(outcome.value.promptVersion).toBe(15)
+  expect(outcome.value.promptVersion).toBe(20)
   const review = [...fixture.stages.values()].find(stage => stage.kind === 'review' && typeof stage.task?.measuredWordCount === 'number')
   if (review === undefined) throw new Error('body review did not run')
   const task = taskOf(review.prompt)

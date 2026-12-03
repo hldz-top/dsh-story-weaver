@@ -2,8 +2,9 @@
 import { assertObjectJsonSchema, type ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { openChecklistModelSchema, type OpenChecklistCode } from './open-dimension-checklist.ts'
-import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
+import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, chapterOutlineSchemaV20, chapterOutlineSchemaV20Cast, chapterOutlineSchemaV20Hook, chapterOutlineSchemaV20HookCast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
+import { ARTIFACT_ID_PATTERN, LEGACY_ARTIFACT_ID_PATTERN } from './contracts.ts'
 
 const nativeFields = new Set(['type', 'required', 'additionalProperties', 'enum', 'const', 'description', 'title', 'default', 'examples'])
 const hostConstraints = new Set(['minLength', 'minItems', 'pattern', 'exclusiveMinimum', 'maximum'])
@@ -62,6 +63,34 @@ export function projectNativeStageSchema(schema: object): ObjectJsonSchema {
 }
 
 /**
+ * Rewrite the artifact-reference pattern back to its pre-version-16 text, so a version 1–15 prompt keeps publishing
+ * the bytes it always published. Only the declared pattern text changes; no other field or constraint moves.
+ * @param value - Published schema for an older prompt version.
+ * @param requireDigest - Whether references still publish the content digest. A version 1–15 run started against
+ * artifacts written before digests were removed keeps the historical bytes; one whose inputs no longer carry a digest
+ * publishes the relaxed field so the run can complete instead of demanding a value nothing can supply.
+ * @returns The same schema with the legacy artifact identifier pattern.
+ */
+function withLegacyArtifactIdPattern(value: unknown, requireDigest = true): ObjectJsonSchema {
+  if (Array.isArray(value)) return value.map(item => withLegacyArtifactIdPattern(item)) as unknown as ObjectJsonSchema
+  if (value === null || typeof value !== 'object') return value as ObjectJsonSchema
+  const mapped: Record<string, unknown> = {}
+  for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
+    // The host subset keeps `pattern` as a constraint, or restates it inside a description; both carry the text.
+    if (typeof field === 'string') mapped[key] = field.replaceAll(ARTIFACT_ID_PATTERN, LEGACY_ARTIFACT_ID_PATTERN)
+    else mapped[key] = withLegacyArtifactIdPattern(field, requireDigest)
+  }
+  // Versions 1–15 published the content digest as a required field of every artifact reference.
+  const properties = mapped.properties as Record<string, unknown> | undefined
+  if (requireDigest && properties !== undefined && 'artifactId' in properties && 'sha256' in properties) {
+    const required = Array.isArray(mapped.required) ? [...mapped.required as string[]] : []
+    if (!required.includes('sha256')) required.push('sha256')
+    mapped.required = required
+  }
+  return mapped as unknown as ObjectJsonSchema
+}
+
+/**
  * Publish a writing-stage output schema for native child capture.
  * @param kind - The canonical stage schema selected by the writing run.
  * @param promptVersion - The run's prompt version. Version 1 chapter outlines omit `stateNotes`. Versions before 7 still
@@ -75,20 +104,24 @@ export function projectNativeStageSchema(schema: object): ObjectJsonSchema {
  * Either switch false omits that field. Versions 1–14 never publish `plants` or `hookType`.
  * @returns An object-root schema; the caller must still run canonical admission.
  */
-export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: PromptVersion = CURRENT_PROMPT_VERSION, options?: { readonly plantLedger?: boolean; readonly hookRotation?: boolean; readonly sceneCast?: boolean; readonly characterReview?: boolean }): ObjectJsonSchema {
+export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: PromptVersion = CURRENT_PROMPT_VERSION, options?: { readonly plantLedger?: boolean; readonly hookRotation?: boolean; readonly sceneCast?: boolean; readonly characterReview?: boolean; readonly legacyReferenceDigest?: boolean }): ObjectJsonSchema {
   const plantsOn = promptVersion >= 15 && options?.plantLedger !== false
   const hookOn = promptVersion >= 15 && options?.hookRotation !== false
   const sceneOn = promptVersion >= 15 && options?.sceneCast !== false
   const characterOn = promptVersion >= 15 && options?.characterReview !== false
   const chapterOutlinePublished = hookOn && sceneOn ? chapterOutlineSchemaV15Cast : hookOn ? chapterOutlineSchemaV15 : sceneOn ? chapterOutlineSchemaCast : chapterOutlineSchemaV7
+  // Version 20 adds the scene dramatic skeleton and the chapter cliffhanger to whichever version-15/7 shape the
+  // switches select. Versions 1–19 never publish them.
+  const chapterOutlinePublishedV20 = hookOn && sceneOn ? chapterOutlineSchemaV20HookCast : hookOn ? chapterOutlineSchemaV20Hook : sceneOn ? chapterOutlineSchemaV20Cast : chapterOutlineSchemaV20
   const continuityPublished = plantsOn && hookOn ? StageOutputSchemas.continuity : plantsOn ? continuitySchemaPlants : hookOn ? continuitySchemaHook : continuitySchemaV14
   const snapshotPublished = plantsOn && hookOn ? StageOutputSchemas['continuity-snapshot'] : plantsOn ? continuitySnapshotSchemaPlants : hookOn ? continuitySnapshotSchemaHook : continuitySnapshotSchemaV14
   const schema = kind === 'book-outline'
     ? promptVersion >= 7 ? bookOutlineSchemaV7 : bookOutlineSchemaLegacy
     : kind === 'chapter-outline'
-      ? promptVersion >= 15 ? chapterOutlinePublished
-        : promptVersion >= 7 ? chapterOutlineSchemaV7
-          : promptVersion === 1 ? chapterOutlineSchemaV1 : chapterOutlineSchemaLegacy
+      ? promptVersion >= 20 ? chapterOutlinePublishedV20
+        : promptVersion >= 15 ? chapterOutlinePublished
+          : promptVersion >= 7 ? chapterOutlineSchemaV7
+            : promptVersion === 1 ? chapterOutlineSchemaV1 : chapterOutlineSchemaLegacy
       : kind === 'review' && characterOn ? reviewParagraphSchemaV15
         : kind === 'review' && promptVersion >= 13 ? reviewParagraphSchemaV13
         : kind === 'review' && promptVersion >= 12 ? reviewParagraphSchemaV11
@@ -98,7 +131,10 @@ export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: Pr
                 : kind === 'continuity' ? continuityPublished
                   : kind === 'continuity-snapshot' ? snapshotPublished
                     : StageOutputSchemas[kind]
-  return projectNativeStageSchema(z.toJSONSchema(schema, { io: 'input' }))
+  const projected = projectNativeStageSchema(z.toJSONSchema(schema, { io: 'input' }))
+  // Versions 1–15 keep publishing their exact artifact-reference pattern; eight-character ids arrive with version 16.
+  const legacy = options?.legacyReferenceDigest !== false
+  return promptVersion >= 16 ? projected : withLegacyArtifactIdPattern(projected, legacy)
 }
 
 /** @param code - g4 or g7. @returns Native object schema of that dimension's fixed checklist. */

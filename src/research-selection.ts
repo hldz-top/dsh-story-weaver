@@ -10,7 +10,6 @@ export interface NativeResearchSource {
   readonly url: string
   readonly title: string | null
   readonly content: string
-  readonly sha256: string
   readonly totalChars: number
   readonly bodyStart: number
   readonly bodyEnd: number
@@ -49,7 +48,8 @@ export const selectedFindingSchema = z.strictObject({
   questionId: nonblank.max(256), callIds: z.array(callIdSchema), conclusion: nonblank, adequate: z.boolean(), selections: z.array(researchSelectionSchema),
 }) satisfies z.ZodType<ResearchSelectedFinding>
 const selectedSourceSchema = z.strictObject({
-  sourceIndex: integer, url: httpUrl, title: z.string().nullable(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sourceIndex: integer, url: httpUrl, title: z.string().nullable(),
+  /** Legacy records only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   totalChars: integer, bodyStart: integer, bodyEnd: integer, httpStatus: z.number().int().min(100).max(599).nullable(), nativeTruncated: z.boolean(),
   eligibility: z.enum(['usable', 'http-error', 'empty', 'suspect-encoding']), retention: z.enum(['selected', 'unselected']),
   excerpts: z.array(z.strictObject({ offset: integer, limit: integer.positive(), text: z.string() })),
@@ -85,7 +85,7 @@ function checkMetadata(log: readonly IndexedResearchObservation[], findings: rea
   for (const call of log) {
     chars += [...call.callId + (call.error ?? '')].length
     chars += 'url' in call.input ? [...call.input.url].length : call.input.queries.reduce((sum, query) => sum + [...query].length, 0)
-    for (const source of call.sources) chars += [...source.url + (source.title ?? '') + source.sha256].length
+    for (const source of call.sources) chars += [...source.url + (source.title ?? '')].length
     for (const source of call.rejectedSources) chars += [...source.reference + (source.title ?? '')].length
   }
   for (const finding of findings) {

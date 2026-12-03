@@ -22,15 +22,15 @@ async function adopted(backend: 'json' | 'sqlite') {
   const research = await h.service.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('evidence'),
     findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
   if (research.result === null) throw new Error('Expected completed research')
-  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id }))
   const output = { version: 1, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-main', statement: 'The story is a mystery.' }], contentMarkdown: '# Genre\nMystery.' }
   const candidate = await h.service.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('candidate'), dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('child') })
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'The story is a mystery.' }]
   const reviewed = await h.service.saveSettingsReview(actor, { novelId: novel.id, candidateId: candidate.artifact.id, expectedReviewId: null, requestId: parseRequestId('review'), childSessionId: reviewer,
-    output: { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs, checks: ['completeness', 'consistency'].map(category => ({ category, summary: 'Met.', evidence })), issues: [] } })
+    output: { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs, checks: ['completeness', 'consistency'].map(category => ({ category, summary: 'Met.', evidence })), issues: [] } })
   if (reviewed.review === null) throw new Error('Missing review')
   const applied = await h.service.applySettingsCandidate(actor, { novelId: novel.id, candidateId: candidate.artifact.id, reviewId: reviewed.review.id, expectedAppliedId: null })
-  const text = { version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId: novel.brief.id, sha256: 'f'.repeat(64) }], facts: [{ id: 'genre-import', statement: 'The story is a harbor mystery.' }], contentMarkdown: '# Genre\nHarbor mystery, by the author.' }
+  const text = { version: 1, dimensionCode: 'a1', inputRefs: [{ artifactId: novel.brief.id }], facts: [{ id: 'genre-import', statement: 'The story is a harbor mystery.' }], contentMarkdown: '# Genre\nHarbor mystery, by the author.' }
   const request = { novelId: novel.id, requestId: parseRequestId('import'), dimensionCode: 'a1', expectedAppliedId: applied.artifact.id, output: text, childSessionId: importer }
   return { h, actor, novel, plan, research, applied, request }
 }
@@ -39,7 +39,7 @@ async function reviewCollection(h: Awaited<ReturnType<typeof adopted>>['h'], act
   const collection = await h.service.assembleSettings(actor, { novelId, requestId: parseRequestId(`assemble-${id}`), selectedCodes: ['a1'] })
   const evidence = [{ artifactId: collection.artifact.id, quote: 'mystery' }]
   const reviewed = await h.service.saveManuscriptReview(actor, { novelId, candidateId: collection.artifact.id, expectedReviewId: null, requestId: parseRequestId(`collection-review-${id}`), childSessionId: reviewer,
-    output: { version: 1, reviewed: { artifactId: collection.artifact.id, sha256: collection.artifact.sha256 }, inputRefs: collection.inputRefs,
+    output: { version: 1, reviewed: { artifactId: collection.artifact.id }, inputRefs: collection.inputRefs,
       checks: ['completeness', 'consistency'].map(category => ({ category, summary: 'Checked.', evidence })),
       issues: blocking ? [{ id: 'drift', category: 'consistency', severity: 'blocking', location: 'a1', message: 'Disagrees.', evidence }] : [] } })
   return { collection, reviewed }
@@ -56,7 +56,7 @@ describe.each(['json', 'sqlite'] as const)('%s settings import', backend => {
     const { h, actor, novel, research, applied, request } = await adopted(backend)
     const imported = await h.service.importSettings(actor, request)
     expect(imported).toMatchObject({ dimensionCode: 'a1', origin: 'import', pendingReview: true, status: 'applied', stale: false, review: null, revisionOf: applied.artifact.id, childSessionId: importer })
-    expect(imported.inputRefs).toEqual([novel.brief, research.result!, applied.artifact].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 })))
+    expect(imported.inputRefs).toEqual([novel.brief, research.result!, applied.artifact].map(ref => ({ artifactId: ref.id })))
     const settings = h.service.getSettings(actor, novel.id)
     expect(settings.applied).toEqual([imported])
     expect(settings.history).toEqual([{ ...applied, origin: 'stage', pendingReview: false }, imported])
@@ -175,7 +175,7 @@ it('C3: a stage record cannot be passed off as an import', async () => {
 
 it('C4: an unreviewed stage revision relabeled as an applied import is rejected by the import provenance prefix alone', async () => {
   const { h, actor, novel, plan, applied } = await adopted('json')
-  const inputRefs = h.service.settingsInputs(actor, novel.id, 'a1', plan.planId, applied.artifact.id).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = h.service.settingsInputs(actor, novel.id, 'a1', plan.planId, applied.artifact.id).map(ref => ({ artifactId: ref.id }))
   const output = { version: 1, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-revised', statement: 'The story is a quiet mystery.' }], contentMarkdown: '# Genre\nQuiet mystery.' }
   const revision = await h.service.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('revision'), dimensionCode: 'a1', researchPlanId: plan.planId, revisionOf: applied.artifact.id, output, childSessionId: brandString<SessionId>('child') })
   const { path, document } = await storedDocument(h)

@@ -3,7 +3,7 @@ import { expect, it } from 'vitest'
 import { openingIn50Miss, openingIn50RepairInstruction } from '../src/opening-in-50.ts'
 import { buildStagePrompt } from '../src/stage-prompts.ts'
 
-const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 
 it('flags a chapter-1 opening that misses a person, an event, or a conflict', () => {
   expect(openingIn50Miss({ chapterNumber: 1, bodyText: '林澜推开门，却见刀已架在师兄颈上。后面才慢慢解释来路。' })).toBeNull()

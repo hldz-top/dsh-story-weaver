@@ -138,7 +138,7 @@ export class StageDeliveries {
       if (this.runs.get(actor, runId).novelId !== novelId) throw new Error('Artifact novel does not belong to the writing run')
       const novel = this.service.getNovel(actor, novelId)
       const artifact = this.service.getArtifact(actor, { novelId, artifactId })
-      const preview = await projectPublishedArtifact(this.ctx, exec, actor, novel, artifact, this.directory, this.service)
+      const preview = await projectPublishedArtifact(this.ctx, exec, actor, novel, artifact, this.directory)
       await this.present(exec, identity, preview.path, artifactDescription(this.service, actor, artifact))
     })
   }

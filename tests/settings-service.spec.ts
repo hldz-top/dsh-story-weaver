@@ -21,7 +21,7 @@ describe.each(['json', 'sqlite'] as const)('%s settings adoption', backend => {
     const evidence = await h.service.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('evidence'),
       findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
     if (evidence.result === null) throw new Error('Expected completed research')
-    const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+    const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id }))
     const output = { version: 1, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-main', statement: 'The story is a mystery.' }], contentMarkdown: '# Genre\nMystery.' }
     const candidate = await h.service.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('candidate'),
       dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('child-genre') })
@@ -44,7 +44,7 @@ it('rejects a fresh classification candidate above the bound at admission throug
   const research = await h.service.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('evidence'),
     findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
   if (research.result === null) throw new Error('Expected completed research')
-  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id }))
   const output = { version: 1, dimensionCode: 'a1', inputRefs, facts: Array.from({ length: 11 }, (_, index) => ({ id: `fact-${index}`, statement: 'A label with brief grounds.' })), contentMarkdown: '# Genre\nMystery.' }
   await expect(h.service.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('candidate'),
     dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('child-genre') }))
@@ -88,7 +88,7 @@ async function createCandidate(backend: 'json' | 'sqlite') {
   const research = await h.service.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('evidence'),
     findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
   if (research.result === null) throw new Error('Expected completed research')
-  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = [novel.brief, research.result].map(ref => ({ artifactId: ref.id }))
   const output = { version: 1, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-main', statement: 'The story is a mystery.' }], contentMarkdown: '# Genre\nMystery.' }
   const request = { novelId: novel.id, requestId: parseRequestId('candidate'), dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('child-genre') }
   const candidate = await h.service.saveSettingsCandidate(actor, request)
@@ -114,7 +114,7 @@ it.each(['dimensionCode', 'inputRefs', 'researchPlanId', 'brief-text'] as const)
   const brief = document.tables.artifacts[novel.brief.id]
   if (!entry || !brief) throw new Error('Missing persisted fixture')
   if (change === 'dimensionCode') entry.dimensionCode = 'a2'
-  if (change === 'inputRefs') entry.inputRefs = [{ artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }]
+  if (change === 'inputRefs') entry.inputRefs = [{ artifactId: candidate.artifact.id }]
   if (change === 'researchPlanId') entry.researchPlanId = novel.brief.id
   if (change === 'brief-text') brief.text = 'Tampered brief.'
   await writeFile(path, JSON.stringify(document))
@@ -129,7 +129,7 @@ it.each(['json', 'sqlite'] as const)('%s adopts only the exact nonblocking revie
   const exact = { novelId: novel.id, candidateId: candidate.artifact.id }
   await expect(h.service.applySettingsCandidate(actor, { ...exact, reviewId: novel.brief.id, expectedAppliedId: null })).rejects.toMatchObject({ code: 'review-blocked' })
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'Mystery.' }]
-  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs: candidate.inputRefs,
+  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs: candidate.inputRefs,
     checks: [{ category: 'completeness', summary: 'The genre is specified.', evidence }, { category: 'consistency', summary: 'The genre matches the creative brief.', evidence }],
     issues: [{ id: 'wording', category: 'style', severity: 'advisory', location: 'Genre', message: 'Expand later if useful.', evidence }] }
   const reviewed = await h.service.saveSettingsReview(actor, { ...exact, expectedReviewId: null, requestId: parseRequestId('review'), output, childSessionId: brandString<SessionId>('reviewer') })
@@ -151,7 +151,7 @@ it.each(['json', 'sqlite'] as const)('%s accepts and adopts a settings review wh
   const { h, actor, novel, candidate } = await createCandidate(backend)
   const exact = { novelId: novel.id, candidateId: candidate.artifact.id }
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'Mystery.' }]
-  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs: candidate.inputRefs,
+  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs: candidate.inputRefs,
     checks: [{ category: 'completeness', summary: 'The genre is specified.', evidence }, { category: 'consistency', summary: 'The genre matches the creative brief.', evidence }],
     issues: [{ id: 'trace', category: 'completeness', severity: 'advisory', location: 'Genre', message: 'Traceability note only.', evidence }] }
   const reviewed = await h.service.saveSettingsReview(actor, { ...exact, expectedReviewId: null, requestId: parseRequestId('advisory-review'), output, childSessionId: brandString<SessionId>('reviewer') })
@@ -163,7 +163,7 @@ it.each(['json', 'sqlite'] as const)('%s accepts and adopts a settings review wh
   const consistency = { ...output, issues: [{ ...output.issues[0]!, id: 'drift', category: 'consistency' }] }
   const other = await createCandidate(backend)
   await expect(other.h.service.saveSettingsReview(other.actor, { novelId: other.novel.id, candidateId: other.candidate.artifact.id, expectedReviewId: null, requestId: parseRequestId('consistency-review'),
-    output: { ...consistency, reviewed: { artifactId: other.candidate.artifact.id, sha256: other.candidate.artifact.sha256 }, inputRefs: other.candidate.inputRefs,
+    output: { ...consistency, reviewed: { artifactId: other.candidate.artifact.id }, inputRefs: other.candidate.inputRefs,
       checks: consistency.checks.map(check => ({ ...check, evidence: [{ artifactId: other.candidate.artifact.id, quote: 'Mystery.' }] })),
       issues: consistency.issues.map(item => ({ ...item, evidence: [{ artifactId: other.candidate.artifact.id, quote: 'Mystery.' }] })) },
     childSessionId: brandString<SessionId>('reviewer') })).rejects.toThrow(/consistency issues must be blocking/)
@@ -173,7 +173,7 @@ it.each(['json', 'sqlite'] as const)('%s preserves a blocked candidate and rejec
   const { h, actor, novel, candidate } = await createCandidate(backend)
   const exact = { novelId: novel.id, candidateId: candidate.artifact.id }
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'Mystery.' }]
-  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs: candidate.inputRefs,
+  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs: candidate.inputRefs,
     checks: [{ category: 'completeness', summary: 'Genre specified.', evidence }, { category: 'consistency', summary: 'Conflicts with the requested tone.', evidence }],
     issues: [{ id: 'genre', category: 'consistency', severity: 'blocking', location: 'Genre', message: 'Fix the contradiction.', evidence }] }
   const blocked = await h.service.saveSettingsReview(actor, { ...exact, expectedReviewId: null, requestId: parseRequestId('blocked-review'), output, childSessionId: brandString<SessionId>('reviewer') })
@@ -194,7 +194,7 @@ it.each(['json', 'sqlite'] as const)('%s preserves a blocked candidate and rejec
 it('rejects an old passing review arriving after a newer blocking review', async () => {
   const { h, actor, novel, candidate } = await createCandidate('json')
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'Mystery.' }]
-  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs: candidate.inputRefs,
+  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs: candidate.inputRefs,
     checks: [{ category: 'completeness', summary: 'Specified.', evidence }, { category: 'consistency', summary: 'A conflict was found.', evidence }],
     issues: [{ id: 'conflict', category: 'consistency', severity: 'blocking', location: 'Genre', message: 'Conflicting genres.', evidence }] }
   const base = { novelId: novel.id, candidateId: candidate.artifact.id, expectedReviewId: null, childSessionId: brandString<SessionId>('reviewer') }
@@ -206,7 +206,7 @@ it('rejects an old passing review arriving after a newer blocking review', async
 it.each(['blocking-flag', 'missing-review', 'unreviewed-adoption', 'duplicate-head'] as const)('rejects corrupted review/adoption status: %s', async change => {
   const { h, actor, novel, candidate } = await createCandidate('json')
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'Mystery.' }]
-  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs: candidate.inputRefs,
+  const output = { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs: candidate.inputRefs,
     checks: [{ category: 'completeness', summary: 'Specified.', evidence }, { category: 'consistency', summary: 'A conflict was found.', evidence }],
     issues: [{ id: 'conflict', category: 'consistency', severity: 'blocking', location: 'Genre', message: 'Conflicting genres.', evidence }] }
   const reviewed = await h.service.saveSettingsReview(actor, { novelId: novel.id, candidateId: candidate.artifact.id, expectedReviewId: null,
@@ -234,7 +234,7 @@ it.each(['json', 'sqlite'] as const)('%s revises an applied dimension without ma
     const evidence = [{ artifactId: version.artifact.id, quote: 'Mystery.' }]
     const result = await h.service.saveSettingsReview(actor, { novelId: novel.id, candidateId: version.artifact.id, expectedReviewId: null,
       requestId: parseRequestId(id), childSessionId: brandString<SessionId>(id), output: { version: 1,
-        reviewed: { artifactId: version.artifact.id, sha256: version.artifact.sha256 }, inputRefs: version.inputRefs,
+        reviewed: { artifactId: version.artifact.id }, inputRefs: version.inputRefs,
         checks: ['completeness', 'consistency'].map(category => ({ category, summary: 'The dimension is supported.', evidence })), issues: [] } })
     if (result.review === null) throw new Error('Missing review')
     return result.review.id
@@ -245,7 +245,7 @@ it.each(['json', 'sqlite'] as const)('%s revises an applied dimension without ma
   const refs = h.service.settingsInputs(actor, novel.id, 'a1', request.researchPlanId, candidate.artifact.id)
   expect(refs.at(-1)).toEqual(candidate.artifact)
   const revisedRequest = { ...request, requestId: parseRequestId('revise'), revisionOf: candidate.artifact.id,
-    output: { ...request.output, inputRefs: refs.map(ref => ({ artifactId: ref.id, sha256: ref.sha256 })), contentMarkdown: 'Mystery. Revised by the author.' } }
+    output: { ...request.output, inputRefs: refs.map(ref => ({ artifactId: ref.id })), contentMarkdown: 'Mystery. Revised by the author.' } }
   const revised = await h.service.saveSettingsCandidate(actor, revisedRequest)
   expect(revised).toMatchObject({ revisionOf: candidate.artifact.id, stale: false, status: 'candidate' })
   const reviewId = await reviewed(revised, 'revised-review')
@@ -267,7 +267,7 @@ it.each(['json', 'sqlite'] as const)('%s revises an applied dimension without ma
   const freshRefs = h.service.settingsInputs(actor, novel.id, 'a1', research.planId, applied.artifact.id)
   expect(freshRefs[0]).toEqual(newBrief.brief)
   const fresh = await h.service.saveSettingsCandidate(actor, { ...request, requestId: parseRequestId('fresh-revision'), revisionOf: applied.artifact.id, researchPlanId: research.planId,
-    output: { ...request.output, inputRefs: freshRefs.map(ref => ({ artifactId: ref.id, sha256: ref.sha256 })) } })
+    output: { ...request.output, inputRefs: freshRefs.map(ref => ({ artifactId: ref.id })) } })
   const freshReview = await reviewed(fresh, 'fresh-review')
   const latest = await h.service.applySettingsCandidate(actor, { novelId: novel.id, candidateId: fresh.artifact.id, reviewId: freshReview, expectedAppliedId: applied.artifact.id })
   expect(latest).toMatchObject({ stale: false, revisionOf: applied.artifact.id })

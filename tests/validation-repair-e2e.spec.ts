@@ -40,7 +40,8 @@ describe('unified validation repair across the settings-batch and chapter-snapsh
     // Replacements only add attempt indices (draft/repair/n, candidate/n, review/n, research repair/n) to the live plan.
     const logical = new Set(stageKeys(run.attempts).map(key => key.replace(/\/repair\/\d+$/u, '').replace(/\/citations$/u, '').replace(/\/(candidate|review)\/\d+/gu, '/$1')))
     expect([...logical], JSON.stringify([...logical])).toHaveLength(PIPELINE_STAGES)
-    expect(replacements.size).toBe(combined.filter(item => item.finish === undefined).length)
+    // A capture-level rejection (a version-19 body scene-order miss) re-captures the same key, so it adds no new key.
+    expect(replacements.size).toBe(combined.filter(item => item.finish === undefined && item.replacement('body/1/candidate/0') !== 'body/1/candidate/0').length)
     const manuscript = fixture.service.getManuscript(fixture.actor, fixture.novel.id)
     expect(manuscript.appliedChapters.map(chapter => chapter.chapterNumber)).toEqual([1, 2, 3])
     expect(fixture.service.getSettings(fixture.actor, fixture.novel.id).applied.map(item => item.dimensionCode).sort()).toEqual(['a1', 'a2', 'a3', 'a4', 'a5', 'e1'])

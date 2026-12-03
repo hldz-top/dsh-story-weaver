@@ -5,8 +5,8 @@ import { projectContinuitySnapshot, type ContinuitySnapshotProjection } from '..
 import { parseContinuitySnapshot, StageOutputSchemas, type StageInputRef } from '../src/stage-output.ts'
 import { useWritingFixture } from './support/writing-fixture.ts'
 
-const bodyRef = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000010'), sha256: 'a'.repeat(64) }
-const continuityRef = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000011'), sha256: 'b'.repeat(64) }
+const bodyRef = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000010') }
+const continuityRef = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000011') }
 const refs: StageInputRef[] = [bodyRef, continuityRef]
 
 function project(overrides: Partial<Pick<ContinuitySnapshotProjection, 'bodyText' | 'earlier'>> & {

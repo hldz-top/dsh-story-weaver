@@ -7,8 +7,7 @@ import type { Domain, DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { researchSelectedConclusions, type ResearchSelection, type ResearchSelectedFinding, type SelectedResearchObservation } from './research-selection.ts'
 import type { Actor, Artifact, ArtifactId, ArtifactKind, ArtifactRef, ArtifactRequest, ArtifactSlice, CreateNovelRequest, NovelId, NovelView, ReadArtifactRequest, RequestId, ResearchCall, ResearchLimits, ResearchObservation, ResearchRequest, ResearchView, SaveBriefRequest, StartResearchRequest, WritingLimits } from './contracts.ts'
-import { WritingError } from './contracts.ts'
-import { allocateSpecIdentity, isContentDigest, isSpecId, snapshotMatchesSpec, type SpecIdentityEntry } from './spec-identity.ts'
+import { nextArtifactId, WritingError } from './contracts.ts'
 import { checkModelArtifactBytes } from './stage-rejection.ts'
 import { writingDomain, type NovelRecord, type ResearchRecord, type SettingsRecord } from './records.ts'
 import { parseSelectedFindings, researchEvidenceContentSchema, researchPlanContentSchema, researchQuestions } from './research.ts'
@@ -19,7 +18,7 @@ import { bodyFeed, proseView } from './prose-view.ts'
 import { paragraphsOfStoredCandidate } from './candidate-paragraphs.ts'
 import { isOpenChecklistCode } from './open-dimension-checklist.ts'
 import { hasParagraphCitation } from './paragraphs.ts'
-import { admitOpenDimensionChecklist, assertCharacterSheet, parseSettingsDimensionOutput, parseReviewOutput, checkSettingsDimensionScope } from './stage-output.ts'
+import { admitOpenDimensionChecklist, assertCharacterSheet, parseSettingsDimensionOutput, parseReviewOutput, checkSettingsDimensionScope, type StageInputRef } from './stage-output.ts'
 import type { ApplySettingsCandidateRequest, ImportSettingsRequest, SaveSettingsReviewRequest, SaveSettingsCandidateRequest, SettingsCandidateView, SettingsView } from './settings.ts'
 import { ManuscriptStore, type AssembleSettingsRequest, type ManuscriptCandidateView, type ManuscriptView, type SaveManuscriptReviewRequest, type ApplyManuscriptCandidateRequest, type ManuscriptLimits, type ManuscriptContext, type GeneratedManuscriptTarget, type SaveManuscriptCandidateRequest, type ApplyChapterRequest, type AppliedChapterView, type SaveContinuitySnapshotRequest, type AttachContinuitySnapshotRequest } from './manuscript.ts'
 
@@ -33,8 +32,8 @@ function researchContent<T>(schema: z.ZodType<T>, text: string): T {
 }
 
 function reference<K extends ArtifactKind>(artifact: Artifact<K>): ArtifactRef<K> {
-  const { id, kind, revision, sha256, chars, bytes } = artifact
-  return { id, kind, revision, sha256, chars, bytes }
+  const { id, kind, revision, chars, bytes, sha256 } = artifact
+  return { id, kind, revision, chars, bytes, ...(sha256 === undefined ? {} : { sha256 }) }
 }
 
 function view(record: NovelRecord, revision = record.briefHistory.length): NovelView {
@@ -111,7 +110,6 @@ export class WritingService {
     const record: NovelRecord = {
       id, workspace: actor.workspace, title: request.title, briefHistory: [reference(artifact)],
       createRequest: { requestId: request.requestId, hash }, briefRequests: [], recordVersion: 5, researchHistory: [], settingsHistory: [], settingsHeads: [], manuscriptHistory: [], manuscriptHeads: [], appliedChapters: [],
-      specIdentities: allocateSpecIdentity([], artifact.sha256).entries.map(entry => ({ digest: entry.digest, id: entry.id })),
     }
     await this.domain.table('novels').put(id, record)
     return view(record)
@@ -155,15 +153,11 @@ export class WritingService {
     actor.signal?.throwIfAborted()
     const record = await this.domain.table('novels').update(request.novelId, current => {
       actor.signal?.throwIfAborted()
-      const remembered = (record: NovelRecord): NovelRecord => {
-        const specIdentities = allocateSpecIdentity(record.specIdentities ?? [], artifact.sha256).entries.map(entry => ({ digest: entry.digest, id: entry.id }))
-        return specIdentities.length === (record.specIdentities ?? []).length ? record : { ...record, specIdentities }
-      }
-      if (this.briefRequest(current, request, hash) !== undefined) return remembered(current)
+      if (this.briefRequest(current, request, hash) !== undefined) return current
       if (view(current).revision !== request.expectedRevision) {
         throw new WritingError('revision-conflict', 'Creative brief was changed by another request')
       }
-      return remembered({
+      return ({
         ...current, briefHistory: [...current.briefHistory, reference(artifact)],
         briefRequests: [...current.briefRequests, { requestId: request.requestId, hash, revision: artifact.revision }],
       })
@@ -194,9 +188,10 @@ export class WritingService {
     if (artifact === undefined) throw new WritingError('artifact-not-found', 'Published artifact is missing')
     if (artifact.novelId !== request.novelId
       || artifact.id !== published.id || artifact.kind !== published.kind
-      || artifact.revision !== published.revision || artifact.sha256 !== published.sha256
+      || artifact.revision !== published.revision
+      || (published.sha256 !== undefined && createHash('sha256').update(artifact.text).digest('hex') !== published.sha256)
       || artifact.chars !== published.chars || artifact.bytes !== published.bytes
-      || createHash('sha256').update(artifact.text).digest('hex') !== published.sha256
+
       || [...artifact.text].length !== published.chars
       || Buffer.byteLength(artifact.text, 'utf8') !== published.bytes) {
       throw new WritingError('corrupt-artifact', 'Artifact content or metadata differs from its published reference')
@@ -220,7 +215,7 @@ export class WritingService {
     const nextOffset = Math.min(characters.length, request.offset + request.limit)
     return {
       novelId: request.novelId, artifactId: request.artifactId, kind: artifact.kind, revision: artifact.revision,
-      sha256: artifact.sha256, offset: request.offset, nextOffset, totalChars: characters.length,
+      offset: request.offset, nextOffset, totalChars: characters.length,
       text: characters.slice(request.offset, nextOffset).join(''), eof: nextOffset === characters.length, view,
     }
   }
@@ -253,6 +248,20 @@ export class WritingService {
   }
   /** @param sessionId - Reading Session. @returns The chapter number when this session's outlines are served as the body feed. */
   bodyFeedChapter(sessionId: string | undefined): number | undefined { return sessionId === undefined ? undefined : this.feedReaders.get(sessionId) }
+
+  /**
+   * Review sessions whose book outline alone is served as {@link bodyFeed} for the reviewed chapter.
+   * The chapter outline and every other artifact stay on the prose view, because a chapter-outline review reads the
+   * whole chapter document and a body review reads the whole chapter prose.
+   */
+  private readonly reviewOutlineReaders = new Map<string, number>()
+  /** @param sessionId - Native review child. @param chapterNumber - The chapter that child is reviewing. @returns A function ending its outline feed. */
+  serveReviewOutlineTo(sessionId: string, chapterNumber: number): () => void {
+    this.reviewOutlineReaders.set(sessionId, chapterNumber)
+    return () => { this.reviewOutlineReaders.delete(sessionId) }
+  }
+  /** @param sessionId - Reading Session. @returns The reviewed chapter when this session's book outline is served as that chapter's feed. */
+  reviewOutlineChapter(sessionId: string | undefined): number | undefined { return sessionId === undefined ? undefined : this.reviewOutlineReaders.get(sessionId) }
 
   /** Code points of the body-stage outline feed. Other kinds match the stored text. */
   feedChars(actor: Actor, request: ArtifactRequest, chapterNumber: number): number {
@@ -549,7 +558,7 @@ export class WritingService {
     const novel = this.record(actor, request.novelId)
     const replay = novel.settingsHistory.find(item => item.request.requestId === request.requestId)
     const inputRefs = replay === undefined
-      ? this.settingsInputs(actor, novel.id, request.dimensionCode, request.researchPlanId, request.revisionOf).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+      ? this.settingsInputs(actor, novel.id, request.dimensionCode, request.researchPlanId, request.revisionOf).map(ref => ({ artifactId: ref.id }))
       : replay.inputRefs
     const output = parseSettingsDimensionOutput(request.output, { dimensionCode: request.dimensionCode, inputRefs })
     // The scope bound applies only to a freshly admitted model output; readback and idempotent replay stay structural so an earlier-admitted candidate remains durably readable.
@@ -580,7 +589,7 @@ export class WritingService {
       actor.signal?.throwIfAborted()
       const duplicate = current.settingsHistory.find(item => item.request.requestId === request.requestId)
       if (duplicate !== undefined) { this.sameRequest(duplicate.request.hash, hash); return current }
-      const actual = this.settingsInputs(actor, current.id, request.dimensionCode, request.researchPlanId, request.revisionOf).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+      const actual = this.settingsInputs(actor, current.id, request.dimensionCode, request.researchPlanId, request.revisionOf).map(ref => ({ artifactId: ref.id }))
       if (!isDeepStrictEqual(actual, inputRefs)) throw new WritingError('revision-conflict', 'Settings inputs changed before candidate publication')
       return { ...current, settingsHistory: [...current.settingsHistory, {
         artifact: reference(artifact), dimensionCode: request.dimensionCode, researchPlanId: request.researchPlanId,
@@ -619,7 +628,7 @@ export class WritingService {
     if (headId === undefined) throw new WritingError('invalid-input', 'expectedAppliedId does not match an adopted settings head; this dimension has none yet')
     if (headId !== request.expectedAppliedId) throw new WritingError('revision-conflict', 'expectedAppliedId is not the current settings head')
     const base = this.settingsCandidate(novel, headId)
-    const inputRefs = this.settingsInputs(actor, novel.id, request.dimensionCode, base.researchPlanId, base.artifact.id).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+    const inputRefs = this.settingsInputs(actor, novel.id, request.dimensionCode, base.researchPlanId, base.artifact.id).map(ref => ({ artifactId: ref.id }))
     const output = parseSettingsDimensionOutput({ ...request.output, inputRefs }, { dimensionCode: request.dimensionCode, inputRefs })
     checkSettingsDimensionScope(output, dimension.kind)
     const text = JSON.stringify(output)
@@ -633,7 +642,7 @@ export class WritingService {
       const duplicate = current.settingsHistory.find(item => item.request.requestId === request.requestId)
       if (duplicate !== undefined) { if (!settingsReceiptMatches(duplicate.request.hash, { ...duplicate, origin: 'import' }, output)) throw new WritingError('request-conflict', 'Request id was already used with different input'); return current }
       if (current.settingsHeads.find(head => head.dimensionCode === request.dimensionCode)?.artifactId !== base.artifact.id) throw new WritingError('revision-conflict', 'Another settings version was adopted before this import')
-      const actual = this.settingsInputs(actor, current.id, request.dimensionCode, base.researchPlanId, base.artifact.id).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+      const actual = this.settingsInputs(actor, current.id, request.dimensionCode, base.researchPlanId, base.artifact.id).map(ref => ({ artifactId: ref.id }))
       if (!isDeepStrictEqual(actual, inputRefs)) throw new WritingError('revision-conflict', 'Settings inputs changed before import')
       assertAdmissible()
       return { ...current,
@@ -738,13 +747,12 @@ export class WritingService {
   }
 
   private settingsReviewOutput(actor: Actor, novel: NovelRecord, candidate: SettingsRecord, output: unknown, requestAdmission?: SaveSettingsReviewRequest['admission']) {
-    const refs = [{ artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, ...candidate.inputRefs]
+    const refs: StageInputRef[] = [{ artifactId: candidate.artifact.id }, ...candidate.inputRefs]
     const sources = refs.map(ref => {
       const artifact = this.getArtifact(actor, { novelId: novel.id, artifactId: ref.artifactId })
-      if (artifact.sha256 !== ref.sha256) throw new WritingError('corrupt-artifact', 'Review source differs from its saved hash')
       return { artifactId: artifact.id, text: artifact.text }
     })
-    const reviewed = { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }
+    const reviewed = { artifactId: candidate.artifact.id }
     const stored = this.getArtifact(actor, { novelId: novel.id, artifactId: candidate.artifact.id })
     if (isOpenChecklistCode(candidate.dimensionCode) && isRawChecklist(output)) {
       return admitOpenDimensionChecklist(output, { dimensionCode: candidate.dimensionCode, reviewed, inputRefs: candidate.inputRefs,
@@ -783,10 +791,7 @@ export class WritingService {
       if (candidate.origin === 'import' && (candidate.revisionOf === null || !candidate.applied || candidate.reviewHistory.length > 0)) throw new Error('An imported settings version must be an adopted, unreviewed replacement of an earlier version')
       if (!settingsReceiptMatches(candidate.request.hash, candidate, output)) throw new Error('Settings provenance differs from its publication receipt')
       if (candidate.inputRefs.length !== expected.length || candidate.inputRefs.some(ref => !expected.includes(ref.artifactId))) throw new Error('Settings index differs from its required source versions')
-      for (const input of candidate.inputRefs) {
-        const source = this.getArtifact(actor, { novelId: novel.id, artifactId: input.artifactId })
-        if (source.sha256 !== input.sha256) throw new Error('Settings input hash differs from its stored source')
-      }
+      for (const input of candidate.inputRefs) this.getArtifact(actor, { novelId: novel.id, artifactId: input.artifactId })
     } catch (cause) {
       throw new WritingError('corrupt-artifact', 'Settings metadata or source content cannot be verified', { cause })
     }
@@ -837,38 +842,29 @@ export class WritingService {
 
   /**
    * Remember a passed settings collection for a later run with the same brief and roots.
-   * New snapshots store `briefId`, the project specification id. The full brief digest stays in `briefSha256`.
-   * An existing snapshot that already names this collection is left unchanged, including one saved before specification ids.
-   * @param actor - Owning workspace. @param novelId - Novel that holds the collection. @param snapshot - Brief content digest, requested roots, and the applied collection.
+   * New snapshots name the brief by artifact id. An existing snapshot that already names this collection is left unchanged.
+   * @param actor - Owning workspace. @param novelId - Novel that holds the collection. @param snapshot - Brief artifact id, requested roots, and the applied collection.
    */
-  async saveSettingsSnapshot(actor: Actor, novelId: NovelId, snapshot: { readonly briefSha256: string; readonly roots: readonly string[]; readonly artifactId: ArtifactId }): Promise<void> {
+  async saveSettingsSnapshot(actor: Actor, novelId: NovelId, snapshot: { readonly briefArtifactId: ArtifactId; readonly roots: readonly string[]; readonly artifactId: ArtifactId }): Promise<void> {
     actor.signal?.throwIfAborted()
-    if (!isContentDigest(snapshot.briefSha256)) throw new WritingError('invalid-input', 'Settings snapshot requires the 64-character brief content digest')
     const artifact = this.getArtifact(actor, { novelId, artifactId: snapshot.artifactId })
     if (artifact.kind !== 'settings') throw new WritingError('invalid-input', 'Settings snapshot must name a settings collection')
     const roots = canonicalSettingsRoots(snapshot.roots)
     await this.domain.table('novels').update(novelId, current => {
       actor.signal?.throwIfAborted()
       if (current.workspace !== actor.workspace) throw new WritingError('workspace-mismatch', 'Novel belongs to another workspace')
-      const allocated = allocateSpecIdentity(current.specIdentities ?? [], snapshot.briefSha256)
-      const specIdentities = allocated.entries.map(entry => ({ digest: entry.digest, id: entry.id }))
-      const stored = { briefSha256: snapshot.briefSha256, briefId: allocated.id, roots, artifactId: snapshot.artifactId }
+      const stored = { briefArtifactId: snapshot.briefArtifactId, roots, artifactId: snapshot.artifactId }
       const existing = current.settingsSnapshots ?? []
-      const same = (item: (typeof existing)[number]) => sameSettingsRoots(item.roots, roots) && snapshotMatchesSpec(item, snapshot.briefSha256, specIdentities)
+      const same = (item: (typeof existing)[number]) => sameSettingsRoots(item.roots, roots) && item.briefArtifactId === snapshot.briefArtifactId
       const match = existing.find(same)
-      const identitiesUnchanged = specIdentities.length === (current.specIdentities ?? []).length
-      if (match !== undefined && match.artifactId === snapshot.artifactId && identitiesUnchanged) return current
+      if (match !== undefined && match.artifactId === snapshot.artifactId) return current
       const settingsSnapshots = match !== undefined && match.artifactId === snapshot.artifactId
         ? existing
         : [...existing.filter(item => !same(item)), stored]
-      return { ...current, specIdentities, settingsSnapshots }
+      return { ...current, settingsSnapshots }
     })
   }
 
-  /**
-   * @param actor - Owning workspace. @param novelId - Novel to read. @param briefSha256 - Current brief content hash.
-   * @param roots - Requested roots; order does not matter. @returns The matching snapshot whose collection is still published, if any.
-   */
   /** @param actor - Owning workspace. @param novelId - Novel. @param requestId - Candidate publication id. @returns The stored candidate when that request was already saved. */
   findSettingsByRequest(actor: Actor, novelId: NovelId, requestId: RequestId): SettingsCandidateView | undefined {
     const novel = this.record(actor, novelId)
@@ -877,83 +873,21 @@ export class WritingService {
   }
 
   /**
-   * @param actor - Owning workspace. @param novelId - Novel to read. @param identity - Project specification id, or the legacy 64-character brief digest.
+   * @param actor - Owning workspace. @param novelId - Novel to read. @param briefArtifactId - Current brief artifact id.
    * @param roots - Requested roots; order does not matter. @returns The matching snapshot whose collection is still published, if any.
    */
-  findSettingsSnapshot(actor: Actor, novelId: NovelId, identity: string, roots: readonly string[]): { readonly briefSha256: string; readonly briefId?: string; readonly roots: readonly string[]; readonly artifactId: ArtifactId } | undefined {
-    if (!isSpecId(identity) && !isContentDigest(identity)) throw new WritingError('invalid-input', 'Specification identity must be 8 or 64 lowercase hexadecimal characters')
+  findSettingsSnapshot(actor: Actor, novelId: NovelId, briefArtifactId: ArtifactId, roots: readonly string[]): { readonly roots: readonly string[]; readonly artifactId: ArtifactId } | undefined {
     const record = this.record(actor, novelId)
     const wanted = canonicalSettingsRoots(roots)
-    const entries = record.specIdentities ?? []
-    const found = (record.settingsSnapshots ?? []).find(item => sameSettingsRoots(item.roots, wanted) && snapshotMatchesSpec(item, identity, entries))
+    const found = (record.settingsSnapshots ?? []).find(item => sameSettingsRoots(item.roots, wanted) && item.briefArtifactId === briefArtifactId)
     if (found === undefined) return undefined
     try {
       const artifact = this.getArtifact(actor, { novelId, artifactId: found.artifactId })
       if (artifact.kind !== 'settings') return undefined
     } catch { return undefined }
-    return {
-      briefSha256: found.briefSha256, roots: found.roots, artifactId: found.artifactId,
-      ...(found.briefId === undefined ? {} : { briefId: found.briefId }),
-    }
+    return { roots: found.roots, artifactId: found.artifactId }
   }
 
-  /**
-   * Allocate project specification ids for these content digests. The same digest in this novel always returns the same id.
-   * A preferred id already owned by a different digest receives the next free id. Digests are not prefixes of one another.
-   * @param actor - Owning workspace. @param novelId - Project that owns the identities. @param digests - Full SHA-256 content digests.
-   * @returns The binding for each distinct digest, in first-seen order.
-   */
-  async allocateSpecIdentities(actor: Actor, novelId: NovelId, digests: readonly string[]): Promise<readonly SpecIdentityEntry[]> {
-    actor.signal?.throwIfAborted()
-    const ordered: string[] = []
-    const seen = new Set<string>()
-    for (const digest of digests) {
-      if (!isContentDigest(digest)) throw new WritingError('invalid-input', 'Specification digest must be 64 lowercase hexadecimal characters')
-      if (seen.has(digest)) continue
-      seen.add(digest)
-      ordered.push(digest)
-    }
-    this.record(actor, novelId)
-    if (ordered.length === 0) return []
-    const record = await this.domain.table('novels').update(novelId, current => {
-      actor.signal?.throwIfAborted()
-      if (current.workspace !== actor.workspace) throw new WritingError('workspace-mismatch', 'Novel belongs to another workspace')
-      let entries = current.specIdentities ?? []
-      for (const digest of ordered) entries = allocateSpecIdentity(entries, digest).entries.map(entry => ({ digest: entry.digest, id: entry.id }))
-      if (entries.length === (current.specIdentities ?? []).length) return current
-      return { ...current, specIdentities: entries }
-    })
-    return ordered.map(digest => {
-      const entry = record.specIdentities?.find(item => item.digest === digest)
-      if (entry === undefined) throw new WritingError('corrupt-artifact', 'Specification identity was not stored')
-      return { digest: entry.digest, id: entry.id }
-    })
-  }
-
-  /**
-   * @param actor - Owning workspace. @param novelId - Project that owns the identities.
-   * @returns Digest-to-id map. Empty when this novel has no specification ids yet.
-   */
-  specIdentityMap(actor: Actor, novelId: NovelId): ReadonlyMap<string, string> {
-    return new Map((this.record(actor, novelId).specIdentities ?? []).map(entry => [entry.digest, entry.id]))
-  }
-
-  /**
-   * Resolve a specification identity. An 8-character id matches only a stored binding.
-   * A 64-character value is the content digest: allocated when this project has bound it, otherwise a legacy digest.
-   * @param actor - Owning workspace. @param novelId - Project that owns the identities. @param identity - Id or digest.
-   * @returns The resolution. `unknown` is an 8-character id this project has not allocated.
-   */
-  resolveSpecIdentity(actor: Actor, novelId: NovelId, identity: string): { readonly kind: 'allocated'; readonly digest: string; readonly id: string } | { readonly kind: 'legacy-digest'; readonly digest: string } | { readonly kind: 'unknown' } {
-    if (!isSpecId(identity) && !isContentDigest(identity)) throw new WritingError('invalid-input', 'Specification identity must be 8 or 64 lowercase hexadecimal characters')
-    const entries = this.record(actor, novelId).specIdentities ?? []
-    if (isSpecId(identity)) {
-      const entry = entries.find(item => item.id === identity)
-      return entry === undefined ? { kind: 'unknown' } : { kind: 'allocated', digest: entry.digest, id: entry.id }
-    }
-    const entry = entries.find(item => item.digest === identity)
-    return entry === undefined ? { kind: 'legacy-digest', digest: identity } : { kind: 'allocated', digest: entry.digest, id: entry.id }
-  }
 
   /** @returns Completion after the domain has drained its queued writes. */
   close(): Promise<void> { return this.domain.close() }
@@ -986,8 +920,8 @@ export class WritingService {
   private artifact<K extends ArtifactKind>(novelId: NovelId, revision: number, text: string, kind: K): Artifact<K> {
     const bytes = this.artifactSize(text)
     return {
-      id: brandString<ArtifactId>(`artifact_${randomUUID()}`), novelId, kind, revision, text,
-      sha256: createHash('sha256').update(text).digest('hex'), chars: [...text].length, bytes,
+      id: nextArtifactId(id => this.domain.table('artifacts').get(id) !== undefined), novelId, kind, revision, text,
+      chars: [...text].length, bytes,
     }
   }
 

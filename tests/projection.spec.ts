@@ -16,7 +16,7 @@ import { z } from 'zod'
 import * as Story from '../src/index.ts'
 import { mountPluginRuntime } from './support/plugin-runtime.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { artifactMarkdown, legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
+import { legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
 import { parseNovelId, parseRequestId, type NovelView } from '../src/contracts.ts'
 import { parseStoryArtifactPreview } from '../src/preview-result.ts'
 import { ScriptedModel, stop } from './support/model.ts'
@@ -124,7 +124,7 @@ it('replaces an unmodified 0.2.1 preview with specification ids without changing
   const evidence = await ctx.story.completeSelectedResearch(actor, { novelId: novel.id, planId: plan.planId, requestId: parseRequestId('spec-evidence'),
     findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Use a fictional mystery', adequate: true }] }, [])
   if (evidence.result === null) throw new Error('Expected completed research')
-  const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = [novel.brief, evidence.result].map(ref => ({ artifactId: ref.id }))
   const output = { version: 1 as const, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre-main', statement: 'The story is a mystery.' }], contentMarkdown: '# Genre\nMystery.' }
   const candidate = await ctx.story.saveSettingsCandidate(actor, { novelId: novel.id, requestId: parseRequestId('spec-candidate'),
     dimensionCode: 'a1', researchPlanId: plan.planId, output, childSessionId: brandString<SessionId>('child-genre') })
@@ -132,13 +132,14 @@ it('replaces an unmodified 0.2.1 preview with specification ids without changing
   const directory = join(cwd, '.dsh-story', novel.id)
   await mkdir(directory, { recursive: true })
   const file = join(directory, `${stored.id}.md`)
-  await writeFile(file, artifactMarkdown(stored), 'utf8')
-  expect(await readFile(file, 'utf8')).toContain('Input 1 SHA-256:')
+  await writeFile(file, legacyArtifactMarkdown(stored), 'utf8')
+  // The legacy rendering still names the document digest it was written with.
+  expect(await readFile(file, 'utf8')).toContain('Artifact SHA-256:')
   const opened = successfulPreview(await preview(novel, stored.id))
   const published = await readFile(opened.path, 'utf8')
-  expect(published).toContain('Input 1 ID:')
-  expect(published).not.toContain('Input 1 SHA-256:')
-  expect(published).toContain(`Artifact SHA-256: ${stored.sha256}`)
+  expect(published).toContain('Input 1 artifact:')
+  // The current projection names the artifact by id and carries no content digest.
+  expect(published).not.toContain('SHA-256')
   expect(ctx.story.getArtifact(actor, { novelId: novel.id, artifactId: stored.id })).toEqual(stored)
   const fenced = join(directory, `${stored.id}.current.md`)
   await writeFile(file, legacyArtifactMarkdown(stored), 'utf8')

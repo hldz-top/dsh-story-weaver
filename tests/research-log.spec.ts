@@ -36,8 +36,7 @@ it('collects a source from a native web search and the persisted call/result pai
   expect(fixture.observations).toEqual([{
     callId: 'search-history', name: 'web_search', input: { queries: ['lighthouse history'] }, callSeq: expect.any(Number), resultSeq: expect.any(Number),
     status: 'succeeded', error: null, rejectedSources: [],
-    sources: [{ sourceIndex: 0, url: 'https://example.test/history', title: 'Lighthouse record', content: 'abc', bodyStart: 0, bodyEnd: 3, totalChars: 3,
-      sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', nativeTruncated: false, httpStatus: null }],
+    sources: [{ sourceIndex: 0, url: 'https://example.test/history', title: 'Lighthouse record', content: 'abc', bodyStart: 0, bodyEnd: 3, totalChars: 3, nativeTruncated: false, httpStatus: null }],
   }])
 })
 
@@ -90,7 +89,7 @@ it.each([200, 404])('admits the exact native fetch text, final URL and HTTP cont
   const observation = fixture.observations?.[0]
   expect(observation).toMatchObject({ callId: 'fetch-record', name: 'web_fetch', input: { url: 'https://example.test/original' }, status: 'succeeded', error: null })
   expect(observation?.sources).toEqual([{ sourceIndex: 0, url: 'https://example.test/final', title: null, content: result.content[0].text,
-    bodyStart: expect.any(Number), bodyEnd: expect.any(Number), totalChars: expect.any(Number), sha256: expect.stringMatching(/^[a-f0-9]{64}$/), nativeTruncated: true, httpStatus: statusCode }])
+    bodyStart: expect.any(Number), bodyEnd: expect.any(Number), totalChars: expect.any(Number), nativeTruncated: true, httpStatus: statusCode }])
   expect(observation?.sources[0]?.content).toContain(`Fetched https://example.test/final (HTTP ${statusCode})`)
   expect(observation?.sources[0]?.content).toContain('The lighthouse remains dark.')
 })
@@ -112,7 +111,6 @@ it.each([
   expect(native?.isError).toBe(false)
   expect(native?.content).toEqual([{ type: 'text', text: expect.stringContaining('Fetched https://example.test/empty (HTTP 200)') }])
   expect(fixture.observations?.[0]).toMatchObject({ status: 'succeeded', error: null, sources: [{ url: 'https://example.test/empty', content: expect.any(String), totalChars: expect.any(Number) }] })
-  expect(fixture.observations?.[0]?.sources[0]?.sha256).not.toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855')
   const observations = fixture.observations
   const actualCall = observations?.[0]
   if (observations === undefined || actualCall === undefined) throw new Error('Actual native observations are missing')
@@ -158,7 +156,7 @@ it('keeps complete Unicode source text and selects only explicit ranges with com
   const selected = selectResearchEvidence(observations, [{ questionId: 'history', callIds: [first, second], conclusion: 'These explicit ranges support the answer.', adequate: true,
     selections: [{ callId: first, sourceIndex: 0, offset: 0, limit: 3 }, { callId: second, sourceIndex: 0, offset: 0, limit: 1 }] }], limits)
   expect(selected.map(call => call.sources[0]!.excerpts)).toEqual([[{ offset: 0, limit: 3, text: '😀甲乙' }], [{ offset: 0, limit: 1, text: 'a' }]])
-  expect(selected[1]!.sources[0]!.sha256).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+  expect(selected[1]!.sources[0]!.excerpts[0]!.text).toBe('a')
   expect(selected[1]!.sources[0]!.totalChars).toBe(3)
 })
 
@@ -168,7 +166,7 @@ it('does not turn a provider answer or source title into quoted evidence', async
   }) } })
   expect(fixture.result.isError).toBe(false)
   expect(fixture.observations?.[0]?.sources).toEqual([{ sourceIndex: 0, url: 'https://example.test/empty', title: 'An asserted fact',
-    content: '', bodyStart: 0, bodyEnd: 0, totalChars: 0, sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855', nativeTruncated: false, httpStatus: null }])
+    content: '', bodyStart: 0, bodyEnd: 0, totalChars: 0, nativeTruncated: false, httpStatus: null }])
 })
 
 it('rejects source overflow instead of silently dropping recorded URLs', async () => {

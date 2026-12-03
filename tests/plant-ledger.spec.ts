@@ -9,9 +9,9 @@ import { buildStagePrompt, type StagePromptKind } from '../src/stage-prompts.ts'
 
 const open: ForeshadowPlant = { id: 'spare-key', text: 'The spare key is under the stair.', plantedChapter: 1, status: 'open', dueChapter: 6 }
 const paid: ForeshadowPlant = { ...open, status: 'paid', paidChapter: 2 }
-const refs: StageInputRef[] = [{ artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000010'), sha256: 'a'.repeat(64) }]
+const refs: StageInputRef[] = [{ artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000010') }]
 const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot']
-const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: refs[0]!.artifactId, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+const prompt = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: refs[0]!.artifactId, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
 
 it('carries an open plant into the next chapter and can mark it paid there', () => {
   expect(carryForwardPlants({ chapterNumber: 2, plants: [{ ...open }], earlier: [{ plants: [open] }] })).toEqual([open])

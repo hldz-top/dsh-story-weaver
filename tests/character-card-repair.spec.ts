@@ -18,7 +18,7 @@ const sheet = [
 it('replaces only contentMarkdown and keeps the settings item identity', () => {
   const prior = {
     version: 1 as const,
-    inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as const, sha256: 'a'.repeat(64) }],
+    inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as const }],
     dimensionCode: 'e5',
     facts: [{ id: 'batch-e5', statement: '旧的自由文本。' }],
     contentMarkdown: '旧的自由文本。',

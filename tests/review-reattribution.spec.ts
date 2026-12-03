@@ -18,7 +18,7 @@ async function resumeVersion6PerDimension(fixture: Awaited<ReturnType<typeof use
     executionLimits: fixture.runner.limits, serviceLimits: { ...fixture.service.limits, ...fixture.service.researchLimits } }, 6)
   const attempt = await fixture.runs.prepareAttempt(fixture.actor, begun.id, {
     key: 'settings/0/seed', prompt: 'Already-started per-dimension settings path.',
-    inputRefs: [{ artifactId: fixture.novel.brief.id, sha256: fixture.novel.brief.sha256 }],
+    inputRefs: [{ artifactId: fixture.novel.brief.id }],
     outputSchema: { type: 'object', properties: {}, additionalProperties: false },
   })
   await fixture.runs.associateChild(fixture.actor, begun.id, attempt.id, fixture.parent.session.id)

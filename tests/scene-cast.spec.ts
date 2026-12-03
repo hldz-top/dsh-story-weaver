@@ -48,7 +48,7 @@ it('keeps version 14 chapter outlines free of cast fields and bounds the body pr
   expect(JSON.stringify(nativeStageOutputSchema('chapter-outline', 14))).not.toContain('"cast"')
   expect(JSON.stringify(nativeStageOutputSchema('chapter-outline', 15)).includes('"cast"')).toBe(true)
   expect(JSON.stringify(nativeStageOutputSchema('chapter-outline', 15, { sceneCast: false })).includes('"cast"')).toBe(false)
-  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings' as const, chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings' as const, chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
   const before = buildStagePrompt({ ...base, kind: 'body', promptVersion: 14 })
   const after = buildStagePrompt({ ...base, kind: 'body', promptVersion: 15 })
   expect(after.length - before.length).toBeLessThan(1500)

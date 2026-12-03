@@ -39,7 +39,7 @@ export function openChecklistItems(code: OpenChecklistCode): readonly { readonly
   return ITEMS[code].map(([id, statement]) => ({ id, statement }))
 }
 
-const inputRefSchema = z.strictObject({ artifactId: artifactIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) })
+const inputRefSchema = z.strictObject({ artifactId: artifactIdSchema, /** Legacy records only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() })
 const paragraphIdSchema = z.string().regex(/^p[1-9][0-9]*$/u)
 
 /**

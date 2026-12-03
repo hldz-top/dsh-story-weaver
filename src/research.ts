@@ -19,7 +19,8 @@ export const researchSourceSchema = z.strictObject({
   sourceIndex: z.number().int().nonnegative(),
   url: z.url().refine(value => /^https?:\/\//.test(value)), title: z.string().nullable(), excerpt: z.string(),
   offset: z.number().int().nonnegative(), totalChars: z.number().int().nonnegative(),
-  sha256: z.string().regex(/^[a-f0-9]{64}$/), truncated: z.boolean(),
+  /** Legacy evidence only: recorded before content digests left the reference shape. */
+  sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), truncated: z.boolean(),
 })
 const legacyObservationSchema = researchCallSchema.extend({
   input: z.union([z.strictObject({ queries: z.array(z.string()) }), z.strictObject({ url: z.string() })]),

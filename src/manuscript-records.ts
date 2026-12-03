@@ -5,7 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { artifactIdSchema, requestIdSchema } from './contracts.ts'
 import { StageOutputSchemas } from './stage-output.ts'
 
-const inputRef = z.strictObject({ artifactId: artifactIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) })
+const inputRef = z.strictObject({ artifactId: artifactIdSchema, /** Legacy records only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() })
 const chapterNumber = z.number().int().positive()
 /** Generated stage request identifying its scope and mechanical expectations. */
 export const manuscriptTargetSchema = z.discriminatedUnion('kind', [
@@ -23,7 +23,7 @@ export const settingsCollectionSchema = z.strictObject({
 })
 const reference = z.strictObject({
   id: artifactIdSchema, kind: z.enum(['settings', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot']),
-  revision: z.number().int().positive(), sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  revision: z.number().int().positive(), /** Legacy records only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   chars: z.number().int().nonnegative(), bytes: z.number().int().nonnegative(),
 })
 const receipt = z.strictObject({ requestId: requestIdSchema, hash: z.string().regex(/^[a-f0-9]{64}$/) })

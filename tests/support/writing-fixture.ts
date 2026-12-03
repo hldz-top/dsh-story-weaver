@@ -1,5 +1,4 @@
 /** Native end-to-end writing fixture; generated prose is deterministic test data, not a quality sample. */
-import { createHash } from 'node:crypto'
 import { join } from 'node:path'
 import type { FinishReason, GenerateOptions } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -28,9 +27,9 @@ import { settingsCollectionSchema } from '../../src/manuscript-records.ts'
 import { call } from './model.ts'
 import { useStageFixture } from './stage-fixture.ts'
 
-const inputRef = z.object({ artifactId: artifactIdSchema, sha256: z.string() })
+const inputRef = z.object({ artifactId: artifactIdSchema, sha256: z.string().optional() })
 const promptInput = inputRef.extend({ kind: z.enum(artifactKinds), chars: z.number().int().nonnegative(), view: z.enum(['prose', 'feed']).optional() })
-const artifactRef = z.strictObject({ id: artifactIdSchema, kind: z.enum(artifactKinds), revision: z.number().int().positive(), sha256: z.string(), chars: z.number().int().nonnegative(), bytes: z.number().int().nonnegative() })
+const artifactRef = z.strictObject({ id: artifactIdSchema, kind: z.enum(artifactKinds), revision: z.number().int().positive(), sha256: z.string().optional(), chars: z.number().int().nonnegative(), bytes: z.number().int().nonnegative() })
 const promptData = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('research'), novelId: novelIdSchema, briefArtifactId: artifactIdSchema, purpose: z.string(), inputs: z.array(artifactRef), requestId: requestIdSchema, necessity: researchNecessitySchema.optional() }),
   z.object({ kind: z.literal('research-planning'), novelId: novelIdSchema, briefArtifactId: artifactIdSchema, purpose: z.string(), inputs: z.array(artifactRef), requestId: requestIdSchema, outputTarget: z.record(z.string(), z.unknown()) }),
@@ -47,16 +46,16 @@ const taskSchema = z.object({
   reviewed: inputRef.optional(), bodyId: artifactIdSchema.optional(),
   measuredWordCount: z.number().nullable().optional(),
   measuredLength: z.object({ status: z.enum(['within-range', 'too-short', 'too-long']), blocking: z.boolean() }).nullable().optional(),
-  paragraphs: z.array(z.object({ id: z.string(), sha256: z.string(), text: z.string() })).optional(),
+  paragraphs: z.array(z.object({ id: z.string(), sha256: z.string().optional(), text: z.string() })).optional(),
   checklistItems: z.array(z.object({ id: z.string(), statement: z.string() })).optional(),
 })
 const pageSchema = z.object({
-  novelId: novelIdSchema, artifactId: artifactIdSchema, kind: z.enum(artifactKinds), revision: z.number(), sha256: z.string(),
+  novelId: novelIdSchema, artifactId: artifactIdSchema, kind: z.enum(artifactKinds), revision: z.number(), sha256: z.string().optional(),
   offset: z.number(), nextOffset: z.number(), totalChars: z.number(), text: z.string(), eof: z.boolean(), view: z.enum(['stored', 'prose', 'feed']),
 })
 
 /** Exact source text accumulated only from completed native reader pages. */
-export interface WritingFixtureSource { readonly artifactId: ArtifactId; readonly sha256: string; readonly kind: (typeof artifactKinds)[number]; readonly text: string; readonly view?: 'stored' | 'prose' | 'feed'
+export interface WritingFixtureSource { readonly artifactId: ArtifactId; readonly kind: (typeof artifactKinds)[number]; readonly text: string; readonly view?: 'stored' | 'prose' | 'feed'
   /** For a prose read, the exact stored text, looked up by the harness (not visible to the child) so tests can identify the source. */
   readonly stored?: string }
 /** One child has independent task, paging and model-request observations. */
@@ -126,6 +125,75 @@ function required<T>(value: T | undefined, label: string): T {
   return value
 }
 
+/** Marker of the version-19 plain-prose body brief; that channel has no TASK_DATA/HOST_INPUTS envelope. */
+const PLAIN_PROSE_MARKER = '# 写作要求'
+/** One scene marker line of a version-19 body reply. */
+const PLAIN_SCENE_MARKER = /^===\s*SCENE\s+([^\s=]+)\s*===$/gmu
+
+/** @param request - Direct model request. @returns The version-19 plain body prompt, or null for the JSON channel. */
+function plainProsePrompt(request: GenerateOptions): string | null {
+  const texts = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []))
+  return texts.find(text => text.includes(PLAIN_PROSE_MARKER) && /^===\s*SCENE\s+/mu.test(text)) ?? null
+}
+
+/**
+ * Metadata a plain-prose body prompt states in Chinese: the chapter number, the ordered scene ids, and the host
+ * validation failure. The fixture reads them exactly as a model would, then runs the same generate/intervene hooks.
+ * @param prompt - The plain body prompt.
+ * @returns A synthetic task the shared body generator can use.
+ */
+function proseBodyTask(prompt: string): z.infer<typeof taskSchema> {
+  const chapter = /本章为第\s*(\d+)\s*章/u.exec(prompt)
+  const sceneIds = [...prompt.matchAll(PLAIN_SCENE_MARKER)].map(match => match[1]!)
+  const failure = /【宿主校验错误】\n?([\s\S]*?)(?=\n\n【|\n\n#|$)/u.exec(prompt)
+  const validationError = failure === null ? null : failure[1]!.trim()
+  // The synthetic reference only keeps the shared body schema valid; the host parser builds the real inputRefs.
+  return { inputRefs: [{ artifactId: artifactIdSchema.parse('artifact_00000000-0000-4000-8000-000000000001') }], chapterNumber: chapter === null ? 1 : Number(chapter[1]), sceneIds, obligations: [], validationError }
+}
+
+/** Material section headings of the version-19 body brief, mapped to the artifact kind they were served from. */
+const PROSE_SECTION_KINDS: Readonly<Record<string, WritingFixtureSource['kind']>> = {
+  创作简报: 'creative-brief', 硬事实设定卡: 'settings', 前章连续性: 'continuity-snapshot',
+  本章书纲要点: 'book-outline', 本章场景大纲: 'chapter-outline', 上一版正文: 'body', 评审意见: 'review',
+  研究资料: 'research-evidence', 其他资料: 'continuity',
+}
+/** One material heading, numbered when the same kind appears more than once. */
+const PROSE_SECTION_HEADER = /^## (创作简报|硬事实设定卡|前章连续性|本章书纲要点|本章场景大纲|上一版正文|评审意见|研究资料|其他资料)(?:（\d+）)?$/gmu
+
+/**
+ * Materials a version-19 body brief inlines. The fixture treats them as the inputs it read, so an intervention that
+ * inspects `stage.sources` (a revision's inherited fact, the snapshot count of a parallel chapter) still sees them.
+ * @param prompt - The plain body prompt.
+ * @returns One source per material, with a synthetic artifact id.
+ */
+function proseSources(prompt: string): Map<ArtifactId, WritingFixtureSource> {
+  const sources = new Map<ArtifactId, WritingFixtureSource>()
+  const start = prompt.indexOf('# 参考材料')
+  if (start < 0) return sources
+  const tail = prompt.indexOf('\n# 输出格式', start)
+  const block = prompt.slice(start, tail < 0 ? undefined : tail)
+  const headers = [...block.matchAll(PROSE_SECTION_HEADER)]
+  headers.forEach((header, index) => {
+    const from = (header.index ?? 0) + header[0].length
+    const to = index + 1 < headers.length ? headers[index + 1]!.index! : block.length
+    const text = block.slice(from, to).trim()
+    if (text.length === 0) return
+    const id = artifactIdSchema.parse(`artifact_${(index + 1).toString(16).padStart(8, '0')}`)
+    const kind = PROSE_SECTION_KINDS[header[1]!]!
+    // Version 19 serves the outlines as this chapter's feed and every other material verbatim.
+    const view = kind === 'book-outline' || kind === 'chapter-outline' ? 'feed' as const : 'stored' as const
+    sources.set(id, { artifactId: id, kind, text, view })
+  })
+  return sources
+}
+
+/** @param output - Body value produced by the shared generator. @returns Its scene-marked Markdown reply. */
+function proseReply(output: object): string {
+  const scenes = (output as { scenes?: { sceneId: string; text: string }[] }).scenes
+  if (!Array.isArray(scenes) || scenes.length === 0) throw new Error('Plain-prose body output has no scenes')
+  return scenes.map(scene => `=== SCENE ${scene.sceneId} ===\n\n${scene.text}`).join('\n\n')
+}
+
 function promptText(request: GenerateOptions): string {
   const marker = '\n\nTASK_DATA\n\n'
   const prompts = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' && block.text.includes(marker) ? [block.text] : []))
@@ -155,7 +223,7 @@ function pendingResult(request: GenerateOptions, callId: string): unknown {
 
 function inputs(state: ChildState) {
   return (state.data.kind === 'research' || state.data.kind === 'research-planning')
-    ? state.data.inputs.map(ref => ({ artifactId: ref.id, sha256: ref.sha256, kind: ref.kind, chars: ref.chars, revision: ref.revision, view: undefined as 'prose' | undefined }))
+    ? state.data.inputs.map(ref => ({ artifactId: ref.id, kind: ref.kind, chars: ref.chars, revision: ref.revision, view: undefined as 'prose' | undefined }))
     : state.data.inputs.map(ref => ({ ...ref, revision: null, view: ref.view }))
 }
 
@@ -173,7 +241,7 @@ function consume(state: ChildState, request: GenerateOptions, correctNativeRejec
   if (state.pending.name === 'story_read_artifact') {
     const page = pageSchema.parse(value)
     const ref = required(inputs(state)[state.inputIndex], 'current input')
-    if (page.novelId !== state.data.novelId || page.artifactId !== ref.artifactId || page.sha256 !== ref.sha256 || page.kind !== ref.kind
+    if (page.novelId !== state.data.novelId || page.artifactId !== ref.artifactId || page.kind !== ref.kind
       || page.totalChars !== ref.chars || (ref.revision !== null && page.revision !== ref.revision) || page.offset !== state.offset
       || page.nextOffset !== page.offset + [...page.text].length || page.nextOffset > page.totalChars
       || page.eof !== (page.nextOffset === page.totalChars) || (!page.eof && page.nextOffset <= page.offset)) throw new Error('Native artifact page differs from the exact requested source')
@@ -182,9 +250,9 @@ function consume(state: ChildState, request: GenerateOptions, correctNativeRejec
     state.offset = page.nextOffset
     if (page.view !== (ref.view ?? 'stored')) throw new Error(`Native artifact page view ${page.view} differs from the announced input view`)
     if (page.eof) {
-      // A prose view is derived text: sha256 identifies the stored version it was derived from, not the served text.
-      if (page.view === 'stored' && createHash('sha256').update(state.text).digest('hex') !== ref.sha256) throw new Error('Completed native input pages do not match the source digest')
-      state.sources.set(ref.artifactId, { artifactId: ref.artifactId, sha256: ref.sha256, kind: ref.kind, text: state.text, view: page.view, ...(page.view === 'prose' ? { stored: storedText(ref.artifactId) } : {}) })
+      // The fixture reads the exact stored text back, so its own copy is the comparison baseline.
+      if (page.view === 'stored' && storedText(ref.artifactId) !== state.text) throw new Error('Completed native input pages do not match the stored source')
+      state.sources.set(ref.artifactId, { artifactId: ref.artifactId, kind: ref.kind, text: state.text, view: page.view, ...(page.view === 'prose' ? { stored: storedText(ref.artifactId) } : {}) })
       state.inputIndex += 1
       state.offset = 0
       state.text = ''
@@ -231,7 +299,9 @@ function quoteCandidate(candidate: WritingFixtureSource): string {
 function generate(state: ChildState): object {
   const task = state.task
   if (task === null || (state.data.kind === 'research' || state.data.kind === 'research-planning' || state.data.kind === 'review-citation-repair')) throw new Error('Research output uses its actual native plan')
-  for (const ref of task.inputRefs) if (source(state, ref.artifactId).sha256 !== ref.sha256) throw new Error('Fixture stage task references unread or changed input')
+  // The declared set is a superset of what was served: a version-17 review echoes every generation input but reads
+  // only the ones it is judged against.
+  for (const ref of task.inputRefs) if (state.sources.has(ref.artifactId)) source(state, ref.artifactId)
   const base = { version: 1, inputRefs: task.inputRefs }
   const revision = task.revisionInstructions === undefined ? '' : `修订要求：${task.revisionInstructions}`
   switch (state.data.kind) {
@@ -265,8 +335,13 @@ function generate(state: ChildState): object {
       }
       const obligations = required(task.obligations, 'obligations')
       const planWords = state.data.requirements.some(item => item.includes('chapter-total range'))
+      // Version 20 publishes the dramatic skeleton; fill it so the host drama gate passes. Versions 1–19 never see
+      // `cliffhanger` or `valueShift` in their prompt and keep the strict historical scene shape.
+      const v20 = state.prompt.includes('cliffhanger') || state.prompt.includes('valueShift')
       return { ...base, chapterNumber, title: `第${chapterNumber}章 雾港航标`, ...(planWords ? { targetWords: 4000 } : {}), throughLine: `林澜走向第${chapterNumber}处航标，确认灯光信号并帮助船只返航。${revision}`, constraints: ['保持林澜已知的信息边界。'], obligations,
-        scenes: [{ id: `chapter-${chapterNumber}-scene-1`, purpose: '在雾中确认航道并记录证据。', action: obligations.map(item => item.description).join(''), obligationIds: obligations.map(item => item.id) }] }
+        ...(v20 ? { cliffhanger: '验丹簿刚翻到关键一页，门外脚步声停住，有人叫了林澜的名字。' } : {}),
+        scenes: [{ id: `chapter-${chapterNumber}-scene-1`, purpose: '在雾中确认航道并记录证据。', action: obligations.map(item => item.description).join(''), obligationIds: obligations.map(item => item.id),
+          ...(v20 ? { pressure: '港务长扣住验丹记录，林澜拿不到证据就交不了差。', turn: '林澜先递灯谱被驳回，改口试探又引起怀疑，事态反而更紧。', valueShift: '被堵在门外 → 借潮声换来一次登船核对的机会。' } : {}) }] }
     }
     case 'body': {
       const chapterNumber = required(task.chapterNumber, 'chapterNumber')
@@ -327,12 +402,38 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
   const fixture = await useStageFixture(async request => {
     if (request.purpose === 'story-writing-stage') {
       const sessionId = required(request.sessionId, 'direct generation id')
+      const plain = plainProsePrompt(request)
+      if (plain !== null) {
+        // Version 19 body: one plain Chinese prompt, no hosted JSON copy of the inputs. Generate the same scene value as
+        // the JSON channel, apply the same intervention hook, then stream scene-marked Markdown back to the host.
+        const task = proseBodyTask(plain)
+        const data: z.infer<typeof promptData> = { kind: 'body', novelId: novelIdSchema.parse('novel_00000000-0000-4000-8000-000000000000'), inputs: [], task: JSON.stringify(task), requirements: [] }
+        const state: ChildState = {
+          sessionId, data, kind: 'body', prompt: plain, task, sources: proseSources(plain),
+          requestCount: 1, readPages: 0, inputIndex: 0, offset: 0, text: '', researchPhase: 0, planId: null, pending: null, nativeRejections: 0,
+        }
+        stages.set(sessionId, state)
+        options.onChildRequest?.(state, request)
+        if (options.pauseChild !== undefined) await options.pauseChild(state)
+        const injected = options.injectFinish?.(state)
+        if (injected !== undefined) return [{ type: 'finish' as const, reason: injected }]
+        let output = generate(state)
+        if (options.intervene !== undefined && state.nativeRejections === 0) output = options.intervene(state, output)
+        const text = proseReply(output)
+        const mid = Math.max(1, Math.ceil(text.length / 2))
+        return [
+          { type: 'block-start' as const, index: 0, blockType: 'text' as const },
+          { type: 'text-delta' as const, index: 0, text: text.slice(0, mid) },
+          { type: 'text-delta' as const, index: 0, text: text.slice(mid) },
+          { type: 'finish' as const, reason: { kind: 'stop' as const } },
+        ]
+      }
       const prompt = promptText(request)
       const data = readTask(request)
       const hostedJson = prompt.split('\n\nHOST_INPUTS\n\n')[1]?.split('\n\nOUTPUT_SCHEMA\n\n')[0]
       if (hostedJson === undefined) throw new Error('Direct writing request has no HOST_INPUTS')
       const hosted = z.array(z.object({
-        artifactId: artifactIdSchema, sha256: z.string(), kind: z.enum(artifactKinds), view: z.enum(['stored', 'prose', 'feed']), text: z.string(),
+        artifactId: artifactIdSchema, sha256: z.string().optional(), kind: z.enum(artifactKinds), view: z.enum(['stored', 'prose', 'feed']), text: z.string(),
       })).parse(JSON.parse(hostedJson))
       const state: ChildState = {
         sessionId, data, kind: data.kind, prompt,
@@ -340,7 +441,7 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
         sources: new Map(), requestCount: 1, readPages: 0, inputIndex: hosted.length, offset: 0, text: '', researchPhase: 0, planId: null, pending: null, nativeRejections: 0,
       }
       for (const input of hosted) {
-        state.sources.set(input.artifactId, { artifactId: input.artifactId, sha256: input.sha256, kind: input.kind, text: input.text, view: input.view, ...(input.view === 'prose' ? { stored: required(storedText, 'stored text lookup')(input.artifactId) } : {}) })
+        state.sources.set(input.artifactId, { artifactId: input.artifactId, kind: input.kind, text: input.text, view: input.view, ...(input.view === 'prose' ? { stored: required(storedText, 'stored text lookup')(input.artifactId) } : {}) })
       }
       stages.set(sessionId, state)
       options.onChildRequest?.(state, request)

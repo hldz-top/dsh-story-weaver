@@ -102,7 +102,7 @@ export async function useResearchLogFixture(options: ResearchLogFixtureOptions):
   const planId = parseArtifactId('artifact_00000000-0000-4000-8000-000000000001')
   plan = {
     novelId: parseNovelId('novel_00000000-0000-4000-8000-000000000001'), planId,
-    plan: { id: planId, kind: 'research-plan', revision: 1, sha256: '0'.repeat(64), chars: 2, bytes: 2 },
+    plan: { id: planId, kind: 'research-plan', revision: 1, chars: 2, bytes: 2 },
     result: null, briefArtifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002'),
     sessionId: agent.session.id, startSeq: agent.session.seq,
     questions: [{ id: 'history', kind: 'external', question: 'What does the lighthouse record?', reason: 'Historical detail needs a source.' }],

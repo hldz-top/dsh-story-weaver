@@ -1,5 +1,5 @@
 /** Durable writing-run progress in the host's existing storage domain facility. */
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { QuoteRepair } from './evidence-quote.ts'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
@@ -29,6 +29,7 @@ const writingModelChoiceSchema = z.union([
   z.literal('inherit'),
   z.strictObject({ provider: z.string().min(1), model: z.string().min(1) }).refine(route => route.provider !== 'opencode-go' && route.model !== 'opencode-go', 'OpenCode Go is not a plugin model route'),
 ])
+const stageEffortValueSchema = z.union([z.literal('low'), z.literal('high'), z.literal('max')])
 const executionLimitsSchema = z.strictObject({
   maxRepairAttempts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), maxParallelStages: positive,
   // Comparison drafts on a new settings batch, and first-pass candidates on a resumed per-dimension run.
@@ -36,6 +37,11 @@ const executionLimitsSchema = z.strictObject({
   settingsCandidateCount: positive.exactOptional(),
   maxStageRequests: positive, stageTimeoutMs: positive.max(2_147_483_647), maxDelegationDepth: positive,
   minChapterWords: positive, maxChapterWords: positive, stageProvider: z.string().min(1).refine(value => value.trim().length > 0),
+  /**
+   * Prompt version 16 and later may record the stage-child reasoning effort; older runs omit it and inherit.
+   * One value applies to every stage; a map names planning, review or body. An omitted review still runs at low effort.
+   */
+  stageReasoningEffort: z.union([stageEffortValueSchema, z.strictObject({ planning: stageEffortValueSchema.exactOptional(), review: stageEffortValueSchema.exactOptional(), body: stageEffortValueSchema.exactOptional() })]).exactOptional(),
   // Prompt version 5 and later only: whether AI-tone findings in a body review block. Recorded on every such run (begin fills
   // the default, on); absent on runs created before version 5, which keep advisory AI tone whatever the current config says.
   aiToneBlocking: z.boolean().exactOptional(),
@@ -82,7 +88,7 @@ const beginSchema = legacyBeginSchema.safeExtend({ serviceLimits: serviceLimitsS
 /** Immutable requested source and chapter range; catalog admission belongs to the caller. */
 export type BeginRunInput = z.infer<typeof beginSchema>
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/)
-const stageRefSchema = z.strictObject({ artifactId: artifactIdSchema, sha256: digestSchema })
+const stageRefSchema = z.strictObject({ artifactId: artifactIdSchema, /** Legacy runs only. */ sha256: digestSchema.optional() })
 const attemptRequestSchema = z.strictObject({
   key: z.string().min(1).max(256), prompt: z.string().min(1), inputRefs: z.array(stageRefSchema).nonempty(),
   outputSchema: z.record(z.string(), z.json()),
@@ -94,7 +100,7 @@ export interface PrepareAttemptInput {
   readonly inputRefs: readonly StageInputRef[]
   readonly outputSchema: object
 }
-const outputRefSchema = z.strictObject({ attemptId: attemptIdSchema, sha256: digestSchema, bytes: z.number().int().nonnegative(), chars: z.number().int().nonnegative() })
+const outputRefSchema = z.strictObject({ attemptId: attemptIdSchema, /** Legacy runs only. */ sha256: digestSchema.optional(), bytes: z.number().int().nonnegative(), chars: z.number().int().nonnegative() })
 /** Durable raw text identity; the default progress view contains no text. */
 export type RunOutputRef = z.infer<typeof outputRefSchema>
 /** Explicit classification of a known failed attempt whose model response arrived but was declined or cut off. */
@@ -140,7 +146,7 @@ const runSchema = z.strictObject({
   startedBy: sessionIdSchema, lastResumedBy: sessionIdSchema,
   attempts: z.array(attemptSchema), error: z.string().nullable(),
   // Prompt text version fixed at creation so a resume rebuilds identical prompts; absent on runs created before versioning (= 1).
-  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15)]).optional(),
+  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20)]).optional(),
 })
 /** Detached progress metadata; raw stage outputs are read explicitly. */
 export type WritingRun = Omit<RunRecord, 'attempts'> & { readonly attempts: readonly WritingAttempt[] }
@@ -328,7 +334,9 @@ export class RunStore {
     if (attempt === undefined) fail('attempt-not-found', 'attemptId does not belong to this run')
     if (attempt.output === null) fail('output-not-found', 'Attempt has no published raw output')
     const output = this.domain.table('outputs').get(attemptId)
-    if (output === undefined || output.runId !== runId || !isDeepStrictEqual(outputRef(output), attempt.output)) fail('corrupt-run', 'Saved output does not match its attempt reference')
+    // Same rule as the load-time check: the counts must agree, and a leftover digest on either side is ignored.
+    if (output === undefined || output.runId !== runId || attempt.output === null
+      || attempt.output.attemptId !== output.attemptId || attempt.output.bytes !== output.bytes || attempt.output.chars !== output.chars) fail('corrupt-run', 'Saved output does not match its attempt reference')
     validateOutput(output, run.limits)
     return structuredClone(output)
   }
@@ -431,7 +439,7 @@ export class RunStore {
     if (attempt.status === 'succeeded') { this.readOutput(actor, runId, attemptId); return attempt }
     this.requireRunning(run)
     if (attempt.status !== 'running') fail('attempt-state', 'Raw output requires an associated active child')
-    const output: RunOutput = { attemptId, runId, text, sha256: hash(text), bytes: Buffer.byteLength(text, 'utf8'), chars: [...text].length }
+    const output: RunOutput = { attemptId, runId, text, bytes: Buffer.byteLength(text, 'utf8'), chars: [...text].length }
     validateOutput(output, run.limits)
     actor.signal?.throwIfAborted()
     if (existing === undefined) await this.domain.table('outputs').put(attemptId, output)
@@ -561,7 +569,11 @@ function admitDomain(domain: Domain<typeof runDomain>): void {
         if (run.status !== 'running' && (attempt.status === 'prepared' || attempt.status === 'running')) fail('corrupt-run', 'Non-running run contains an active attempt')
         if (attempt.output !== null) {
           const output = domain.table('outputs').get(attempt.id)
-          if (output === undefined || output.runId !== run.id || !isDeepStrictEqual(attempt.output, outputRef(output))) fail('corrupt-run', 'Output reference has no matching immutable content')
+          // The reference repeats the stored counts. A digest may survive on either side from before it was dropped, so
+          // the comparison reads the counts and never the digest: an upgrade can leave the two sides asymmetric.
+          const sameRef = output !== undefined && attempt.output.attemptId === output.attemptId
+            && attempt.output.bytes === output.bytes && attempt.output.chars === output.chars
+          if (output === undefined || output.runId !== run.id || !sameRef) fail('corrupt-run', 'Output reference has no matching immutable content')
         }
       }
     }
@@ -584,10 +596,9 @@ function recoverOutputs(run: RunRecord, domain: Domain<typeof runDomain>): RunRe
 function validateRevisionBudget(input: Pick<BeginRunInput, 'revision'>, limits: RunStoreLimits): void {
   if (input.revision !== null && Buffer.byteLength(input.revision.instructions, 'utf8') > limits.maxOutputBytes) fail('revision-budget', 'Revision instructions exceed the run UTF-8 byte limit')
 }
-function hash(text: string): string { return createHash('sha256').update(text, 'utf8').digest('hex') }
-function outputRef(output: RunOutput): RunOutputRef { return { attemptId: output.attemptId, sha256: output.sha256, bytes: output.bytes, chars: output.chars } }
+function outputRef(output: RunOutput): RunOutputRef { return { attemptId: output.attemptId, bytes: output.bytes, chars: output.chars } }
 function validateOutput(output: RunOutput, limits: RunStoreLimits): void {
-  if (!output.text.isWellFormed() || output.bytes !== Buffer.byteLength(output.text, 'utf8') || output.chars !== [...output.text].length || output.sha256 !== hash(output.text)) fail('corrupt-run', 'Raw output digest or UTF-8 counts do not match its text')
+  if (!output.text.isWellFormed() || output.bytes !== Buffer.byteLength(output.text, 'utf8') || output.chars !== [...output.text].length) fail('corrupt-run', 'Raw output UTF-8 counts do not match its text')
   if (output.bytes > limits.maxOutputBytes) fail('output-budget', 'Raw stage output exceeds the configured UTF-8 byte limit')
 }
 

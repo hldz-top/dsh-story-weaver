@@ -25,7 +25,7 @@ export const StageOutputError = StageValidationRejection
 export type StageOutputError = StageValidationRejection
 
 const text = z.string().min(1).refine(value => value.trim().length > 0, 'Text must not be blank')
-const inputRefSchema = z.strictObject({ artifactId: artifactIdSchema, sha256: z.string().regex(/^[a-f0-9]{64}$/) })
+const inputRefSchema = z.strictObject({ artifactId: artifactIdSchema, /** Legacy artifact JSON and frozen fixtures only. */ sha256: z.string().regex(/^[a-f0-9]{64}$/).optional() })
 const inputsSchema = z.strictObject({ version: z.literal(1), inputRefs: z.array(inputRefSchema).nonempty() })
 const factSchema = z.strictObject({ id: text, statement: text })
 const settingsSchema = inputsSchema.extend({
@@ -185,13 +185,28 @@ const bookOutlineSchema = inputsSchema.extend({
     chapterNumber: bookChapter.chapterNumber, title: bookChapter.title, purpose: bookChapter.purpose, targetWords: targetWords.optional(), obligations: bookChapter.obligations,
   })).nonempty(),
 })
-const sceneCard = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text) })).nonempty()
 const sceneCastShape = {
   cast: z.array(text).nonempty().optional().describe('Names present in this scene.'),
   pov: text.optional().describe('Viewpoint character. One name from cast.'),
   misread: z.string().optional().describe('Dominant frame. Must be exactly one of 利益, 礼法, 逻辑, 技艺, 生计, or 其它. Any other value, including 其它: followed by a note, is rejected and repaired.'),
 }
+/**
+ * Prompt version 20 scene drama. Three short optional sentences make the scene's dramatic engine readable to the
+ * host, the body brief and a later repair; they are planned structure, not prose. Versions 1–19 never publish them.
+ */
+const sceneDramaShape = {
+  pressure: text.optional().describe('Who or what presses in this scene, and the unresolved stake. One short sentence of about 15–50 characters.'),
+  turn: text.optional().describe('At least one attempt blocked or the situation escalating (Try-Fail / Yes-But / No-And). Never a one-round win.'),
+  valueShift: text.optional().describe('Polarity flip of the scene\'s core state, from the entering state to the leaving state, for example 濒临赔光 → 靠试吃破局站稳.'),
+}
+/** Prompt version 20 chapter-level unresolved closing beat. Versions 1–19 never publish it. */
+const cliffhangerField = text.optional().describe('Unresolved closing beat for the chapter: the exact threat, interrupted action or turning point the chapter stops on. Never a polite wrap-up or next-day plan.')
+const sceneCard = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text) })).nonempty()
 const sceneCardCast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape })).nonempty()
+/** Prompt version 20 scene with the dramatic skeleton and no cast fields. */
+const sceneCardDrama = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneDramaShape })).nonempty()
+/** Prompt version 20 scene with both the dramatic skeleton and the scene-cast fields. */
+const sceneCardDramaCast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape })).nonempty()
 /** Optional free-text state list (prompt version 2). No enums, so a loose note never costs a repair attempt. */
 const stateNotes = z.array(text).optional()
 /** Prompt versions 2–6 publish this schema. `targetWords` stays between `title` and `throughLine`, as in the frozen schema. */
@@ -212,11 +227,24 @@ export const chapterOutlineSchemaV15 = chapterOutlineSchemaV7.extend({
 export const chapterOutlineSchemaCast = chapterOutlineSchemaV7.extend({ scenes: sceneCardCast })
 /** Version 15 publication when hook rotation and scene cast are both on. */
 export const chapterOutlineSchemaV15Cast = chapterOutlineSchemaV15.extend({ scenes: sceneCardCast })
-/** Admission accepts a historical `targetWords`, optional hookType, and optional scene cast fields. */
+/**
+ * Version 20 publications. Each keeps the version-15/7 fields and adds the scene dramatic skeleton plus the chapter
+ * `cliffhanger`. `hookRotation` and `sceneCast` stay orthogonal: exactly one of the four is published.
+ * Versions 1–19 never publish `pressure`, `turn`, `valueShift` or `cliffhanger`.
+ */
+export const chapterOutlineSchemaV20 = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDrama })
+/** Version 20 with hook rotation and without scene cast. */
+export const chapterOutlineSchemaV20Hook = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDrama })
+/** Version 20 with scene cast and without hook rotation. */
+export const chapterOutlineSchemaV20Cast = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDramaCast })
+/** Version 20 with hook rotation and scene cast. */
+export const chapterOutlineSchemaV20HookCast = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDramaCast })
+/** Admission accepts a historical `targetWords`, optional hookType, optional scene cast fields and the version-20 drama fields. */
 const chapterOutlineSchema = inputsSchema.extend({
   chapterNumber: z.number().int().positive(), title: text, targetWords: targetWords.optional(), throughLine: text,
-  constraints: z.array(text), obligations: z.array(obligationSchema), scenes: sceneCardCast, stateNotes,
+  constraints: z.array(text), obligations: z.array(obligationSchema), scenes: sceneCardDramaCast, stateNotes,
   hookType: z.enum(HOOK_TYPES).optional(),
+  cliffhanger: cliffhangerField,
 })
 const bodySchema = inputsSchema.extend({
   chapterNumber: z.number().int().positive(), scenes: z.array(z.strictObject({ sceneId: text, text })).nonempty(),
@@ -385,11 +413,11 @@ function list(values: readonly string[]): string { return values.length === 0 ? 
 function matchingInputs(actual: readonly StageInputRef[], expected: readonly StageInputRef[]): void {
   unique(actual.map(ref => ref.artifactId), 'input artifact')
   unique(expected.map(ref => ref.artifactId), 'expected input artifact')
-  const matches = (ref: StageInputRef, refs: readonly StageInputRef[]) => refs.some(input => input.artifactId === ref.artifactId && input.sha256 === ref.sha256)
-  const unexpected = actual.filter(ref => !matches(ref, expected)).map(ref => `${ref.artifactId}@${ref.sha256.slice(0, 12)}`)
-  const missing = expected.filter(ref => !matches(ref, actual)).map(ref => `${ref.artifactId}@${ref.sha256.slice(0, 12)}`)
+  const matches = (ref: StageInputRef, refs: readonly StageInputRef[]) => refs.some(input => input.artifactId === ref.artifactId)
+  const unexpected = actual.filter(ref => !matches(ref, expected)).map(ref => String(ref.artifactId))
+  const missing = expected.filter(ref => !matches(ref, actual)).map(ref => String(ref.artifactId))
   if (unexpected.length > 0 || missing.length > 0) {
-    throw new StageValidationRejection(`Stage input references do not match the requested versions: missing ${list(missing)}; unexpected ${list(unexpected)}. Copy TASK_DATA inputRefs exactly (artifactId and sha256)`)
+    throw new StageValidationRejection(`Stage input references do not match the requested versions: missing ${list(missing)}; unexpected ${list(unexpected)}. Copy TASK_DATA inputRefs exactly (artifactId)`)
   }
 }
 
@@ -669,8 +697,8 @@ export function parseReviewOutput(value: unknown, expected: {
   const output = parseModelOutput(admittedReviewSchema, expanded, 'Review output')
   if (output.checklist !== undefined) checklistRecord(output.checklist)
   matchingInputs(output.inputRefs, expected.inputRefs)
-  if (output.reviewed.artifactId !== expected.reviewed.artifactId || output.reviewed.sha256 !== expected.reviewed.sha256) {
-    throw new StageValidationRejection(`Reviewed artifact differs from the requested candidate version: got ${output.reviewed.artifactId}@${output.reviewed.sha256.slice(0, 12)}, expected ${expected.reviewed.artifactId}@${expected.reviewed.sha256.slice(0, 12)}`)
+  if (output.reviewed.artifactId !== expected.reviewed.artifactId) {
+    throw new StageValidationRejection(`Reviewed artifact differs from the requested candidate version: got ${output.reviewed.artifactId}, expected ${expected.reviewed.artifactId}`)
   }
   unique(output.checks.map(check => check.category === 'character' ? `character:${characterCheckIdFromSummary(check.summary) ?? check.summary}` : check.category), 'review check category')
   unique(output.issues.map(issue => issue.id), 'review issue ID')

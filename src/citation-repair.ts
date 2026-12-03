@@ -49,7 +49,7 @@ function claimOf(value: unknown, location: string): Record<string, unknown> {
  */
 export function buildCitationRepairPrompt(request: {
   novelId: string
-  inputs: ReadonlyArray<{ artifactId: string; sha256: string; kind: string; chars: number; view?: 'prose' }>
+  inputs: ReadonlyArray<{ artifactId: string; kind: string; chars: number; view?: 'prose'; sha256?: string }>
   prior: unknown
   unresolved: readonly UnresolvedEvidence[]
 }): string {

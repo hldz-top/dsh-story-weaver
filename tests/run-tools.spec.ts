@@ -76,7 +76,7 @@ it('returns exact run history through the real tool loop without exposing stored
     : index === 1 ? call('story_list_runs', { novelId: run.novelId }) : stop())
   const h = await setup(model)
   run = await h.runs.begin(h.actor, h.input)
-  await h.runs.prepareAttempt(h.actor, run.id, { key: 'fixture-stage', prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id, sha256: h.novel.brief.sha256 }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
+  await h.runs.prepareAttempt(h.actor, run.id, { key: 'fixture-stage', prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
   await h.runs.finish(h.actor, run.id, 'stopped', 'Stopped before native execution')
   beginConversation(h.agent)
   await h.agent.whenIdle()
@@ -94,7 +94,7 @@ it('reports explicit refused and truncated attempt classifications through the r
   const model = new ScriptedModel((_request, index) => index === 0 ? call('story_get_run', { runId: run.id }) : stop())
   const h = await setup(model)
   run = await h.runs.begin(h.actor, h.input)
-  const stage = { prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id, sha256: h.novel.brief.sha256 }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } }
+  const stage = { prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } }
   const refused = await h.runs.prepareAttempt(h.actor, run.id, { ...stage, key: 'refused-stage' })
   await h.runs.failAttempt(h.actor, run.id, refused.id, { outcome: 'failed', message: 'Writing stage was refused (refusal)', kind: 'refused' })
   const truncated = await h.runs.prepareAttempt(h.actor, run.id, { ...stage, key: 'truncated-stage' })
@@ -117,7 +117,7 @@ it('returns recorded evidence events on attempts through the native run tool sch
     : index === 1 ? call('story_list_runs', { novelId: run.novelId }) : stop())
   const h = await setup(model)
   run = await h.runs.begin(h.actor, h.input)
-  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'review-fixture', prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id, sha256: h.novel.brief.sha256 }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
+  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'review-fixture', prompt: 'Private full stage prompt', inputRefs: [{ artifactId: h.novel.brief.id }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
   await h.runs.associateChild(h.actor, run.id, attempt.id, SessionId(randomUUID()))
   await h.runs.saveOutput(h.actor, run.id, attempt.id, '{}')
   const cited = { artifactId: h.novel.brief.id, quote: '钟楼' }
@@ -135,9 +135,9 @@ it('returns recorded evidence events on attempts through the native run tool sch
   expect(jsonResult(results[1])).toEqual([value])
 })
 
-const pageSchema = z.strictObject({ runId: z.string(), attemptId: z.string(), sha256: z.string(), bytes: z.number(), totalChars: z.number(), offset: z.number(), limit: z.number(), text: z.string(), nextOffset: z.number(), eof: z.boolean() })
+const pageSchema = z.strictObject({ runId: z.string(), attemptId: z.string(), bytes: z.number(), totalChars: z.number(), offset: z.number(), limit: z.number(), text: z.string(), nextOffset: z.number(), eof: z.boolean() })
 async function saveRawOutput(h: Awaited<ReturnType<typeof setup>>, run: WritingRun) {
-  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'raw-fixture', prompt: 'Retained private stage prompt', inputRefs: [{ artifactId: h.novel.brief.id, sha256: h.novel.brief.sha256 }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
+  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'raw-fixture', prompt: 'Retained private stage prompt', inputRefs: [{ artifactId: h.novel.brief.id }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
   await h.runs.associateChild(h.actor, run.id, attempt.id, SessionId(randomUUID()))
   await h.runs.saveOutput(h.actor, run.id, attempt.id, '潮🌊汐城钟楼')
   return attempt
@@ -162,9 +162,9 @@ it('reads exact Unicode raw-output pages and EOF through logged tool results', a
   await h.agent.whenIdle()
   const pages = recordedResults(model).map(result => pageSchema.parse(jsonResult(result)))
   expect(pages).toEqual([
-    { runId: run.id, attemptId: attempt.id, sha256: '349ee448ecb2fe2abe0233480858ff4be7f1d43c9a89db2b7e326d4952749250', bytes: 19, totalChars: 6, offset: 0, limit: 2, text: '潮🌊', nextOffset: 2, eof: false },
-    { runId: run.id, attemptId: attempt.id, sha256: pages[0]?.sha256, bytes: 19, totalChars: 6, offset: 2, limit: 4, text: '汐城钟楼', nextOffset: 6, eof: true },
-    { runId: run.id, attemptId: attempt.id, sha256: pages[0]?.sha256, bytes: 19, totalChars: 6, offset: 6, limit: 4, text: '', nextOffset: 6, eof: true },
+    { runId: run.id, attemptId: attempt.id, bytes: 19, totalChars: 6, offset: 0, limit: 2, text: '潮🌊', nextOffset: 2, eof: false },
+    { runId: run.id, attemptId: attempt.id, bytes: 19, totalChars: 6, offset: 2, limit: 4, text: '汐城钟楼', nextOffset: 6, eof: true },
+    { runId: run.id, attemptId: attempt.id, bytes: 19, totalChars: 6, offset: 6, limit: 4, text: '', nextOffset: 6, eof: true },
   ])
   expect(h.agent.session.snapshotEvents().filter(event => event.type === 'tool/result')).toHaveLength(3)
 })
@@ -278,7 +278,7 @@ it('stops a prepared run and refuses unknown replay without explicit true author
     : index === 3 ? call('story_get_run', { runId: run.id }) : stop())
   const h = await setup(model)
   run = await h.runs.begin(h.actor, h.input)
-  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'not-started', prompt: 'Prepare before native startup.', inputRefs: [{ artifactId: h.novel.brief.id, sha256: h.novel.brief.sha256 }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
+  const attempt = await h.runs.prepareAttempt(h.actor, run.id, { key: 'not-started', prompt: 'Prepare before native startup.', inputRefs: [{ artifactId: h.novel.brief.id }], outputSchema: { type: 'object', properties: {}, additionalProperties: false } })
   beginConversation(h.agent)
   await h.agent.whenIdle()
   const results = recordedResults(model)
@@ -293,10 +293,10 @@ it('stops a prepared run and refuses unknown replay without explicit true author
 async function appliedSettings(h: Awaited<ReturnType<typeof setup>>) {
   const plan = await h.service.startResearch(h.actor, { novelId: h.novel.id, requestId: parseRequestId('plan'), briefArtifactId: h.novel.brief.id, questions: [{ id: 'genre', kind: 'creative', question: 'Choose genre.', reason: 'Authorial choice.' }] }, 0)
   await h.service.completeSelectedResearch(h.actor, { novelId: h.novel.id, planId: plan.planId, requestId: parseRequestId('findings'), findings: [{ questionId: 'genre', callIds: [], selections: [], conclusion: 'Mystery.', adequate: true }] }, [])
-  const inputRefs = h.service.settingsInputs(h.actor, h.novel.id, 'a1', plan.planId).map(ref => ({ artifactId: ref.id, sha256: ref.sha256 }))
+  const inputRefs = h.service.settingsInputs(h.actor, h.novel.id, 'a1', plan.planId).map(ref => ({ artifactId: ref.id }))
   const candidate = await h.service.saveSettingsCandidate(h.actor, { novelId: h.novel.id, requestId: parseRequestId('candidate'), dimensionCode: 'a1', researchPlanId: plan.planId, childSessionId: SessionId(randomUUID()), output: { version: 1, dimensionCode: 'a1', inputRefs, facts: [{ id: 'genre', statement: 'Mystery.' }], contentMarkdown: 'Full private setting text: a mystery.' } })
   const evidence = [{ artifactId: candidate.artifact.id, quote: 'a mystery.' }]
-  const reviewed = await h.service.saveSettingsReview(h.actor, { novelId: h.novel.id, candidateId: candidate.artifact.id, expectedReviewId: null, requestId: parseRequestId('review'), childSessionId: SessionId(randomUUID()), output: { version: 1, reviewed: { artifactId: candidate.artifact.id, sha256: candidate.artifact.sha256 }, inputRefs, checks: [{ category: 'completeness', summary: 'Genre present.', evidence }, { category: 'consistency', summary: 'Genre matches.', evidence }], issues: [] } })
+  const reviewed = await h.service.saveSettingsReview(h.actor, { novelId: h.novel.id, candidateId: candidate.artifact.id, expectedReviewId: null, requestId: parseRequestId('review'), childSessionId: SessionId(randomUUID()), output: { version: 1, reviewed: { artifactId: candidate.artifact.id }, inputRefs, checks: [{ category: 'completeness', summary: 'Genre present.', evidence }, { category: 'consistency', summary: 'Genre matches.', evidence }], issues: [] } })
   if (reviewed.review === null) throw new Error('Missing persisted fixture review')
   await h.service.applySettingsCandidate(h.actor, { novelId: h.novel.id, candidateId: candidate.artifact.id, reviewId: reviewed.review.id, expectedAppliedId: null })
   const collection = await h.service.assembleSettings(h.actor, { novelId: h.novel.id, requestId: parseRequestId('assemble'), selectedCodes: ['a1'] })

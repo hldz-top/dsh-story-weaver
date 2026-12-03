@@ -8,7 +8,7 @@ import { splitParagraphTexts } from '../src/paragraphs.ts'
 import { StageValidationRejection } from '../src/stage-rejection.ts'
 import { parseBodyOutput, StageOutputSchemas } from '../src/stage-output.ts'
 
-const source = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
+const source = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001') }
 const body = {
   version: 1 as const,
   inputRefs: [source],
@@ -54,7 +54,7 @@ describe('body patch apply', () => {
     const prompt = buildBodyRepairPrompt({
       novelId: 'novel_00000000-0000-4000-8000-000000000000',
       prior: { ...body, scenes: [{ sceneId: 'scene-1', text: sample }] },
-      inputs: [{ artifactId: source.artifactId, sha256: source.sha256, kind: 'body', chars: sample.length }],
+      inputs: [{ artifactId: source.artifactId, kind: 'body', chars: sample.length }],
       task: { kind: 'body', chapterNumber: 1, validationError: 'Resolve the blocking issues in the exact supplied review.' },
       inputRefs: [source],
     })

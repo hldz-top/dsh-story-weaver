@@ -21,7 +21,7 @@ const input = {
   settingsRoots: ['a1'], chapterCount: 3, fromChapter: 1, throughChapter: 3, mode: 'write' as const, revision: null,
 }
 
-const stage = { key: 'settings:a1', prompt: 'Write settings using the supplied brief.', inputRefs: [{ artifactId: input.briefArtifactId, sha256: 'a'.repeat(64) }], outputSchema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'], additionalProperties: false } }
+const stage = { key: 'settings:a1', prompt: 'Write settings using the supplied brief.', inputRefs: [{ artifactId: input.briefArtifactId }], outputSchema: { type: 'object', properties: { content: { type: 'string' } }, required: ['content'], additionalProperties: false } }
 
 it.each([
   { maxAttempts: 0, maxOutputBytes: 1 }, { maxAttempts: 1, maxOutputBytes: 0 },
@@ -30,7 +30,7 @@ it.each([
   await expect(useRunStorage('json', invalid).then(() => 'opened')).rejects.toMatchObject({ code: 'invalid-input' })
 })
 
-it.each(['text-digest', 'reference-digest', 'missing-output', 'duplicate-attempt', 'duplicate-run', 'wrong-novel', 'wrong-output-key', 'unsupported-schema', 'unknown-field', 'classified-success', 'unknown-failure-kind'] as const)('refuses durable run corruption before recovery rewrites: %s', async corruption => {
+it.each(['text-digest', 'missing-output', 'duplicate-attempt', 'duplicate-run', 'wrong-novel', 'wrong-output-key', 'unsupported-schema', 'unknown-field', 'classified-success', 'unknown-failure-kind'] as const)('refuses durable run corruption before recovery rewrites: %s', async corruption => {
   const h = await useRunStorage('json', limits)
   const run = await h.store.begin(owner, input)
   const attempt = await h.store.prepareAttempt(owner, run.id, stage)
@@ -45,7 +45,6 @@ it.each(['text-digest', 'reference-digest', 'missing-output', 'duplicate-attempt
   const savedOutput = stored.tables.outputs[attempt.id]
   if (history === undefined || savedRun === undefined || savedAttempt?.output === null || savedAttempt?.output === undefined || savedOutput === undefined) throw new Error('Complete saved fixture is missing')
   if (corruption === 'text-digest') savedOutput.text = 'Altered stage output'
-  if (corruption === 'reference-digest') savedAttempt.output.sha256 = 'b'.repeat(64)
   if (corruption === 'missing-output') delete stored.tables.outputs[attempt.id]
   if (corruption === 'duplicate-attempt') Object.assign(savedRun, { attempts: [...savedRun.attempts, structuredClone(savedAttempt)] })
   if (corruption === 'duplicate-run') history.runs.push(structuredClone(savedRun))
@@ -109,6 +108,33 @@ describe.each(['json', 'sqlite'] as const)('%s durable writing runs', backend =>
     expect(await h.store.finish(owner, run.id, 'completed')).toMatchObject({ status: 'completed' })
     await h.restart()
     expect(h.store.get(owner, run.id).status).toBe('completed')
+  })
+
+  it('loads a run whose output row kept a digest after its attempt reference dropped it', async () => {
+    const h = await useRunStorage(backend, limits)
+    const run = await h.store.begin(owner, input)
+    const prepared = await h.store.prepareAttempt(owner, run.id, stage)
+    await h.store.associateChild(owner, run.id, prepared.id, childId)
+    await h.store.saveOutput(owner, run.id, prepared.id, '你好🌍')
+    // An upgrade can rewrite one side first: the row still names the digest while the reference no longer does.
+    if (backend === 'json') {
+      const file = join(h.root, 'data', 'story_runs.json')
+      const stored = JSON.parse(await readFile(file, 'utf8')) as { tables: { outputs: Record<string, Record<string, unknown>> } }
+      for (const output of Object.values(stored.tables.outputs)) output.sha256 = 'a'.repeat(64)
+      await writeFile(file, `${JSON.stringify(stored, null, 2)}\n`)
+    } else {
+      const db = new DatabaseSync(join(h.root, 'data.sqlite'))
+      try {
+        const row = db.prepare('SELECT value FROM u_story_runs_outputs WHERE key = ?').get(prepared.id)
+        if (typeof row?.value !== 'string') throw new Error('SQLite output fixture is missing')
+        const record = JSON.parse(row.value) as Record<string, unknown>
+        record.sha256 = 'a'.repeat(64)
+        db.prepare('UPDATE u_story_runs_outputs SET value = ? WHERE key = ?').run(JSON.stringify(record), prepared.id)
+      } finally { db.close() }
+    }
+    await h.restart()
+    expect(h.store.get(owner, run.id).attempts[0]?.output).toEqual({ attemptId: prepared.id, bytes: 10, chars: 3 })
+    expect(h.store.readOutput(owner, run.id, prepared.id)).toMatchObject({ text: '你好🌍', bytes: 10, chars: 3, sha256: 'a'.repeat(64) })
   })
 
   it('requires explicit unknown retry, retains old attempts and completes only the latest stage versions', async () => {
@@ -288,7 +314,7 @@ describe.each(['json', 'sqlite'] as const)('%s durable writing runs', backend =>
     expect(saves.map(result => result.status)).toEqual(['fulfilled', 'fulfilled', 'rejected', 'rejected'])
     expect(saves[2]).toMatchObject({ reason: { code: 'output-conflict' } })
     expect(saves[3]).toMatchObject({ reason: { code: 'attempt-not-found' } })
-    expect(h.store.readOutput(owner, run.id, attempt.id)).toMatchObject({ text: 'abc', bytes: 3, chars: 3, sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad' })
+    expect(h.store.readOutput(owner, run.id, attempt.id)).toMatchObject({ text: 'abc', bytes: 3, chars: 3 })
     expect(() => h.store.readOutput(owner, unrelated.id, attempt.id)).toThrowError(expect.objectContaining({ code: 'attempt-not-found' }))
   })
 

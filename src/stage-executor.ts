@@ -1,11 +1,11 @@
 /** Native DSH child execution for one durable writing-stage attempt. */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent'
+import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { assertObjectJsonSchema, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-subagent'
-import type { LlmFailure, StreamChunk } from '@deepseek-ai/dsh-llm'
+import type { LlmFailure, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
 
 /** One already-provisioned writing attempt and its durable child association. */
 export interface StageRequest {
@@ -26,6 +26,8 @@ export interface StageExecutionConfig {
   readonly stageTimeoutMs: number
   /** Explicit host provider and model for this child. Omit to inherit the parent route. */
   readonly model?: { readonly provider: string; readonly model: string }
+  /** Explicit reasoning effort for this child. Omit to inherit the parent Agent's effort. */
+  readonly reasoningEffort?: 'low' | 'high' | 'max'
 }
 
 /** Validated native structured capture and the Session containing its evidence. */
@@ -198,7 +200,10 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
       provider: config.stageProvider, label: request.attemptId, parent,
       prompt: [{ type: 'text', text: request.prompt }], signal, delivery: 'caller',
       outputSchema: request.outputSchema, maxDepth: config.maxDelegationDepth,
-      ...(config.model === undefined ? {} : { agentOptions: { provider: config.model.provider, model: config.model.model } }),
+      ...(config.model === undefined && config.reasoningEffort === undefined ? {} : { agentOptions: {
+        ...(config.model === undefined ? {} : { provider: config.model.provider, model: config.model.model }),
+        ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(config.reasoningEffort) }),
+      } }),
     })
     if (childId === undefined) childId = activation.childId
     if (childAgent === undefined) {

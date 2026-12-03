@@ -1,7 +1,7 @@
 /** Host package version and live service shape, checked before storage or a child starts. */
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, onTestFinished } from 'vitest'
-import { assertVerifiedDshHost, resolvedSubagentPackageVersion, VERIFIED_DSH_SUBAGENT_VERSION } from '../src/host-contract.ts'
+import { assertVerifiedDshHost, resolvedSubagentPackageVersion, VERIFIED_DSH_SUBAGENT_VERSION, VERIFIED_DSH_SUBAGENT_VERSIONS } from '../src/host-contract.ts'
 import * as Story from '../src/index.ts'
 
 const verifiedService = { startActivation() { return Promise.reject(new Error('must not start')) } }
@@ -9,6 +9,10 @@ const verifiedService = { startActivation() { return Promise.reject(new Error('m
 it('reads the official subagent package version and rejects every other release string', () => {
   expect(resolvedSubagentPackageVersion()).toBe(VERIFIED_DSH_SUBAGENT_VERSION)
   expect(VERIFIED_DSH_SUBAGENT_VERSION).toBe('0.2.2-rc.3')
+  expect(VERIFIED_DSH_SUBAGENT_VERSIONS).toEqual(['0.2.2-rc.3', '0.2.3-alpha.2'])
+  // The desktop runtime this release targets loads; a version not in the verified set does not, even inside 0.2.3.
+  expect(() => assertVerifiedDshHost('0.2.3-alpha.2', verifiedService, {})).not.toThrow()
+  expect(() => assertVerifiedDshHost('0.2.3-alpha.1', verifiedService, {})).toThrow(/to be one of 0\.2\.2-rc\.3, 0\.2\.3-alpha\.2/)
   expect(() => assertVerifiedDshHost('0.2.2-rc.1', verifiedService, {})).toThrow(/0\.2\.2-rc\.3/)
   expect(() => assertVerifiedDshHost('0.2.0-rc.2', verifiedService, {})).toThrow(/package\.json export/)
   expect(() => assertVerifiedDshHost('', verifiedService, {})).toThrow(/unresolved/)

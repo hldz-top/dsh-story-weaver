@@ -60,7 +60,7 @@ it('does not parse e5 before version 15 or when the switch is off', () => {
   expect(() => assertCharacterSheet('e5', '自由文本', { promptVersion: 15, characterSheet: false })).not.toThrow()
   expect(() => assertCharacterSheet('a1', '自由文本', { promptVersion: 15 })).not.toThrow()
   expect(() => assertCharacterSheet('e5', '自由文本', { promptVersion: 15 })).toThrow(CharacterSheetRejection)
-  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64), kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
+  const base = { novelId: 'novel_00000000-0000-4000-8000-000000000000' as never, inputs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, kind: 'settings', chars: 10 }], task: '{"x":1}', requirements: ['r1'] }
   expect(buildStagePrompt({ ...base, kind: 'settings', promptVersion: 14, characterDimensions: ['e5'] })).toBe(buildStagePrompt({ ...base, kind: 'settings', promptVersion: 14 }))
   expect(buildStagePrompt({ ...base, kind: 'settings', promptVersion: 15, characterDimensions: ['e5'] })).toContain('角色, 身份, 欲望, 恐惧, 缺陷, 误读框架, 反差, 出场章')
   expect(characterDimensionsForStage({ dimensionCode: 'e6', codes: ['e5', 'a1'] })).toEqual(['e5', 'e6'])

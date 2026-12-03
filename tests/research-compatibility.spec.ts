@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -10,11 +9,11 @@ import { testResearchLimits, useStorage } from './support/storage.ts'
 
 function legacyArtifact(novelId: NovelId, id: ArtifactId, kind: ArtifactKind, text: string): Artifact {
   return { id, novelId, kind, revision: 1, text, chars: [...text].length, bytes: Buffer.byteLength(text),
-    sha256: createHash('sha256').update(text).digest('hex') }
+    }
 }
 
 function reference<K extends ArtifactKind>(artifact: Artifact, kind: K) {
-  return { id: artifact.id, kind, revision: artifact.revision, sha256: artifact.sha256, chars: artifact.chars, bytes: artifact.bytes }
+  return { id: artifact.id, kind, revision: artifact.revision, chars: artifact.chars, bytes: artifact.bytes }
 }
 
 describe.each(['json', 'sqlite'] as const)('%s evidence compatibility', backend => {
@@ -88,7 +87,7 @@ describe.each(['json', 'sqlite'] as const)('%s evidence compatibility', backend 
       findings: [{ questionId: 'signal', callIds: [fetched], conclusion: 'The light marks the entrance.', adequate: true, outcome: 'succeeded', selections: [{ callId: fetched, sourceIndex: 0, offset: 0, limit: length }] }],
       observations: [
         { callId: fetched, name: 'web_fetch', input: { url: 'https://example.test/signal' }, callSeq: 11, resultSeq: 12, status: 'succeeded', error: null, rejectedSources: [],
-          sources: [{ sourceIndex: 0, url: 'https://example.test/signal', title: null, sha256: createHash('sha256').update(excerpt).digest('hex'), totalChars: length, bodyStart: 0, bodyEnd: length,
+          sources: [{ sourceIndex: 0, url: 'https://example.test/signal', title: null, totalChars: length, bodyStart: 0, bodyEnd: length,
             httpStatus: 200, nativeTruncated: false, eligibility: 'usable', retention: 'selected', excerpts: [{ offset: 0, limit: length, text: excerpt }] }] },
         { callId: broken, name: 'web_fetch', input: { url: 'https://example.test/broken' }, callSeq: 13, resultSeq: 14, status: 'failed', error: 'fetch failed', rejectedSources: [], sources: [] },
       ] }))
@@ -131,7 +130,7 @@ it('keeps the legacy version-1/2 classifier failing the aggregate outcome on any
   const excerpt = 'The light marks the harbor entrance.'
   const observations: ResearchObservation[] = [
     { callId: fetched, name: 'web_fetch', input: { url: 'https://example.test/signal' }, callSeq: 11, resultSeq: 12, status: 'succeeded', error: null, rejectedSources: [],
-      sources: [{ sourceIndex: 0, url: 'https://example.test/signal', title: null, excerpt, offset: 0, totalChars: [...excerpt].length, sha256: createHash('sha256').update(excerpt).digest('hex'), truncated: false }] },
+      sources: [{ sourceIndex: 0, url: 'https://example.test/signal', title: null, excerpt, offset: 0, totalChars: [...excerpt].length, truncated: false }] },
     { callId: broken, name: 'web_fetch', input: { url: 'https://example.test/broken' }, callSeq: 13, resultSeq: 14, status: 'failed', error: 'fetch failed', rejectedSources: [], sources: [] },
   ]
   const classified = researchConclusions(questions, [{ questionId: 'signal', callIds: [fetched], conclusion: 'The light marks the entrance.', adequate: true }], observations, testResearchLimits)

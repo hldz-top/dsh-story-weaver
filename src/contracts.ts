@@ -1,4 +1,5 @@
 /** Public identifiers, requests, and immutable writing-service results. */
+import { randomBytes } from 'node:crypto'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { HarnessError, type ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -13,8 +14,28 @@ export type RequestId = Branded<'story-request'>
 
 /** Durable and tool-boundary novel identifier parser. */
 export const novelIdSchema = z.string().regex(/^novel_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).transform(brandString<NovelId>)
-/** Durable and tool-boundary artifact identifier parser. */
-export const artifactIdSchema = z.string().regex(/^artifact_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).transform(brandString<ArtifactId>)
+/**
+ * Durable and tool-boundary artifact identifier parser. New artifacts carry eight lowercase hex characters, the same
+ * shape the project already uses for specification ids; the full UUID form stays readable for stored records.
+ */
+export const artifactIdSchema = z.string().regex(/^artifact_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/).transform(brandString<ArtifactId>)
+
+/** Pattern text the published stage schemas carry for an artifact reference. */
+export const ARTIFACT_ID_PATTERN = '^artifact_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$'
+/** The pattern for the same field before the eight-character ids arrived; versions 1–15 publish this one. */
+export const LEGACY_ARTIFACT_ID_PATTERN = '^artifact_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+
+/**
+ * @param exists - Whether this project already stores that id.
+ * @returns A free identifier: `artifact_` and eight random lowercase hex characters.
+ */
+export function nextArtifactId(exists: (id: ArtifactId) => boolean): ArtifactId {
+  for (let attempt = 0; attempt < 4096; attempt += 1) {
+    const id = brandString<ArtifactId>(`artifact_${randomBytes(4).toString('hex')}`)
+    if (!exists(id)) return id
+  }
+  throw new Error('Artifact id space is exhausted')
+}
 /** Requests preserve exact caller bytes; blank values are invalid. */
 export const requestIdSchema = z.string().min(1).max(256).refine(value => value.trim().length > 0).transform(brandString<RequestId>)
 
@@ -51,9 +72,13 @@ export interface ArtifactRef<K extends ArtifactKind = ArtifactKind> {
   readonly id: ArtifactId
   readonly kind: K
   readonly revision: number
-  readonly sha256: string
   readonly chars: number
   readonly bytes: number
+  /**
+   * Legacy records only. Releases before prompt version 16 stored the content digest and published it in stage
+   * prompts and output schemas; a rebuilt version 1–15 prompt still carries it, and nothing new writes it.
+   */
+  readonly sha256?: string | undefined
 }
 /** Full stored version, available only through bounded, ownership-checked reads. */
 export interface Artifact<K extends ArtifactKind = ArtifactKind> extends ArtifactRef<K> { readonly novelId: NovelId; readonly text: string }
@@ -91,13 +116,12 @@ export type ArtifactView = 'stored' | 'prose' | 'feed'
 export interface ArtifactSlice extends ArtifactRequest {
   readonly kind: ArtifactKind
   readonly revision: number
-  readonly sha256: string
   readonly offset: number
   readonly nextOffset: number
   readonly totalChars: number
   readonly text: string
   readonly eof: boolean
-  /** The served text; offsets, totalChars and text refer to it. sha256 always identifies the stored version. */
+  /** The served text; offsets, totalChars and text refer to it. The artifact id always names the stored version. */
   readonly view: ArtifactView
 }
 
@@ -110,7 +134,7 @@ export interface ResearchQuestion {
 }
 /** A native web call reserved against one plan before execution. */
 export interface ResearchCall { readonly callId: ToolCallId; readonly name: 'web_search' | 'web_fetch' }
-/** An excerpt of a recorded source; sha256 covers the entire recorded source string. */
+/** An excerpt of a recorded source. */
 export interface ResearchSource {
   readonly sourceIndex: number
   readonly url: string
@@ -118,7 +142,6 @@ export interface ResearchSource {
   readonly excerpt: string
   readonly offset: number
   readonly totalChars: number
-  readonly sha256: string
   readonly truncated: boolean
 }
 /** Original native reference that cannot supply a usable HTTP(S) evidence source. */

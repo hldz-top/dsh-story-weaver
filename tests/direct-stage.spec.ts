@@ -1,5 +1,4 @@
 /** Direct ctx.llm generation: one inherited stream, aggregated text, and session-workspace audit files. */
-import { createHash } from 'node:crypto'
 import { expect, it } from 'vitest'
 import { executeDirectStage } from '../src/direct-stage.ts'
 import { StageExecutionError } from '../src/stage-executor.ts'
@@ -8,7 +7,7 @@ import type { FinishReason, GenerateOptions, StreamChunk } from '@deepseek-ai/ds
 
 const schema = { type: 'object', additionalProperties: false, required: ['ok'], properties: { ok: { type: 'boolean' } } } as const
 const brief = '守灯人林澜。'
-const input = { artifactId: 'artifact_00000000-0000-4000-8000-000000000002', sha256: createHash('sha256').update(brief).digest('hex'), kind: 'creative-brief', view: 'stored' as const, text: brief }
+const input = { artifactId: 'artifact_00000000-0000-4000-8000-000000000002', kind: 'creative-brief', view: 'stored' as const, text: brief }
 
 function jsonChunks(json: string): StreamChunk[] {
   const mid = Math.max(1, Math.ceil(json.length / 2))

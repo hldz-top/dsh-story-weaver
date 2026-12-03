@@ -16,9 +16,9 @@ it('assigns the default repair cap by stage class', () => {
   expect(repairAttemptCap('body', Number.MAX_SAFE_INTEGER)).toBe(Number.MAX_SAFE_INTEGER)
 })
 
-async function exhaust(intervene: (stage: WritingFixtureStage, output: object) => object) {
+async function exhaust(intervene: (stage: WritingFixtureStage, output: object) => object, promptVersion?: 18) {
   const fixture = await useWritingFixture({ executionLimits: { maxRepairAttempts: configured }, intervene })
-  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
+  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, ...(promptVersion === undefined ? {} : { promptVersion }), chapterCount: 1, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   return outcome.value
 }
@@ -78,11 +78,14 @@ it('exhausts a chapter outline at 2 repair rounds', async () => {
 }, 180_000)
 
 it('lets a body candidate enter a third repair round and stops before a fourth', async () => {
+  // A version-19 body capture that breaks a scene marker is retried on the same key rather than advancing the candidate
+  // round, so the four-round candidate cap is proven on the frozen version-18 JSON channel. Version 19's scene-marked
+  // parse contract is covered in prompt19-body-chassis.spec.ts.
   const run = await exhaust((stage, output) => {
     if (stage.kind !== 'body') return output
     const body = StageOutputSchemas.body.parse(output)
     return { ...body, scenes: body.scenes.map(scene => ({ ...scene, sceneId: 'extra-scene' })) }
-  })
+  }, 18)
   expect(run.status).toBe('failed')
   expect(run.error).toContain('Repair limit was exhausted for body/1')
   expect(keysOf(run, 'body/1/candidate/')).toEqual([

@@ -114,8 +114,8 @@ describe('version 3 AI-tone review', () => {
 })
 
 describe('version 2 guardrails', () => {
-  it('is followed by version 15 for new runs', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(15)
+  it('is followed by version 20 for new runs', () => {
+    expect(CURRENT_PROMPT_VERSION).toBe(20)
     const replayKinds = [...kinds, 'continuity-snapshot'] as const
     for (const kind of replayKinds) {
       expect(buildStagePrompt({ ...base, kind, promptVersion: 11 }), kind).toBe(buildStagePrompt({ ...base, kind, promptVersion: 10 }))
@@ -158,14 +158,14 @@ describe('version 2 guardrails', () => {
     expect(schema.properties.stateNotes).toMatchObject({ type: 'array', items: { type: 'string' } })
     expect(JSON.stringify(schema.properties.stateNotes)).not.toContain('enum')
     expect(JSON.stringify(nativeStageOutputSchema('chapter-outline', 1))).not.toContain('stateNotes')
-    const outline = { version: 1, inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001', sha256: '0'.repeat(64) }], chapterNumber: 1, title: 't', targetWords: 10,
+    const outline = { version: 1, inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' }], chapterNumber: 1, title: 't', targetWords: 10,
       throughLine: 'x', constraints: [], obligations: [], scenes: [{ id: 's1', purpose: 'p', action: 'a', obligationIds: [] }] }
     expect(StageOutputSchemas['chapter-outline'].parse(outline)).not.toHaveProperty('stateNotes')
     expect(StageOutputSchemas['chapter-outline'].parse({ ...outline, stateNotes: ['漏缝：门框上沿，站立够不着', '协议七：无实体'] }).stateNotes).toHaveLength(2)
   })
 
   it('measures beats in code points of the scenes joined with blank lines', () => {
-    const beats = measureBeats({ version: 1, inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never, sha256: '0'.repeat(64) }], chapterNumber: 1,
+    const beats = measureBeats({ version: 1, inputRefs: [{ artifactId: 'artifact_00000000-0000-4000-8000-000000000001' as never }], chapterNumber: 1,
       scenes: [{ sceneId: 's1', text: '𠀀开场。\n【任务已发布：限时 90 秒】' }, { sceneId: 's2', text: '收尾。' }] })
     expect(beats.totalChars).toBe(25)
     expect(beats.scenes).toEqual([{ sceneId: 's1', offset: 0, percent: 0 }, { sceneId: 's2', offset: 22, percent: 88 }])
@@ -178,7 +178,8 @@ function recorder() {
   const seen: { stage: WritingFixtureStage; prompt: string; request: string }[] = []
   return { seen, onChildRequest(stage: WritingFixtureStage, request: GenerateOptions) {
     if (seen.some(item => item.stage.sessionId === stage.sessionId)) return
-    const prompt = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' && block.text.includes('TASK_DATA') ? [block.text] : [])).join('\n')
+    // A version-19 body request carries the plain Chinese prose brief and no TASK_DATA envelope.
+    const prompt = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' && (block.text.includes('TASK_DATA') || block.text.includes('# 写作要求')) ? [block.text] : [])).join('\n')
     seen.push({ stage, prompt, request: JSON.stringify(request) })
   } }
 }
@@ -267,12 +268,12 @@ describe('runs keep their prompt version', () => {
     expect(bodyReview?.prompt).not.toContain('the host itself blocks the chapter')
   })
 
-  it('starts new runs on version 13 and hands body reviews advisory metrics, pov-limited, host-measured beats and graded AI-tone markers', { timeout: 120_000 }, async () => {
+  it('starts new runs on version 20 and hands body reviews advisory metrics, pov-limited, host-measured beats and graded AI-tone markers', { timeout: 120_000 }, async () => {
     const record = recorder()
     const fixture = await useWritingFixture({ maxReadChars: 8192, onChildRequest: record.onChildRequest })
     const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
     if (outcome.status === 'rejected') throw outcome.reason
-    expect(outcome.value).toMatchObject({ status: 'completed', promptVersion: 15, executionLimits: { aiToneBlocking: true, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
+    expect(outcome.value).toMatchObject({ status: 'completed', promptVersion: 20, executionLimits: { aiToneBlocking: true, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
     expect(record.seen.find(item => item.stage.kind === 'settings')?.prompt).toContain('Do not expand this classification into motives')
     expect(record.seen.find(item => item.stage.kind === 'book-outline')?.prompt).toContain('starting want, the pressure that changes it')
     expect(record.seen.find(item => item.stage.kind === 'chapter-outline')?.prompt).toContain('who chooses, what they want in that moment')
@@ -280,11 +281,16 @@ describe('runs keep their prompt version', () => {
     expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).not.toContain('pov-limited')
     expect(record.seen.find(item => item.stage.kind === 'chapter-outline')?.prompt).not.toContain('pacing guidance for scene allocation')
     expect(record.seen.find(item => item.stage.kind === 'book-outline')?.prompt).not.toContain('3000–5000')
-    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('aim for about 3000')
-    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('present want inside the choice')
+    // Version 19 leaves the JSON body channel: the aim returns to the range midpoint and the brief is Chinese prose.
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('目标篇幅约 4000 字')
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('=== SCENE')
+    // Version 18 replaces the version-6 body motive and version-2/4 guardrails with the positive Chinese craft brief.
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('世界与配角写“重”、写“真”')
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).not.toContain('present want inside the choice')
     expect(record.seen.find(item => item.stage.kind === 'continuity')?.prompt).toContain('only when the prose performs it')
-    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('tool or equipment list in the settings')
-    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain(AI_TONE_WRITING_PHRASE)
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).toContain('【笔法示范·无关题材】')
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).not.toContain('tool or equipment list in the settings')
+    expect(record.seen.find(item => item.stage.kind === 'body')?.prompt).not.toContain(AI_TONE_WRITING_PHRASE)
     for (const item of record.seen.filter(item => item.stage.kind !== 'body')) expect(item.prompt).not.toContain(AI_TONE_WRITING_PHRASE)
     expect(record.seen.find(item => item.stage.kind === 'chapter-outline')?.request).toContain('stateNotes')
     const bodyReview = record.seen.find(item => item.stage.kind === 'review' && typeof item.stage.task?.measuredWordCount === 'number')

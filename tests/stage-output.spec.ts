@@ -3,8 +3,9 @@ import { z } from 'zod'
 import { parseArtifactId } from '../src/contracts.ts'
 import { checkSettingsDimensionScope, parseBodyOutput, parseBookOutlineOutput, parseChapterOutlineOutput, parseContinuityOutput, parseReviewOutput, parseSettingsDimensionOutput, StageOutputSchemas } from '../src/stage-output.ts'
 
+// The digest is a legacy reference field these parsers still accept and compare when both sides carry it.
 const brief = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000001'), sha256: 'a'.repeat(64) }
-const candidate = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002'), sha256: 'b'.repeat(64) }
+const candidate = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002') }
 
 it('exposes every stage schema as strict model JSON without executing output transforms', () => {
   expect(Object.keys(StageOutputSchemas)).toEqual(['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot'])
@@ -20,7 +21,7 @@ it('accepts a settings dimension only for its declared dimension and exact upstr
     facts: [{ id: 'genre', statement: 'The story is a coastal mystery.' }], contentMarkdown: '# Genre\n\nA coastal mystery.' }
   expect(parseSettingsDimensionOutput(output, { dimensionCode: 'a1', inputRefs: [brief] })).toEqual(output)
   expect(() => parseSettingsDimensionOutput(output, { dimensionCode: 'a2', inputRefs: [brief] })).toThrow(/dimension/i)
-  expect(() => parseSettingsDimensionOutput(output, { dimensionCode: 'a1', inputRefs: [{ ...brief, sha256: 'b'.repeat(64) }] })).toThrow(/input/i)
+  expect(() => parseSettingsDimensionOutput(output, { dimensionCode: 'a1', inputRefs: [{ artifactId: candidate.artifactId, sha256: 'b'.repeat(64) }] })).toThrow(/input/i)
   expect(() => parseSettingsDimensionOutput({ ...output, facts: [output.facts[0], output.facts[0]] }, { dimensionCode: 'a1', inputRefs: [brief] })).toThrow(/duplicate/i)
 })
 
@@ -109,7 +110,7 @@ it('admits evidence-backed review checks and advisory issues without trusting an
     evidenceSources: [{ artifactId: candidate.artifactId, text: 'The story is a coastal mystery.' }, { artifactId: brief.artifactId, text: 'Write a mystery.' }] }
   expect(parseReviewOutput(output, expected)).toEqual(output)
   expect(() => parseReviewOutput({ ...output, checks: output.checks.slice(1) }, expected)).toThrow(/check/i)
-  expect(() => parseReviewOutput({ ...output, reviewed: { ...candidate, sha256: 'c'.repeat(64) } }, expected)).toThrow(/reviewed/i)
+  expect(() => parseReviewOutput({ ...output, reviewed: { ...candidate, artifactId: brief.artifactId } }, expected)).toThrow(/reviewed/i)
   expect(() => parseReviewOutput({ ...output, approved: true }, expected)).toThrow()
   expect(() => parseReviewOutput({ ...output, issues: [{ ...output.issues[0], severity: 'blocking' }] }, expected)).toThrow(/advisory/i)
   expect(() => parseReviewOutput({ ...output, checks: [{ ...output.checks[0], evidence: [{ artifactId: candidate.artifactId, quote: 'unrecorded assertion' }] }, output.checks[1]] }, expected)).toThrow(/quote/i)

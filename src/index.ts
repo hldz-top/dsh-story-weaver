@@ -8,6 +8,7 @@ import { openWritingService, type WritingService } from './service.ts'
 import { registerWritingTools } from './tools.ts'
 import { registerResearchTools } from './research-tools.ts'
 import { openRunStore, type RunExecutionLimits } from './run-store.ts'
+import type { StageReasoningEffort } from './stage-effort.ts'
 import { WritingRunner } from './writing-runner.ts'
 import { registerRunTools } from './run-tools.ts'
 import { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
@@ -113,6 +114,11 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
   researchEnabled: boolean
   /** Skip research planning and research children when remaining native web-call slots are below this floor. Default 1. Settings official retrieval still runs. */
   researchBudgetFloor: number
+  /**
+   * Reasoning effort for stage children: one value for every stage, or a map that names planning, review and body.
+   * Omitted, a review runs at low effort and every other stage inherits the parent Agent's effort.
+   */
+  stageReasoningEffort?: StageReasoningEffort
 }
 
 export const Config: z<Config> = z.object({
@@ -120,6 +126,14 @@ export const Config: z<Config> = z.object({
   maxDelegationDepth: z.number().default(2),
   maxStageRequests: z.number().default(96),
   stageTimeoutMs: z.number().default(600_000),
+  /**
+   * Omit to keep the default: a review runs at low effort and every other stage inherits. A review child at the
+   * parent's maximum effort can deliberate past its deadline while paging through its inputs.
+   */
+  stageReasoningEffort: z.union([
+    z.union([z.const('low'), z.const('high'), z.const('max')]),
+    z.object({ planning: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false), review: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false), body: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false) }),
+  ]).required(false) as unknown as z<StageReasoningEffort>,
   /**
    * Replacements after the first attempt. The default 2 is the cap for settings, outlines, continuity, snapshots, reviews and research.
    * A manuscript body candidate receives one more round, so the default body cap is 3. Zero turns repair off for every class, including the body.
@@ -210,6 +224,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (typeof config.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
   const executionLimits: RunExecutionLimits = { stageProvider: config.stageProvider, maxDelegationDepth: config.maxDelegationDepth,
+    ...(config.stageReasoningEffort === undefined ? {} : { stageReasoningEffort: config.stageReasoningEffort }),
     maxStageRequests: config.maxStageRequests, stageTimeoutMs: config.stageTimeoutMs, maxRepairAttempts: config.maxRepairAttempts,
     maxParallelStages: config.maxParallelStages, settingsCandidateCount,
     minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
@@ -243,7 +258,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
   runs = await openRunStore(ctx.storageDomain, { maxAttempts: config.maxRunAttempts, maxOutputBytes: config.maxArtifactBytes })
   deliveryProjection = await registerStageDeliveryProjection(ctx)
-  runner = new WritingRunner(ctx, service, runs, executionLimits, new StageDeliveries(ctx, service, runs, config.previewDirectory), { allowIncompleteSettings: config.allowIncompleteSettings, reuseSettingsSnapshot: config.reuseSettingsSnapshot, bodyPatchFallback: config.bodyPatchFallback, plantLedger: config.plantLedger, hookRotation: config.hookRotation, openingIn50: config.openingIn50, characterSheet: config.characterSheet, maxCharacters: config.maxCharacters, sceneCast: config.sceneCast, strictCast: config.strictCast, castInjection: config.castInjection, maxCastCardChars: config.maxCastCardChars, characterReview: config.characterReview })
+  runner = new WritingRunner(ctx, service, runs, executionLimits, new StageDeliveries(ctx, service, runs, config.previewDirectory), { logger, allowIncompleteSettings: config.allowIncompleteSettings, reuseSettingsSnapshot: config.reuseSettingsSnapshot, bodyPatchFallback: config.bodyPatchFallback, plantLedger: config.plantLedger, hookRotation: config.hookRotation, openingIn50: config.openingIn50, characterSheet: config.characterSheet, maxCharacters: config.maxCharacters, sceneCast: config.sceneCast, strictCast: config.strictCast, castInjection: config.castInjection, maxCastCardChars: config.maxCastCardChars, characterReview: config.characterReview })
   ctx.provide('story', service)
   ctx.provide('storyRunner', runner)
   registerWritingTools(ctx, service, config.previewDirectory)
