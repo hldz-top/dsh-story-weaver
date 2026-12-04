@@ -151,3 +151,26 @@ it('never prints a stored 36-character identity in the reading archive', () => {
   expect(html).not.toContain(legacyNovelId)
   expect(html).not.toMatch(/13941dc3-e4ab/u)
 })
+
+it('defaults to the deepseek whale-blue palette with offline inline SVG animations and branding', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '青囊赘婿',
+    briefText: '神医赘婿在都市行医。',
+  }))
+  expect(html).toContain('<html lang="zh-CN" data-palette="deepseek" data-genre-theme="qing">')
+  expect(html).toContain('data-palette="deepseek" aria-pressed="true"')
+  expect(html).toContain('鲸蓝深潜（默认）')
+  expect(html).toContain('rel="icon" type="image/svg+xml" href="data:image/svg+xml,')
+  expect(html).toContain('DeepSeek Harness · Story Weaver')
+  expect(html).toContain('class="ds-backdrop"')
+  expect(html).toContain('id="ds-whale-stage"')
+  expect(html).toContain('id="ds-shader"')
+  expect(html).toContain('id="meridian-fill"')
+  expect(html).toContain('class="hero-ctas"')
+  expect(html).toContain('class="ds-mascot-gif" href="data:image/gif;base64,')
+  expect(html).toContain('@keyframes ds-whale-float')
+  expect(html).toContain('@keyframes ds-edge-flow')
+  expect(html).not.toMatch(/<img\b/u)
+  expect(html).not.toContain('fonts.googleapis.com')
+})

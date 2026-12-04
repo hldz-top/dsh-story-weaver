@@ -6,8 +6,8 @@ import type { Actor, ArtifactId, NovelId } from './contracts.ts'
 import type { WritingService } from './service.ts'
 import type { ForeshadowPlant } from './plant-ledger.ts'
 
-/** Daytime paper matched to the novel's genre. The page can still switch palettes by hand. */
-export type ArchiveTheme = 'qing' | 'slate' | 'vermilion' | 'amber'
+/** Daytime paper matched to the novel's genre, plus the default DeepSeek whale-blue theme. */
+export type ArchiveTheme = 'deepseek' | 'qing' | 'slate' | 'vermilion' | 'amber'
 
 /** One adopted settings dimension, kept in catalog order. */
 export interface ArchiveSetting {
