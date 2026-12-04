@@ -19,8 +19,9 @@ it('replays a completed request into its new card and rebuilds missing retained 
   const completed = fulfilled(await fixture.run(exec => fixture.runner.start(exec, input)))
   expect(completed.status, completed.error ?? '').toBe('completed')
   const initial = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls[0]!.deliveries
-  expect(initial).toHaveLength(8)
-  const removed = initial.find(delivery => delivery.description.startsWith('Chapter 1 body'))!
+  expect(initial.filter(delivery => delivery.source.kind === 'artifact')).toHaveLength(8)
+  expect(initial.some(delivery => delivery.source.kind === 'archive')).toBe(true)
+  const removed = initial.find(delivery => delivery.description.startsWith('【正文】第 1 章'))!
   const original = await readFile(removed.path)
   await rm(removed.path)
   const requests = fixture.childRequests.length
@@ -52,12 +53,13 @@ it('retains saved research after failed native capture and reuses its history wi
   const originals = expected.map(artifactId => fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId }))
   const presented = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries)
   expect(presented.length).toBeGreaterThan(0)
-  expect(presented.every(delivery => delivery.description.startsWith('Settings collection'))).toBe(true)
+  expect(presented.some(delivery => delivery.description.startsWith('【设定】'))).toBe(true)
+  expect(presented.every(delivery => delivery.source.kind === 'archive' || delivery.description.startsWith('【设定】'))).toBe(true)
   breakResearch = false
   let retainedBeforeRetry = false
   observeRetry = () => {
     retainedBeforeRetry = expected.every(id => fixture.service.listResearch(fixture.actor, fixture.novel.id).some(plan => plan.plan.id === id || plan.result?.id === id))
-    expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries).every(delivery => delivery.description.startsWith('Settings collection'))).toBe(true)
+    expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries).every(delivery => delivery.source.kind === 'archive' || delivery.description.startsWith('【设定】'))).toBe(true)
   }
   const resumed = fulfilled(await fixture.run(exec => fixture.runner.resume(exec, failed.id, true)))
   expect(resumed.status, resumed.error ?? '').toBe('completed')
@@ -116,7 +118,7 @@ it('keeps cancellation authoritative when the stopped research child already sav
   const stopped = fulfilled(await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 })))
   expect(stopped.status).toBe('stopped')
   expect(fixture.service.listResearch(fixture.actor, fixture.novel.id).some(plan => plan.result !== null)).toBe(true)
-  expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries).every(delivery => delivery.description.startsWith('Settings collection'))).toBe(true)
+  expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries).every(delivery => delivery.source.kind === 'archive' || delivery.description.startsWith('【设定】'))).toBe(true)
   expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
 })
 

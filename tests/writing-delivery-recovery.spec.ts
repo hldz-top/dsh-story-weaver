@@ -34,9 +34,9 @@ it('replays the complete blocked collection and retains its internal review afte
   fixture.ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'present' || denied) return next()
     const args = presentArgs.parse(exec.arguments)
-    if (!args.files.some(file => file.description?.startsWith('Settings collection'))) return next()
+    if (!args.files.some(file => file.description?.startsWith('【设定】'))) return next()
     collectionPresentations++
-    if (collectionPresentations !== 2) return next()
+    if (collectionPresentations !== 1) return next()
     denied = true
     return { kind: 'deny', reason: 'Fixture denied the repaired collection delivery.' }
   })
@@ -46,9 +46,12 @@ it('replays the complete blocked collection and retains its internal review afte
   const retained = fixture.service.getManuscript(fixture.actor, fixture.novel.id).history.find(candidate => candidate.target.kind === 'settings' && candidate.status === 'blocked')
   if (retained?.review === null || retained?.review === undefined) throw new Error('The blocked collection review was not retained')
   retainedReviewId = retained.review.id
-  retainedCollectionId = retained.artifact.id
+  const applied = fixture.service.getManuscript(fixture.actor, fixture.novel.id).heads.find(candidate => candidate.target.kind === 'settings')
+  if (applied === undefined) throw new Error('The repaired collection was not applied before presentation failed')
+  retainedCollectionId = applied.artifact.id
   const before = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']
   expect(before?.calls.flatMap(call => call.deliveries).some(delivery => delivery.source.kind === 'artifact' && delivery.source.artifactId === retainedReviewId)).toBe(false)
+  expect(before?.calls.flatMap(call => call.deliveries).some(delivery => delivery.source.kind === 'artifact' && delivery.source.artifactId === retained.artifact.id)).toBe(false)
   const reviewAttempt = failed.attempts.find(attempt => attempt.key === 'settings/collection/0/review/0')
   expect(reviewAttempt?.status).toBe('succeeded')
   const requestsAtFailure = fixture.childRequests.length

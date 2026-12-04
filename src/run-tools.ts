@@ -39,17 +39,20 @@ const runSchema = {
       maxRepairAttempts: integer, maxParallelStages: integer, settingsCandidateCount: { type: 'integer' }, maxStageRequests: integer, stageTimeoutMs: integer,
       maxDelegationDepth: integer, minChapterWords: integer, maxChapterWords: integer, stageProvider: text, aiToneBlocking: { type: 'boolean' }, metricsBlocking: { type: 'boolean' },
       stageReasoningEffort: { oneOf: [
-        { type: 'string', enum: ['low', 'high', 'max'] },
+        { type: 'string' },
         { type: 'object', additionalProperties: false, properties: {
-          planning: { type: 'string', enum: ['low', 'high', 'max'] }, review: { type: 'string', enum: ['low', 'high', 'max'] }, body: { type: 'string', enum: ['low', 'high', 'max'] },
+          settings: { type: 'string' }, planning: { type: 'string' }, body: { type: 'string' },
+          review: { type: 'string' }, continuity: { type: 'string' },
         } },
       ] },
       aiToneRepairFloor: { type: 'string', enum: ['hint', 'notice', 'heavy'] },
       researchEnabled: { type: 'boolean' }, researchBudgetFloor: { type: 'integer' },
       writingModel: { type: 'object', additionalProperties: false, properties: {
+        settings: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         planning: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         review: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         body: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
+        continuity: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
       } },
     } },
     attempts: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {

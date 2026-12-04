@@ -1,0 +1,456 @@
+/** Settings draft math and the client settings-page registration. */
+import { Context } from '@deepseek-ai/cordis'
+import { expect, onTestFinished, test } from 'vitest'
+import { apply, inject } from '../src/client/index.ts'
+import { en, zh } from '../src/client/locales.ts'
+import {
+  SETTINGS_STAGE_ROLES, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig, isDraftDirty,
+  modelSelectionKey, parseModelSelectionKey, validateStorySettingsDraft,
+} from '../src/client/settings-model.ts'
+
+const catalog = {
+  groups: [
+    {
+      id: 'deepseek',
+      name: 'DeepSeek',
+      models: [
+        { id: 'reasoner', name: 'Reasoner', reasoning: { efforts: [{ id: 'high', name: 'High' }, { id: 'max', name: 'Max' }], defaultEffort: 'high' } },
+        { id: 'kimi-k3', name: 'Kimi' },
+      ],
+    },
+  ],
+}
+
+test('draftFromConfig accepts inherit, a historical three-key map and a single effort string', () => {
+  expect(draftFromConfig(undefined).models).toEqual({ settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit' })
+  expect(draftFromConfig({ writingModel: 'inherit' }).models.continuity).toBe('inherit')
+  const historical = draftFromConfig({
+    writingModel: { planning: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, body: 'inherit' },
+    stageReasoningEffort: 'max',
+    stageTimeoutMs: 120_000,
+  })
+  expect(historical.models).toEqual({
+    settings: 'inherit', planning: 'inherit', body: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
+  })
+  expect(historical.efforts).toEqual({ settings: 'max', planning: 'max', body: 'max', review: 'max', continuity: 'max' })
+  expect(historical.stageTimeoutMinutes).toBe(2)
+  expect(draftFromConfig({ stageReasoningEffort: { review: 'inherit', body: 'high' } }).efforts).toMatchObject({ review: 'inherit', body: 'high', planning: 'default' })
+  expect(draftFromConfig({ minChapterWords: 3200, researchEnabled: true, previewDirectory: 'novels/preview' })).toMatchObject({
+    minChapterWords: 3200, researchEnabled: true, previewDirectory: 'novels/preview', aiToneBlocking: true,
+  })
+})
+
+test('model keys survive slashes and colons in the provider or model id', () => {
+  const route = { provider: 'open/code', model: 'strong:v2' }
+  expect(parseModelSelectionKey(modelSelectionKey(route))).toEqual(route)
+  expect(parseModelSelectionKey('inherit')).toBe('inherit')
+  expect(() => parseModelSelectionKey('provider/model')).toThrow(/invalid model selection/)
+})
+
+test('availableEffortsForRole disables the control when a role follows the session', () => {
+  for (const role of SETTINGS_STAGE_ROLES) {
+    expect(availableEffortsForRole(role, 'inherit', catalog)).toEqual({ supported: false, reason: 'inherit', options: ['default'] })
+    expect(availableEffortsForRole(role, 'inherit', undefined)).toEqual({ supported: false, reason: 'inherit', options: ['default'] })
+  }
+})
+
+test('availableEffortsForRole reports unavailable while the selected model is absent from the catalog', () => {
+  expect(availableEffortsForRole('body', { provider: 'deepseek', model: 'missing' }, catalog))
+    .toEqual({ supported: false, reason: 'unavailable', options: ['default'] })
+  expect(availableEffortsForRole('body', { provider: 'deepseek', model: 'reasoner' }, undefined))
+    .toEqual({ supported: false, reason: 'unavailable', options: ['default'] })
+})
+
+test('availableEffortsForRole reports unsupported for a model without reasoning efforts', () => {
+  expect(availableEffortsForRole('body', { provider: 'deepseek', model: 'kimi-k3' }, catalog))
+    .toEqual({ supported: false, reason: 'unsupported', options: ['default'] })
+  const empty = { groups: [{ id: 'lab', models: [{ id: 'bare', reasoning: { efforts: [] } }] }] }
+  expect(availableEffortsForRole('review', { provider: 'lab', model: 'bare' }, empty))
+    .toEqual({ supported: false, reason: 'unsupported', options: ['default'] })
+  const missingReasoning = { groups: [{ id: 'lab', models: [{ id: 'plain' }] }] }
+  expect(availableEffortsForRole('review', { provider: 'lab', model: 'plain' }, missingReasoning))
+    .toEqual({ supported: false, reason: 'unsupported', options: ['default'] })
+})
+
+test('availableEffortsForRole reads effort ids, labels and default names from the selected model', () => {
+  expect(availableEffortsForRole('body', { provider: 'deepseek', model: 'reasoner' }, catalog)).toEqual({
+    supported: true, options: ['default', 'high', 'max'], labels: { high: 'High', max: 'Max' }, defaultLabel: 'High',
+  })
+  const custom = {
+    groups: [{
+      id: 'lab', name: 'Lab',
+      models: [{ id: 'tuned', reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }, { id: 'xhigh', name: 'Extra High' }], defaultEffort: 'xhigh' } }],
+    }],
+  }
+  expect(availableEffortsForRole('planning', { provider: 'lab', model: 'tuned' }, custom)).toEqual({
+    supported: true, options: ['default', 'minimal', 'xhigh'], labels: { minimal: 'Minimal', xhigh: 'Extra High' }, defaultLabel: 'Extra High',
+  })
+  const unnamedDefault = { groups: [{ id: 'lab', models: [{ id: 'tuned', reasoning: { efforts: [{ id: 'minimal', name: 'Minimal' }], defaultEffort: 'custom' } }] }] }
+  expect(availableEffortsForRole('planning', { provider: 'lab', model: 'tuned' }, unnamedDefault)).toMatchObject({
+    supported: true, options: ['default', 'minimal'], labels: { minimal: 'Minimal' }, defaultLabel: 'custom',
+  })
+  const stringEfforts = { groups: [{ id: 'lab', models: [{ id: 'tuned', reasoning: { efforts: ['low', ''] } }] }] }
+  expect(availableEffortsForRole('planning', { provider: 'lab', model: 'tuned' }, stringEfforts)).toEqual({
+    supported: true, options: ['default', 'low'], labels: {},
+  })
+})
+
+test('validateStorySettingsDraft rejects bounds, timeout, repair, parallelism and unsafe directories', () => {
+  const draft = draftFromConfig({})
+  expect(validateStorySettingsDraft(draft)).toBeNull()
+  expect(validateStorySettingsDraft({ ...draft, minChapterWords: 6000 })).toBe('settings.error.words')
+  expect(validateStorySettingsDraft({ ...draft, maxChapterWords: 0 })).toBe('settings.error.words')
+  expect(validateStorySettingsDraft({ ...draft, stageTimeoutMinutes: 0 })).toBe('settings.error.timeout')
+  expect(validateStorySettingsDraft({ ...draft, stageTimeoutMinutes: 61 })).toBe('settings.error.timeout')
+  expect(validateStorySettingsDraft({ ...draft, maxRepairAttempts: 11 })).toBe('settings.error.repair')
+  expect(validateStorySettingsDraft({ ...draft, maxRepairAttempts: -1 })).toBe('settings.error.repair')
+  expect(validateStorySettingsDraft({ ...draft, maxParallelStages: 0 })).toBe('settings.error.parallel')
+  expect(validateStorySettingsDraft({ ...draft, previewDirectory: '../secret' })).toBe('settings.error.directory')
+  expect(validateStorySettingsDraft({ ...draft, previewDirectory: 'novels/preview' })).toBeNull()
+})
+
+test('mutation ops never write an explicit effort for a follow-session role', () => {
+  const base = draftFromConfig({ writingModel: 'inherit', minChapterWords: 3000, stageTimeoutMs: 600_000 })
+  expect(buildSettingsMutationOps(base, base)).toEqual([])
+  expect(isDraftDirty(base, base)).toBe(false)
+  // An effort on a follow-session role is ineffective, so it neither lights up Save nor reaches the host.
+  const inheritedEffort = { ...base, efforts: { ...base.efforts, body: 'high' } }
+  expect(isDraftDirty(inheritedEffort, base)).toBe(false)
+  expect(buildSettingsMutationOps(inheritedEffort, base)).toEqual([])
+
+  const edited = {
+    ...base,
+    models: { ...base.models, body: { provider: 'deepseek', model: 'reasoner' }, review: { provider: 'deepseek', model: 'reasoner' } },
+    efforts: { ...base.efforts, body: 'high', review: 'high' },
+    minChapterWords: 3200,
+    stageTimeoutMinutes: 12,
+    researchEnabled: true,
+  }
+  expect(isDraftDirty(edited, base)).toBe(true)
+  expect(buildSettingsMutationOps(edited, base)).toEqual([
+    { op: 'set', path: ['writingModel'], value: {
+      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
+    } },
+    { op: 'set', path: ['stageReasoningEffort'], value: { body: 'high', review: 'high' } },
+    { op: 'set', path: ['minChapterWords'], value: 3200 },
+    { op: 'set', path: ['stageTimeoutMs'], value: 720_000 },
+    { op: 'set', path: ['researchEnabled'], value: true },
+  ])
+
+  // A selected body role keeps its effort while the inherited review role's stale effort is dropped.
+  const mixed = { ...base, models: { ...base.models, body: { provider: 'deepseek', model: 'reasoner' } }, efforts: { ...base.efforts, body: 'medium', review: 'high' } }
+  expect(buildSettingsMutationOps(mixed, base).slice(0, 2)).toEqual([
+    { op: 'set', path: ['writingModel'], value: {
+      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, review: 'inherit', continuity: 'inherit',
+    } },
+    { op: 'set', path: ['stageReasoningEffort'], value: { body: 'medium' } },
+  ])
+
+  // Switching the last explicit model back to the session clears both the model map and the effort map.
+  const explicitBase = {
+    ...base,
+    models: { ...base.models, review: { provider: 'deepseek', model: 'reasoner' } },
+    efforts: { ...base.efforts, review: 'high' },
+  }
+  const backToSession = { ...explicitBase, models: { ...explicitBase.models, review: 'inherit' as const } }
+  expect(buildSettingsMutationOps(backToSession, explicitBase)).toEqual([
+    { op: 'unset', path: ['writingModel'] },
+    { op: 'unset', path: ['stageReasoningEffort'] },
+  ])
+
+  // Reopening a historical document with an effort bound to a follow-session role is not dirty; the next save clears it.
+  const legacy = draftFromConfig({ writingModel: 'inherit', stageReasoningEffort: 'medium' })
+  const reopened = draftFromConfig({ writingModel: 'inherit', stageReasoningEffort: 'medium' })
+  expect(isDraftDirty(reopened, legacy)).toBe(false)
+  expect(isDraftDirty({ ...reopened, minChapterWords: 3200 }, legacy)).toBe(true)
+  expect(buildSettingsMutationOps({ ...reopened, minChapterWords: 3200 }, legacy)).toEqual([
+    { op: 'unset', path: ['stageReasoningEffort'] },
+    { op: 'set', path: ['minChapterWords'], value: 3200 },
+  ])
+
+  const cleared = { ...edited, models: base.models, efforts: base.efforts }
+  expect(buildSettingsMutationOps(cleared, edited).slice(0, 2)).toEqual([
+    { op: 'unset', path: ['writingModel'] },
+    { op: 'unset', path: ['stageReasoningEffort'] },
+  ])
+  expect(buildResetSettingsOps().map(op => op.path[0])).toEqual([
+    'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
+    'maxRepairAttempts', 'maxParallelStages', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+    'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
+    'characterReview', 'bodyPatchFallback', 'previewDirectory',
+  ])
+  expect(buildResetSettingsOps().every(op => op.op === 'unset')).toBe(true)
+})
+
+test('apply mounts the settings page when configForms arrives later and reads a late remote', async () => {
+  const registrations: Registration[] = []
+  let forms: { get: (id: string) => { id: string }; whileServed?: undefined } | undefined
+  let remote: { session: { modelCatalog: () => Promise<{ ok: boolean; value?: unknown }> } } | undefined
+  let pending: ((child: unknown) => void) | undefined
+  const slots = {
+    inject: (_name: string, callback: () => (() => void) | void) => {
+      const dispose = callback()
+      return () => dispose?.()
+    },
+    register: (entry: Registration['options'] & { name: string }) => {
+      registrations.push({ name: entry.name, options: entry, label: () => entry.label?.() ?? '' })
+      return () => {}
+    },
+  }
+  const ctx = {
+    effect: (callback: () => (() => void) | void) => callback(),
+    on: () => () => {},
+    get: (name: string) => name === 'configForms' ? forms : name === 'remote' ? remote : undefined,
+    locale: { register: () => () => {}, bind: () => (key: string) => key },
+    slots,
+    inject: (deps: readonly string[], callback: (child: unknown) => void) => {
+      expect(deps).toEqual(['configForms'])
+      pending = callback
+    },
+  }
+  apply(ctx as never)
+  expect(registrations.some(item => item.name === 'settings.section')).toBe(false)
+  expect(pending).toBeTypeOf('function')
+  forms = { get: () => ({ id: 'dsh-story-weaver' }) }
+  pending?.(ctx)
+  const loadCatalog = registrations.find(item => item.name === 'settings.section')?.options.inject?.().loadCatalog
+  if (loadCatalog === undefined) throw new Error('delayed settings section did not inject loadCatalog')
+  expect(registrations.filter(item => item.name === 'settings.section.icon')).toHaveLength(1)
+  await expect(loadCatalog()).resolves.toBeUndefined()
+  remote = { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } }
+  await expect(loadCatalog()).resolves.toEqual(catalog)
+})
+
+test('zh and en settings dictionaries have the same keys', () => {
+  expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
+  expect(zh['settings.nav']).toBe('小说写作')
+  expect(en['settings.nav']).toBe('Story Weaver')
+})
+
+test('apply registers the settings section and refreshes its label when the locale changes', () => {
+  const harness = settingsHarness({ forms: true, whileServed: true })
+  apply(harness.ctx)
+  const section = harness.registrations.filter(item => item.name === 'settings.section')
+  const icon = harness.registrations.filter(item => item.name === 'settings.section.icon')
+  expect(section).toHaveLength(1)
+  expect(icon).toHaveLength(1)
+  expect(section[0]?.options).toMatchObject({ id: 'dsh-story-weaver', order: 65, locale: 'dsh-story' })
+  expect(icon[0]?.options).toMatchObject({ id: 'dsh-story-weaver' })
+  expect(section[0]?.label()).toBe('小说写作')
+  expect(harness.served).toEqual([['dsh-story-weaver']])
+  harness.locale = 'en'
+  harness.emit('locale/change')
+  const refreshed = harness.registrations.filter(item => item.name === 'settings.section')
+  expect(refreshed).toHaveLength(1)
+  expect(refreshed[0]?.label()).toBe('Story Weaver')
+  expect(harness.registrations.filter(item => item.name === 'settings.section.icon')).toHaveLength(1)
+})
+
+test('apply still registers when whileServed is absent and does nothing without configForms', () => {
+  const direct = settingsHarness({ forms: true, whileServed: false })
+  expect(() => apply(direct.ctx)).not.toThrow()
+  expect(direct.registrations.map(item => item.name)).toContain('settings.section')
+  expect(direct.registrations.map(item => item.name)).toContain('settings.section.icon')
+
+  const bare = settingsHarness({ forms: false, whileServed: false })
+  expect(() => apply(bare.ctx)).not.toThrow()
+  expect(bare.registrations.some(item => item.name === 'settings.section' || item.name === 'settings.section.icon')).toBe(false)
+  expect(bare.registrations.map(item => item.options.key)).toEqual(['story_preview', 'story_write', 'story_update', 'story_revise', 'story_resume'])
+})
+
+test('loadCatalog unwraps a remote result and leaves a failure undefined', async () => {
+  const ok = settingsHarness({ forms: true, whileServed: true, catalog: { ok: true, value: catalog } })
+  apply(ok.ctx)
+  const loaded = ok.injected()?.loadCatalog
+  if (loaded === undefined) throw new Error('settings section did not inject loadCatalog')
+  await expect(loaded()).resolves.toEqual(catalog)
+  const failed = settingsHarness({ forms: true, whileServed: true, catalog: { ok: false, error: { code: 'unavailable' } } })
+  apply(failed.ctx)
+  const failedLoad = failed.injected()?.loadCatalog
+  if (failedLoad === undefined) throw new Error('settings section did not inject loadCatalog')
+  await expect(failedLoad()).resolves.toBeUndefined()
+})
+
+test('a real Cordis context mounts the settings page and loads the catalog from remote.session', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const registrations: Registration[] = []
+  const served: string[][] = []
+  await provideService(ctx, 'slots', realSlots(registrations))
+  await provideService(ctx, 'locale', realLocale())
+  await provideService(ctx, 'uiSession', {})
+  await provideService(ctx, 'configForms', realConfigForms(served))
+  await provideService(ctx, 'remote.session', { modelCatalog: async () => ({ ok: true, value: catalog }) })
+  // The compatibility fallback must lose to the real sub-service, so its failure cannot supply the value.
+  await provideService(ctx, 'remote', { session: { modelCatalog: async () => ({ ok: false, error: { code: 'unavailable' } }) } })
+
+  // Strict injection is live in this context: an undeclared direct read throws inside a plugin fiber.
+  await ctx.plugin({
+    inject: [],
+    apply(probe: Context) {
+      expect(() => (probe as unknown as { configForms?: unknown }).configForms).toThrow(/cannot get property "configForms" without inject/)
+      expect(() => (probe as unknown as { remote?: unknown }).remote).toThrow(/cannot get property "remote" without inject/)
+    },
+  })
+
+  await ctx.plugin({ inject, apply })
+  expect(registrations.map(item => item.name)).toEqual(expect.arrayContaining(['settings.section', 'settings.section.icon']))
+  expect(served).toEqual([['dsh-story-weaver']])
+  const section = registrations.find(item => item.name === 'settings.section')
+  expect(section?.options).toMatchObject({ id: 'dsh-story-weaver', order: 65, locale: 'dsh-story' })
+  const loadCatalog = section?.options.inject?.().loadCatalog
+  if (loadCatalog === undefined) throw new Error('settings.section did not inject loadCatalog')
+  await expect(loadCatalog()).resolves.toEqual(catalog)
+})
+
+test('a real Cordis context waits for a late configForms and reads remote.session absence through remote', async () => {
+  const ctx = new Context()
+  onTestFinished(async () => { await ctx.fiber.dispose() })
+  const registrations: Registration[] = []
+  const served: string[][] = []
+  await provideService(ctx, 'slots', realSlots(registrations))
+  await provideService(ctx, 'locale', realLocale())
+  await provideService(ctx, 'uiSession', {})
+  // Only the older aggregate service exists here, so the catalog proves the fallback path.
+  await provideService(ctx, 'remote', { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } })
+
+  await ctx.plugin({ inject, apply })
+  expect(registrations.map(item => item.name)).toEqual(Array.from({ length: 5 }, () => 'tool.call.toolview'))
+  expect(registrations.some(item => item.name === 'settings.section' || item.name === 'settings.section.icon')).toBe(false)
+
+  await provideService(ctx, 'configForms', realConfigForms(served))
+  await settle(() => registrations.some(item => item.name === 'settings.section'), 'the delayed settings section')
+  expect(registrations.filter(item => item.name === 'settings.section')).toHaveLength(1)
+  expect(registrations.filter(item => item.name === 'settings.section.icon')).toHaveLength(1)
+  expect(served).toEqual([['dsh-story-weaver']])
+  const loadCatalog = registrations.find(item => item.name === 'settings.section')?.options.inject?.().loadCatalog
+  if (loadCatalog === undefined) throw new Error('delayed settings section did not inject loadCatalog')
+  await expect(loadCatalog()).resolves.toEqual(catalog)
+})
+
+interface Registration {
+  name: string
+  options: { id?: string; order?: number; locale?: string; key?: string; label?: () => string; inject?: () => { loadCatalog?: () => Promise<unknown> } }
+  label: () => string
+}
+
+function settingsHarness(options: { forms: boolean; whileServed: boolean; catalog?: { ok: boolean; value?: unknown; error?: unknown } }) {
+  const registrations: Registration[] = []
+  const listeners = new Map<string, (() => void)[]>()
+  const served: string[][] = []
+  let locale: 'zh' | 'en' = 'zh'
+  const slots = {
+    inject: (_name: string, callback: () => (() => void) | void) => {
+      const dispose = callback()
+      return () => dispose?.()
+    },
+    register: (entry: Registration['options'] & { name: string }, _component: unknown) => {
+      const record: Registration = { name: entry.name, options: entry, label: () => entry.label?.() ?? '' }
+      registrations.push(record)
+      return () => {
+        const index = registrations.indexOf(record)
+        if (index >= 0) registrations.splice(index, 1)
+      }
+    },
+  }
+  const configForms = options.forms ? {
+    get: () => ({ id: 'dsh-story-weaver' }),
+    whileServed: options.whileServed ? (namespaces: readonly string[], register: () => () => void) => {
+      served.push([...namespaces])
+      const dispose = register()
+      return dispose
+    } : undefined,
+  } : undefined
+  const ctx = {
+    effect: (callback: () => (() => void) | void) => callback(),
+    on: (event: string, listener: () => void) => {
+      const list = listeners.get(event) ?? []
+      list.push(listener)
+      listeners.set(event, list)
+      return () => {}
+    },
+    get: (name: string) => name === 'configForms' ? configForms : name === 'remote' ? remote : undefined,
+    locale: {
+      register: () => () => {},
+      bind: () => (key: string) => key === 'settings.nav' ? (locale === 'zh' ? '小说写作' : 'Story Weaver') : key,
+    },
+    slots,
+  }
+  const remote = {
+    session: {
+      modelCatalog: async () => options.catalog ?? { ok: true, value: catalog },
+    },
+  }
+  return {
+    ctx: ctx as never,
+    registrations,
+    served,
+    get locale() { return locale },
+    set locale(next: 'zh' | 'en') { locale = next },
+    emit(event: string) { for (const listener of listeners.get(event) ?? []) listener() },
+    injected: () => registrations.find(item => item.name === 'settings.section')?.options.inject?.(),
+  }
+}
+
+/**
+ * Provide a Host/Client service from its own plugin fiber, as DSH does.
+ *
+ * A root-level `ctx.provide()` is fiber-less and keeps the unchecked root access path,
+ * so only a provision owned by a plugin fiber exercises strict injection.
+ */
+async function provideService(ctx: Context, name: string, value: unknown): Promise<void> {
+  await ctx.plugin({
+    name: `provide-${name}`,
+    inject: [],
+    apply(provider: Context) {
+      const provide = provider.provide as unknown as (name: string, value?: unknown) => () => void
+      provide(name, value)
+    },
+  })
+}
+
+/** Minimal slot registry recording every registration in order. */
+function realSlots(registrations: Registration[]) {
+  return {
+    inject: (_name: string, callback: () => (() => void) | void) => {
+      const dispose = callback()
+      return () => { dispose?.() }
+    },
+    register: (entry: Registration['options'] & { name: string }, _component: unknown) => {
+      const record: Registration = { name: entry.name, options: entry, label: () => entry.label?.() ?? '' }
+      registrations.push(record)
+      return () => {
+        const index = registrations.indexOf(record)
+        if (index >= 0) registrations.splice(index, 1)
+      }
+    },
+  }
+}
+
+/** Minimal locale service that resolves the navigation label like the host dictionaries do. */
+function realLocale() {
+  return {
+    register: () => () => {},
+    bind: () => (key: string) => key === 'settings.nav' ? '小说写作' : key,
+  }
+}
+
+/** Minimal config-forms service: one served namespace and the section gate the client waits on. */
+function realConfigForms(served: string[][]) {
+  return {
+    get: () => ({ id: 'dsh-story-weaver' }),
+    whileServed: (namespaces: readonly string[], register: () => () => void) => {
+      served.push([...namespaces])
+      return register()
+    },
+  }
+}
+
+/** Await a Cordis fiber transition without assuming how many microtasks it needs. */
+async function settle(predicate: () => boolean, label: string): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    if (predicate()) return
+    await new Promise<void>(resolve => { setTimeout(resolve, 0) })
+  }
+  throw new Error(`timed out waiting for ${label}`)
+}

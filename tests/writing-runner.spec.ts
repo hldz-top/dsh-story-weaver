@@ -85,20 +85,25 @@ it('writes three reviewed chapters through native research and stages before com
   expect(WritingRunner).toBeDefined()
   const delivered = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries)
   const expected = manuscript.history.filter(candidate => ['settings', 'book-outline', 'chapter-outline', 'body'].includes(candidate.artifact.kind)).map(candidate => candidate.artifact)
+  const artifacts = delivered.filter(item => item.source.kind === 'artifact')
+  const archives = delivered.filter(item => item.source.kind === 'archive')
   expect(expected).toHaveLength(8)
-  expect(delivered).toHaveLength(8)
+  expect(artifacts).toHaveLength(8)
+  expect(archives).toHaveLength(1)
   const events = fixture.parent.session.ownEvents().filter(event => event.type === 'deliverables/presented')
   expect(events.flatMap(event => event.data.files.map(file => file.path)).sort()).toEqual(delivered.map(item => item.path).sort())
   expect(fixture.service.listResearch(fixture.actor, fixture.novel.id)).toHaveLength(11)
   expect(fixture.service.getSettings(fixture.actor, fixture.novel.id).history).toHaveLength(1)
   expect(manuscript.history).toHaveLength(14)
   expect(manuscript.history.every(candidate => candidate.review !== null)).toBe(true)
-  expect(delivered.map(item => item.source.kind === 'artifact' ? item.source.artifactId : item.source.attemptId).sort()).toEqual(expected.map(item => item.id).sort())
-  for (const item of delivered) {
+  expect(artifacts.flatMap(item => item.source.kind === 'artifact' ? [item.source.artifactId] : []).sort()).toEqual(expected.map(item => item.id).sort())
+  for (const item of artifacts) {
     if (item.source.kind !== 'artifact') throw new Error('Successful fixture unexpectedly produced rejected output')
     const artifact = fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: parseArtifactId(item.source.artifactId) })
     expect(await readFile(item.path)).toEqual(Buffer.from(artifactMarkdown(artifact), 'utf8'))
   }
+  expect(archives[0]?.description).toContain('网页档案')
+  expect(await readFile(archives[0]!.path, 'utf8')).toContain('<svg')
 })
 
 it('retains a semantically invalid book output and repairs it within the fixed budget', async () => {
@@ -119,7 +124,7 @@ it('retains a semantically invalid book output and repairs it within the fixed b
   const original = fixture.runs.readOutput(fixture.actor, outcome.value.id, attempts[0]!.id)
   expect(StageOutputSchemas['book-outline'].parse(JSON.parse(original.text)).chapters).toHaveLength(2)
   const delivered = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries)
-  expect(delivered.every(item => item.source.kind === 'artifact')).toBe(true)
+  expect(delivered.every(item => item.source.kind === 'artifact' || item.source.kind === 'archive')).toBe(true)
   expect(fixture.parent.session.ownEvents().filter(event => event.type === 'deliverables/presented').flatMap(event => event.data.files).some(file => file.path.includes('/rejected/'))).toBe(false)
 })
 
@@ -143,7 +148,9 @@ it('shows full body repair versions while never applying the mechanically short 
   const delivered = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls.flatMap(call => call.deliveries)
   const bodyIds = manuscript.history.filter(item => item.artifact.kind === 'body').map(item => item.artifact.id)
   expect(bodyIds).toHaveLength(2)
-  expect(delivered.filter(item => item.source.kind === 'artifact' && bodyIds.includes(parseArtifactId(item.source.artifactId)))).toHaveLength(2)
+  const deliveredBodies = delivered.filter(item => item.source.kind === 'artifact' && bodyIds.includes(parseArtifactId(item.source.artifactId)))
+  expect(deliveredBodies).toHaveLength(1)
+  expect(deliveredBodies[0]?.source).toMatchObject({ kind: 'artifact', artifactId: manuscript.appliedChapters[0]!.body.id })
 })
 
 it('applies the previous body when a later review does not reduce the blocking-issue count', async () => {

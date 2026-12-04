@@ -5,6 +5,7 @@ import type {} from '@deepseek-ai/dsh-session-projection/types'
 export type StoryStageDeliverySource =
   | { readonly kind: 'artifact'; readonly artifactId: string }
   | { readonly kind: 'rejected-output'; readonly attemptId: string }
+  | { readonly kind: 'archive'; readonly novelId: string }
 
 /** One native file delivery, with its original complete document path. */
 export interface StoryStageDelivery {
@@ -35,9 +36,13 @@ function record(value: unknown, keys: readonly string[]): value is Record<string
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 }
 function text(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 }
+function novelId(value: unknown): value is string {
+  return typeof value === 'string' && /^novel_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+}
 function source(value: unknown): value is StoryStageDeliverySource {
   return (record(value, ['kind', 'artifactId']) && value.kind === 'artifact' && text(value.artifactId))
     || (record(value, ['kind', 'attemptId']) && value.kind === 'rejected-output' && text(value.attemptId))
+    || (record(value, ['kind', 'novelId']) && value.kind === 'archive' && novelId(value.novelId))
 }
 function delivery(value: unknown): value is StoryStageDelivery {
   return record(value, ['runId', 'source', 'path', 'description', 'eventSeq'])

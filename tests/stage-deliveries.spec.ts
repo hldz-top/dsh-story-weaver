@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import Storage from '@deepseek-ai/dsh-storage'
 import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
@@ -247,4 +247,25 @@ it('makes an existing version available to a new owning tool call without reusin
   const deliveries = fixture.parent.session.ownEvents().filter(event => event.type === 'deliverables/presented')
   expect(deliveries).toHaveLength(2)
   expect(deliveries[0]!.data.callId).not.toBe(deliveries[1]!.data.callId)
+})
+
+it('overwrites the living HTML archive in place and does not present a second card', async () => {
+  const fixture = await setup()
+  const outcome = await fixture.run(async exec => {
+    await fixture.publisher.publishArchive(exec, fixture.writingRun.id, fixture.novel.id, { modelLabel: '测试模型', updatedAt: '2026-09-24' })
+    const first = fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls[0]!.deliveries[0]!
+    expect(first.source).toEqual({ kind: 'archive', novelId: fixture.novel.id })
+    expect(first.description).toBe(`【网页档案】《${fixture.novel.title}》生成档案（推荐打开阅读）`)
+    expect(first.path.endsWith(`${fixture.novel.title}-生成档案.html`)).toBe(true)
+    const before = await readFile(first.path, 'utf8')
+    expect(before).toContain('2026-09-24')
+    await fixture.publisher.publishArchive(exec, fixture.writingRun.id, fixture.novel.id, { modelLabel: '测试模型', updatedAt: '2026-09-25' })
+    const after = await readFile(first.path, 'utf8')
+    expect(after).toContain('2026-09-25')
+    expect(after).not.toBe(before)
+    const names = await readdir(join(first.path, '..'))
+    expect(names.some(name => name.includes('.current'))).toBe(false)
+    expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls[0]!.deliveries).toHaveLength(1)
+  })
+  expect(outcome.status).toBe('fulfilled')
 })

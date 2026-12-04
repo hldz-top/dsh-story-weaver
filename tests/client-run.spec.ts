@@ -78,9 +78,9 @@ test('only the actual owning Tool call receives its deliveries', () => {
 test('rejected raw output remains distinct and readable beside later admitted artifacts', () => {
   const props = fixture({ version: 1, calls: [{ callId: 'write-call', deliveries: [rejected, first] }] })
   const view = StoryRun(props)
-  expect(nodes(view).filter(node => node.type === 'li').map(node => node.props['data-source'])).toEqual(['rejected-output', 'artifact'])
+  expect(nodes(view).filter(node => node.type === 'li').map(node => node.props['data-source'])).toEqual(['artifact', 'rejected-output'])
   expect(nodes(view).some(node => node.props.children === zh['run.rejected-output'])).toBe(true)
-  click(fileButtons(view)[0])
+  click(fileButtons(view)[1])
   expect(props.openFile).toHaveBeenCalledExactlyOnceWith(rejected.path)
 })
 
@@ -115,6 +115,33 @@ test.each([undefined, { version: 1, calls: [] }, { version: 9, calls: [] }, { ..
     expect(nodes(view).filter(node => node.type === 'button').map(node => node.props.children)).toEqual([zh['card.inspect']])
   },
 )
+
+test('the reading archive is the primary action and final markdown stays grouped', () => {
+  const archive = { runId, source: { kind: 'archive' as const, novelId: 'novel_55555555-5555-4555-8555-555555555555' }, path: '/workspace/.dsh-story/novel/青囊赘婿-生成档案.html', description: '【网页档案】《青囊赘婿》生成档案（推荐打开阅读）', eventSeq: 30 }
+  const outline = { runId, source: { kind: 'artifact' as const, artifactId: artifactB }, path: '/workspace/.dsh-story/outline.md', description: '【全书大纲】全书大纲 · v2', eventSeq: 18 }
+  const props = fixture({ version: 1, calls: [{ callId: 'write-call', deliveries: [rejected, first, outline, archive] }] })
+  const view = StoryRun(props)
+  const hero = nodes(view).find(node => node.props['data-open-archive'] === true)
+  click(hero)
+  expect(props.openFile).toHaveBeenCalledExactlyOnceWith(archive.path)
+  expect(nodes(view).some(node => node.props.children === '《青囊赘婿》生成档案（网页版）')).toBe(true)
+  expect(nodes(view).filter(node => node.props['data-category'] !== undefined).map(node => node.props['data-category'])).toEqual(['book-outline', 'other'])
+  expect(nodes(view).some(node => node.type === 'summary' && node.props.children === zh['run.history'].replace('{count}', '1'))).toBe(true)
+})
+
+test('keeps every latest chapter body visible and folds only the superseded revision', () => {
+  const body1 = { runId, source: { kind: 'artifact' as const, artifactId: artifactA }, path: '/workspace/.dsh-story/ch1-v1.md', description: '【正文】第 1 章正文 · v1', eventSeq: 4 }
+  const body1Next = { runId, source: { kind: 'artifact' as const, artifactId: 'artifact_66666666-6666-4666-8666-666666666666' }, path: '/workspace/.dsh-story/ch1-v2.md', description: '【正文】第 1 章正文 · v2', eventSeq: 8 }
+  const body2 = { runId, source: { kind: 'artifact' as const, artifactId: artifactB }, path: '/workspace/.dsh-story/ch2.md', description: '【正文】第 2 章正文 · v1', eventSeq: 12 }
+  const props = fixture({ version: 1, calls: [{ callId: 'write-call', deliveries: [rejected, body1, body2, body1Next] }] })
+  const view = StoryRun(props)
+  const body = nodes(view).find(node => node.props['data-category'] === 'body')
+  const visible = nodes(body?.props.children).filter(node => node.type === 'li').map(node => node.props['data-event-seq'])
+  expect(visible).toEqual([8, 12])
+  const folded = nodes(view).filter(node => node.type === 'li' && !visible.includes(node.props['data-event-seq']))
+  expect(folded.map(node => node.props['data-event-seq'])).toEqual([4, 9])
+  expect(folded.map(node => node.props['data-source'])).toEqual(['artifact', 'rejected-output'])
+})
 
 test('English card status and controls preserve recorded descriptions and need no inspect action', () => {
   const { inspect: _inspect, ...base } = fixture()

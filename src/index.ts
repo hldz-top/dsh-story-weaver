@@ -107,39 +107,54 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
   aiToneRepairFloor: AiToneRepairFloor
   /**
    * Writing-stage model route. `inherit` uses the parent Agent's configured model and subscription for every stage.
-   * A map names planning, review and body. `opencode-go` is rejected: OpenCode Go is a host subscription, and this plugin registers no adapter.
+   * A map names settings, planning, body, review and continuity. Omitted roles inherit.
+   * `opencode-go` is rejected: OpenCode Go is a host subscription, and this plugin registers no adapter.
    */
-  writingModel: string | { planning?: 'inherit' | { provider: string; model: string }; review?: 'inherit' | { provider: string; model: string }; body?: 'inherit' | { provider: string; model: string } }
+  writingModel: string | {
+    settings?: 'inherit' | { provider: string; model: string }
+    planning?: 'inherit' | { provider: string; model: string }
+    review?: 'inherit' | { provider: string; model: string }
+    body?: 'inherit' | { provider: string; model: string }
+    continuity?: 'inherit' | { provider: string; model: string }
+  }
   /** When false, research planning and research children do not run. Default false. Official settings retrieval is independent of this switch. */
   researchEnabled: boolean
   /** Skip research planning and research children when remaining native web-call slots are below this floor. Default 1. Settings official retrieval still runs. */
   researchBudgetFloor: number
   /**
-   * Reasoning effort for stage children: one value for every stage, or a map that names planning, review and body.
+   * Reasoning effort for stage children: one non-blank value for every stage, or a map of settings, planning, body, review and continuity.
+   * `inherit` follows the parent session and, on review, cancels the default low effort.
    * Omitted, a review runs at low effort and every other stage inherits the parent Agent's effort.
    */
   stageReasoningEffort?: StageReasoningEffort
 }
 
-export const Config: z<Config> = z.object({
+/** A host effort id. Blank and whitespace-only text are not selectable. */
+const effortId = z.string().pattern(/\S/)
+
+const configSchema = z.object({
   stageProvider: z.string().default('spawn'),
   maxDelegationDepth: z.number().default(2),
   maxStageRequests: z.number().default(96),
-  stageTimeoutMs: z.number().default(600_000),
+  stageTimeoutMs: z.number().default(600_000).volatile(),
   /**
    * Omit to keep the default: a review runs at low effort and every other stage inherits. A review child at the
    * parent's maximum effort can deliberate past its deadline while paging through its inputs.
+   * A non-blank string, including `inherit` and a host-declared effort id, is admitted. Blank text is not.
    */
   stageReasoningEffort: z.union([
-    z.union([z.const('low'), z.const('high'), z.const('max')]),
-    z.object({ planning: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false), review: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false), body: z.union([z.const('low'), z.const('high'), z.const('max')]).required(false) }),
-  ]).required(false) as unknown as z<StageReasoningEffort>,
+    effortId,
+    z.object({
+      settings: effortId.required(false), planning: effortId.required(false), body: effortId.required(false),
+      review: effortId.required(false), continuity: effortId.required(false),
+    }),
+  ]).required(false).volatile() as unknown as z<StageReasoningEffort>,
   /**
    * Replacements after the first attempt. The default 2 is the cap for settings, outlines, continuity, snapshots, reviews and research.
    * A manuscript body candidate receives one more round, so the default body cap is 3. Zero turns repair off for every class, including the body.
    */
-  maxRepairAttempts: z.number().default(2),
-  maxParallelStages: z.number().default(3),
+  maxRepairAttempts: z.number().default(2).volatile(),
+  maxParallelStages: z.number().default(3).volatile(),
   /**
    * How many comparison drafts a new settings batch captures. The default 1 keeps a single draft.
    * A resumed per-dimension run still generates this many candidates on each dimension's first pass.
@@ -147,30 +162,30 @@ export const Config: z<Config> = z.object({
    */
   settingsCandidateCount: z.number().default(1),
   maxRunAttempts: z.number().default(512),
-  minChapterWords: z.number().default(3000),
-  maxChapterWords: z.number().default(5000),
+  minChapterWords: z.number().default(3000).volatile(),
+  maxChapterWords: z.number().default(5000).volatile(),
   maxArtifactBytes: z.number().default(1_048_576),
   maxReadChars: z.number().default(4096),
-  previewDirectory: z.string().default('.dsh-story'),
+  previewDirectory: z.string().default('.dsh-story').volatile(),
   allowIncompleteSettings: z.boolean().default(false),
-  reuseSettingsSnapshot: z.boolean().default(true),
+  reuseSettingsSnapshot: z.boolean().default(true).volatile(),
   allowSettingsImport: z.boolean().default(false),
-  aiToneBlocking: z.boolean().default(true),
+  aiToneBlocking: z.boolean().default(true).volatile(),
   metricsBlocking: z.boolean().default(false),
-  plantLedger: z.boolean().default(true),
-  hookRotation: z.boolean().default(true),
-  openingIn50: z.boolean().default(true),
-  characterSheet: z.boolean().default(true),
+  plantLedger: z.boolean().default(true).volatile(),
+  hookRotation: z.boolean().default(true).volatile(),
+  openingIn50: z.boolean().default(true).volatile(),
+  characterSheet: z.boolean().default(true).volatile(),
   maxCharacters: z.number().default(12),
-  sceneCast: z.boolean().default(true),
+  sceneCast: z.boolean().default(true).volatile(),
   strictCast: z.boolean().default(false),
   castInjection: z.boolean().default(true),
   maxCastCardChars: z.number().default(1200),
-  characterReview: z.boolean().default(true),
-  bodyPatchFallback: z.boolean().default(false),
-  aiToneRepairFloor: z.union([z.const('hint'), z.const('notice'), z.const('heavy')]).default('heavy'),
-  writingModel: z.any().default('inherit'),
-  researchEnabled: z.boolean().default(false),
+  characterReview: z.boolean().default(true).volatile(),
+  bodyPatchFallback: z.boolean().default(false).volatile(),
+  aiToneRepairFloor: z.union([z.const('hint'), z.const('notice'), z.const('heavy')]).default('heavy').volatile(),
+  writingModel: z.any().default('inherit').volatile(),
+  researchEnabled: z.boolean().default(false).volatile(),
   researchBudgetFloor: z.number().default(1),
   maxResearchQuestions: z.number().default(12),
   maxResearchCalls: z.number().default(12),
@@ -178,6 +193,9 @@ export const Config: z<Config> = z.object({
   maxEvidenceChars: z.number().default(16_000),
   maxResearchLogEvents: z.number().default(2048),
 })
+
+/** Constructor output stays plain for existing callers. Host validation keeps volatile references so settings edits apply live. */
+export const Config: z<Config> = publishConfig(configSchema)
 
 export const name = 'dsh-story-weaver'
 export const inject = ['storageDomain', 'tools', 'fs', 'llm', 'subagents', 'sessions', 'sessionPersistence', 'sessionProjections']
@@ -189,54 +207,54 @@ export const inject = ['storageDomain', 'tools', 'fs', 'llm', 'subagents', 'sess
  * @returns After the durable service is opened and all tools are registered.
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
-  const directory = config.previewDirectory
-  // oxlint-disable-next-line no-control-regex -- Configured filesystem directories cannot contain NUL or control characters.
-  if (/[\\:\u0000-\u001f\u007f]/.test(directory)
-    || directory.split('/').some(segment => segment.length === 0 || segment === '.' || segment === '..' || segment.trim() !== segment)) {
-    throw new Error('previewDirectory must be a normalized relative directory with nonempty path segments')
-  }
-  const settingsCandidateCount = config.settingsCandidateCount ?? 1
-  for (const [name, value] of Object.entries({ maxDelegationDepth: config.maxDelegationDepth, maxStageRequests: config.maxStageRequests,
-    stageTimeoutMs: config.stageTimeoutMs, maxParallelStages: config.maxParallelStages, maxRunAttempts: config.maxRunAttempts,
+  const initial = readConfig(config)
+  if (unsafePreviewDirectory(initial.previewDirectory)) throw new Error('previewDirectory must be a normalized relative directory with nonempty path segments')
+  const settingsCandidateCount = initial.settingsCandidateCount ?? 1
+  for (const [name, value] of Object.entries({ maxDelegationDepth: initial.maxDelegationDepth, maxStageRequests: initial.maxStageRequests,
+    stageTimeoutMs: initial.stageTimeoutMs, maxParallelStages: initial.maxParallelStages, maxRunAttempts: initial.maxRunAttempts,
     settingsCandidateCount })) {
     if (!Number.isSafeInteger(value) || value < 1) throw new Error(`${name} must be a finite positive integer`)
   }
-  if (!Number.isSafeInteger(config.maxRepairAttempts) || config.maxRepairAttempts < 0) throw new Error('maxRepairAttempts must be a finite nonnegative integer')
-  if (config.stageTimeoutMs > 2_147_483_647) throw new Error('stageTimeoutMs exceeds the supported timer range')
-  if (typeof config.aiToneBlocking !== 'boolean') throw new Error('aiToneBlocking must be a boolean')
-  if (typeof config.metricsBlocking !== 'boolean') throw new Error('metricsBlocking must be a boolean')
-  if (typeof config.plantLedger !== 'boolean') throw new Error('plantLedger must be a boolean')
-  if (typeof config.hookRotation !== 'boolean') throw new Error('hookRotation must be a boolean')
-  if (typeof config.openingIn50 !== 'boolean') throw new Error('openingIn50 must be a boolean')
-  if (typeof config.characterSheet !== 'boolean') throw new Error('characterSheet must be a boolean')
-  if (!Number.isSafeInteger(config.maxCharacters) || config.maxCharacters < 1) throw new Error('maxCharacters must be a finite positive integer')
-  if (typeof config.sceneCast !== 'boolean') throw new Error('sceneCast must be a boolean')
-  if (typeof config.strictCast !== 'boolean') throw new Error('strictCast must be a boolean')
-  if (typeof config.castInjection !== 'boolean') throw new Error('castInjection must be a boolean')
-  if (!Number.isSafeInteger(config.maxCastCardChars) || config.maxCastCardChars < 1) throw new Error('maxCastCardChars must be a finite positive integer')
-  if (typeof config.characterReview !== 'boolean') throw new Error('characterReview must be a boolean')
-  if (typeof config.bodyPatchFallback !== 'boolean') throw new Error('bodyPatchFallback must be a boolean')
-  if (!AI_TONE_REPAIR_FLOORS.includes(config.aiToneRepairFloor)) throw new Error('aiToneRepairFloor must be hint, notice, or heavy')
-  if (typeof config.reuseSettingsSnapshot !== 'boolean') throw new Error('reuseSettingsSnapshot must be a boolean')
-  if (config.stageProvider.trim().length === 0) throw new Error('stageProvider must name a configured native in-process spawn provider')
-  const writingModel = normalizeWritingModel(config.writingModel)
-  if (!Number.isSafeInteger(config.researchBudgetFloor) || config.researchBudgetFloor < 0) throw new Error('researchBudgetFloor must be a finite nonnegative integer')
-  if (typeof config.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
+  if (!Number.isSafeInteger(initial.maxRepairAttempts) || initial.maxRepairAttempts < 0) throw new Error('maxRepairAttempts must be a finite nonnegative integer')
+  if (initial.stageTimeoutMs > 2_147_483_647) throw new Error('stageTimeoutMs exceeds the supported timer range')
+  if (typeof initial.aiToneBlocking !== 'boolean') throw new Error('aiToneBlocking must be a boolean')
+  if (typeof initial.metricsBlocking !== 'boolean') throw new Error('metricsBlocking must be a boolean')
+  if (typeof initial.plantLedger !== 'boolean') throw new Error('plantLedger must be a boolean')
+  if (typeof initial.hookRotation !== 'boolean') throw new Error('hookRotation must be a boolean')
+  if (typeof initial.openingIn50 !== 'boolean') throw new Error('openingIn50 must be a boolean')
+  if (typeof initial.characterSheet !== 'boolean') throw new Error('characterSheet must be a boolean')
+  if (!Number.isSafeInteger(initial.maxCharacters) || initial.maxCharacters < 1) throw new Error('maxCharacters must be a finite positive integer')
+  if (typeof initial.sceneCast !== 'boolean') throw new Error('sceneCast must be a boolean')
+  if (typeof initial.strictCast !== 'boolean') throw new Error('strictCast must be a boolean')
+  if (typeof initial.castInjection !== 'boolean') throw new Error('castInjection must be a boolean')
+  if (!Number.isSafeInteger(initial.maxCastCardChars) || initial.maxCastCardChars < 1) throw new Error('maxCastCardChars must be a finite positive integer')
+  if (typeof initial.characterReview !== 'boolean') throw new Error('characterReview must be a boolean')
+  if (typeof initial.bodyPatchFallback !== 'boolean') throw new Error('bodyPatchFallback must be a boolean')
+  if (!AI_TONE_REPAIR_FLOORS.includes(initial.aiToneRepairFloor)) throw new Error('aiToneRepairFloor must be hint, notice, or heavy')
+  if (typeof initial.reuseSettingsSnapshot !== 'boolean') throw new Error('reuseSettingsSnapshot must be a boolean')
+  if (initial.stageProvider.trim().length === 0) throw new Error('stageProvider must name a configured native in-process spawn provider')
+  assertStageReasoningEffort(initial.stageReasoningEffort)
+  normalizeWritingModel(initial.writingModel)
+  if (!Number.isSafeInteger(initial.researchBudgetFloor) || initial.researchBudgetFloor < 0) throw new Error('researchBudgetFloor must be a finite nonnegative integer')
+  if (typeof initial.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
-  const executionLimits: RunExecutionLimits = { stageProvider: config.stageProvider, maxDelegationDepth: config.maxDelegationDepth,
-    ...(config.stageReasoningEffort === undefined ? {} : { stageReasoningEffort: config.stageReasoningEffort }),
-    maxStageRequests: config.maxStageRequests, stageTimeoutMs: config.stageTimeoutMs, maxRepairAttempts: config.maxRepairAttempts,
-    maxParallelStages: config.maxParallelStages, settingsCandidateCount,
-    minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
-    aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor, writingModel, researchEnabled: config.researchEnabled, researchBudgetFloor: config.researchBudgetFloor }
-  const researchLimits: ResearchLimits = {
-    maxResearchQuestions: config.maxResearchQuestions,
-    maxResearchCalls: config.maxResearchCalls,
-    maxResearchSources: config.maxResearchSources,
-    maxEvidenceChars: config.maxEvidenceChars,
-    maxResearchLogEvents: config.maxResearchLogEvents,
+  registerSettingsPresentation(ctx)
+  const executionLimits = liveExecutionLimits(config)
+  const manuscriptLimits = liveView(() => ({ minChapterWords: executionLimits.minChapterWords, maxChapterWords: executionLimits.maxChapterWords }))
+  let previewDirectory = initial.previewDirectory
+  const previewDirectoryOf = () => {
+    const next = readConfig(config).previewDirectory
+    if (!unsafePreviewDirectory(next)) previewDirectory = next
+    return previewDirectory
   }
-  const service = await openWritingService(ctx.storageDomain, { maxArtifactBytes: config.maxArtifactBytes, maxReadChars: config.maxReadChars }, researchLimits, { minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords })
+  const researchLimits: ResearchLimits = {
+    maxResearchQuestions: initial.maxResearchQuestions,
+    maxResearchCalls: initial.maxResearchCalls,
+    maxResearchSources: initial.maxResearchSources,
+    maxEvidenceChars: initial.maxEvidenceChars,
+    maxResearchLogEvents: initial.maxResearchLogEvents,
+  }
+  const service = await openWritingService(ctx.storageDomain, { maxArtifactBytes: initial.maxArtifactBytes, maxReadChars: initial.maxReadChars }, researchLimits, manuscriptLimits)
   const logger = ctx.logger('dsh-story')
   const stopQuoteLog = onQuoteRepair(repair => logger.info('evidence quote %s: %s', repair.kind, JSON.stringify({
     declared: repair.declared.artifactId, admitted: repair.admitted.map(item => item.artifactId), distance: repair.distance,
@@ -256,12 +274,157 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     catch (cause) { failures.push(cause) }
     if (failures.length > 0) throw new AggregateError(failures, 'Writing plugin shutdown could not complete')
   })
-  runs = await openRunStore(ctx.storageDomain, { maxAttempts: config.maxRunAttempts, maxOutputBytes: config.maxArtifactBytes })
+  runs = await openRunStore(ctx.storageDomain, { maxAttempts: initial.maxRunAttempts, maxOutputBytes: initial.maxArtifactBytes })
   deliveryProjection = await registerStageDeliveryProjection(ctx)
-  runner = new WritingRunner(ctx, service, runs, executionLimits, new StageDeliveries(ctx, service, runs, config.previewDirectory), { logger, allowIncompleteSettings: config.allowIncompleteSettings, reuseSettingsSnapshot: config.reuseSettingsSnapshot, bodyPatchFallback: config.bodyPatchFallback, plantLedger: config.plantLedger, hookRotation: config.hookRotation, openingIn50: config.openingIn50, characterSheet: config.characterSheet, maxCharacters: config.maxCharacters, sceneCast: config.sceneCast, strictCast: config.strictCast, castInjection: config.castInjection, maxCastCardChars: config.maxCastCardChars, characterReview: config.characterReview })
+  const optionsOf = () => readConfig(config)
+  runner = new WritingRunner(ctx, service, runs, executionLimits, new StageDeliveries(ctx, service, runs, previewDirectoryOf), {
+    logger,
+    get allowIncompleteSettings() { return optionsOf().allowIncompleteSettings },
+    get reuseSettingsSnapshot() { return optionsOf().reuseSettingsSnapshot },
+    get bodyPatchFallback() { return optionsOf().bodyPatchFallback },
+    get plantLedger() { return optionsOf().plantLedger },
+    get hookRotation() { return optionsOf().hookRotation },
+    get openingIn50() { return optionsOf().openingIn50 },
+    get characterSheet() { return optionsOf().characterSheet },
+    get maxCharacters() { return optionsOf().maxCharacters },
+    get sceneCast() { return optionsOf().sceneCast },
+    get strictCast() { return optionsOf().strictCast },
+    get castInjection() { return optionsOf().castInjection },
+    get maxCastCardChars() { return optionsOf().maxCastCardChars },
+    get characterReview() { return optionsOf().characterReview },
+  })
   ctx.provide('story', service)
   ctx.provide('storyRunner', runner)
-  registerWritingTools(ctx, service, config.previewDirectory)
+  registerWritingTools(ctx, service, previewDirectoryOf)
   registerResearchTools(ctx, service)
-  registerRunTools(ctx, service, runner, { allowSettingsImport: config.allowSettingsImport })
+  registerRunTools(ctx, service, runner, { allowSettingsImport: initial.allowSettingsImport })
+}
+
+/** Shared with the writing service so a live bounds proxy is stored instead of copied. */
+const liveConfig = Symbol.for('dsh-story.live-config')
+const volatileWrite = Symbol.for('cosmokit.volatile.write')
+
+function readLive<T>(value: T): T {
+  if (typeof value === 'object' && value !== null && volatileWrite in value) {
+    const read = (value as { get?: () => T }).get
+    if (typeof read === 'function') return readLive(read())
+  }
+  return value
+}
+
+function readConfig(config: Config): Config {
+  const value: Record<string, unknown> = {}
+  for (const key of Object.keys(config)) value[key] = readLive(config[key as keyof Config])
+  return value as unknown as Config
+}
+
+function assertStageReasoningEffort(value: StageReasoningEffort | undefined): void {
+  if (value === undefined) return
+  if (typeof value === 'string') {
+    if (value.trim().length === 0) throw new Error('stageReasoningEffort must be a non-blank string')
+    return
+  }
+  for (const [role, effort] of Object.entries(value)) {
+    if (typeof effort !== 'string' || effort.trim().length === 0) throw new Error(`stageReasoningEffort.${role} must be a non-blank string`)
+  }
+}
+
+function executionLimitsOf(config: Config): RunExecutionLimits {
+  const effort = config.stageReasoningEffort
+  assertStageReasoningEffort(effort)
+  return {
+    stageProvider: config.stageProvider, maxDelegationDepth: config.maxDelegationDepth,
+    ...(effort === undefined ? {} : { stageReasoningEffort: effort }),
+    maxStageRequests: config.maxStageRequests, stageTimeoutMs: config.stageTimeoutMs, maxRepairAttempts: config.maxRepairAttempts,
+    maxParallelStages: config.maxParallelStages, settingsCandidateCount: config.settingsCandidateCount ?? 1,
+    minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
+    aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor,
+    writingModel: normalizeWritingModel(config.writingModel), researchEnabled: config.researchEnabled, researchBudgetFloor: config.researchBudgetFloor,
+  }
+}
+
+function liveExecutionLimits(config: Config): RunExecutionLimits {
+  let last = executionLimitsOf(readConfig(config))
+  return liveView(() => {
+    try {
+      const next = executionLimitsOf(readConfig(config))
+      if (next.minChapterWords > next.maxChapterWords) return last
+      last = next
+      return next
+    } catch {
+      return last
+    }
+  })
+}
+
+function liveView<T extends object>(read: () => T): T {
+  return new Proxy({ [liveConfig]: true } as T, {
+    get(_target, prop) {
+      if (prop === liveConfig) return true
+      return read()[prop as keyof T]
+    },
+    has(_target, prop) {
+      if (prop === liveConfig) return true
+      return Object.hasOwn(read(), prop)
+    },
+    ownKeys() { return Reflect.ownKeys(read()) },
+    getOwnPropertyDescriptor(_target, prop) {
+      if (prop === liveConfig) return { configurable: true, enumerable: false, writable: false, value: true }
+      const current = read()
+      if (!Object.hasOwn(current, prop)) return undefined
+      return { configurable: true, enumerable: true, writable: false, value: current[prop as keyof T] }
+    },
+  })
+}
+
+/**
+ * Tell a present Settings service not to auto-build a page for this plugin.
+ * Settings is not a required inject: a host without dsh-settings, and the standalone tests, keep running.
+ * A late-loading service is picked up by an optional child. The policy is attached to this plugin fiber.
+ */
+function registerSettingsPresentation(ctx: Context): void {
+  const settingsService = ctx.get('settings') as { configure?: (presentation: { auto?: boolean }, owner?: typeof ctx.fiber) => () => void } | undefined
+  if (settingsService?.configure !== undefined) {
+    ctx.effect(() => settingsService.configure?.({ auto: false }, ctx.fiber) ?? (() => {}))
+    return
+  }
+  ctx.inject(['settings'], child => {
+    child.effect(() => {
+      const service = child.get('settings') as { configure?: (presentation: { auto?: boolean }, owner?: typeof ctx.fiber) => () => void } | undefined
+      return service?.configure?.({ auto: false }, ctx.fiber) ?? (() => {})
+    })
+  })
+}
+
+function publishConfig(schema: z): z<Config> {
+  return new Proxy(schema, {
+    construct(target, args) { return unwrapConfig(Reflect.construct(target, args)) as object },
+    apply(target, thisArg, args) { return unwrapConfig(Reflect.apply(target, thisArg, args)) },
+    get(target, prop, receiver) {
+      if (prop === '~standard') {
+        const standard = Reflect.get(target, prop, receiver) as { validate: (data: unknown) => unknown }
+        return { ...standard, validate: (data: unknown) => standard.validate(data) }
+      }
+      const value: unknown = Reflect.get(target, prop, receiver)
+      return typeof value === 'function' ? value.bind(target) : value
+    },
+  }) as z<Config>
+}
+
+function unwrapConfig(value: unknown): unknown {
+  if (typeof value === 'object' && value !== null && volatileWrite in value) {
+    const read = (value as { get?: () => unknown }).get
+    if (typeof read === 'function') return unwrapConfig(read())
+  }
+  if (Array.isArray(value)) return value.map(item => unwrapConfig(item))
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, unwrapConfig(child)]))
+  }
+  return value
+}
+
+function unsafePreviewDirectory(directory: string): boolean {
+  // oxlint-disable-next-line no-control-regex -- Configured filesystem directories cannot contain NUL or control characters.
+  return /[\\:\u0000-\u001f\u007f]/.test(directory)
+    || directory.split('/').some(segment => segment.length === 0 || segment === '.' || segment === '..' || segment.trim() !== segment)
 }

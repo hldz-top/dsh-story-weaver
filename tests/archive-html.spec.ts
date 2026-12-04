@@ -1,0 +1,128 @@
+/** The archive page is offline, escaped, and still readable when a stage is missing. */
+import { expect, it } from 'vitest'
+import { archiveFilename, renderNovelArchiveHtml } from '../src/archive-html.ts'
+import { assembleNovelArchive } from '../src/archive-model.ts'
+
+it('cleans a download name and falls back when the title cannot be a filename', () => {
+  expect(archiveFilename('青囊赘婿')).toBe('青囊赘婿-生成档案.html')
+  expect(archiveFilename('a/b:c*?.html')).toBe('abc.html-生成档案.html')
+  expect(archiveFilename('   ')).toBe('novel-archive.html')
+  expect(archiveFilename('../etc')).toBe('etc-生成档案.html')
+})
+
+it('escapes markup and script breakouts, and still renders an empty novel', () => {
+  const hostile = assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '</script><script>alert(1)</script>',
+    briefText: '<img src=x onerror=alert(1)>',
+    settings: [{ code: 'a1', markdown: '**安全**\n\n<script>alert(1)</script>', facts: [{ id: 'f', statement: `a<b>'"` }] }],
+    relationships: { nodes: [{ id: 'a"b', name: '陆知微', role: '主角', state: '</script>', hero: true }, { id: 'c', name: '沈砚舟', role: '赘婿', state: '隐忍' }], edges: [{ a: 'a"b', b: 'c', type: '试探', state: '互相观察' }] },
+  })
+  const html = renderNovelArchiveHtml(hostile)
+  expect(html).not.toContain('<script>alert')
+  expect(html).not.toMatch(/<img\b/u)
+  expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  expect(html).not.toContain('fonts.googleapis.com')
+  expect(html).toContain('<style>')
+  expect(html).toContain('<svg')
+  expect(html).toContain('data-palette="qing"')
+  expect(html).toContain('data-palette="slate"')
+  expect(html).toContain('沉浸阅读')
+  expect(html).toContain('id="search"')
+  expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+  expect(html).toContain('\\u003c/script\\u003e')
+  expect(html.split('<script').length).toBeGreaterThan(2)
+})
+
+it('draws chapter prose, an obligation filter and a word chart from a partial outline', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '雾港',
+    bookOutline: { revision: 1, chapters: [{ chapterNumber: 1, title: '夜航', purpose: '发现日志', obligations: [{ id: 'log', description: '找到日志' }] }] },
+    chapterOutlines: [{ chapterNumber: 1, title: '夜航', purpose: '发现日志', hook: '灯还亮着', scenes: [{ id: 's1', purpose: '登船', action: '推门' }] }],
+    chapters: [{ chapterNumber: 1, title: '夜航', wordCount: 3200, minChapterWords: 3000, maxChapterWords: 5000, timeline: ['入夜'], plants: [{ id: 'p', text: '旧伤', kind: 'plant' }], scenes: [{ id: 's1', paragraphs: ['林澜推开舱门。', '【甲板】', '雾还没有散。'] }], repairCount: 1 }],
+  }))
+  expect(html).toContain('data-filter="open"')
+  expect(html).toContain('对照本章章纲')
+  expect(html).toContain('曾返修 1 次')
+  expect(html).toContain('class="chart"')
+  expect(html).toContain('林澜推开舱门。')
+  expect(html).toContain('.reader-prose .prose{font-size:inherit;line-height:inherit')
+  expect(html).toContain('color-scheme:dark')
+  expect(html).toContain('aria-expanded')
+  expect(html).toContain('跳转到完整章纲卡片')
+  expect(html).not.toContain('card.scrollIntoView')
+  expect(html).toContain("closest('svg,script,style,mark,input,button,textarea,select')")
+  expect(html).toContain('搜索设定、伏笔、章纲')
+})
+
+it('bows a non-hero chord away from the center card and keeps radial edges straight', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '青囊赘婿',
+    relationships: {
+      nodes: [
+        { id: 'shen', name: '沈砚舟', role: '主角', state: '隐忍', hero: true },
+        { id: 'lu', name: '陆知微', role: '妻子', state: '试探' },
+        { id: 'zhou', name: '周妈', role: '老佣', state: '松口' },
+      ],
+      edges: [
+        { a: 'shen', b: 'lu', type: '名义夫妻', state: '试探' },
+        { a: 'lu', b: 'zhou', type: '主仆', state: '忠诚' },
+      ],
+    },
+  }))
+  expect(html).toContain('<path class="edge"')
+  expect(html).toContain(' Q ')
+  expect(html).toContain('<line class="edge"')
+  expect(html).toContain('.rel.dim .person:not(.on) .nname')
+  expect(html).not.toContain('.rel.dim .person:not(.on){opacity')
+})
+
+it('keeps the inline archive script syntactically valid', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
+  const withoutJson = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/u, '')
+  const script = /<script>([\s\S]*?)<\/script>/u.exec(withoutJson)?.[1] ?? ''
+  expect(script.length).toBeGreaterThan(100)
+  expect(() => new Function(script)).not.toThrow()
+})
+
+it('keeps relationship labels off the person cards and away from each other', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '青囊赘婿',
+    relationships: {
+      nodes: [
+        { id: 'shen', name: '沈砚舟', role: '主角', state: '隐忍', hero: true },
+        { id: 'lu', name: '陆知微', role: '名义妻子', state: '试探' },
+        { id: 'shan', name: '陆景山', role: '岳父', state: '认出针法' },
+        { id: 'zhou', name: '周妈', role: '老佣', state: '松口' },
+        { id: 'ying', name: '影主', role: '幕后', state: '未露面' },
+        { id: 'yuan', name: '陆知远', role: '长兄', state: '围堵' },
+      ],
+      edges: [
+        { a: 'shen', b: 'lu', type: '名义夫妻', state: '试探' },
+        { a: 'shan', b: 'lu', type: '父女', state: '施压' },
+        { a: 'shan', b: 'shen', type: '翁婿', state: '暗查' },
+        { a: 'zhou', b: 'lu', type: '主仆', state: '忠诚' },
+        { a: 'zhou', b: 'shen', type: '信息源', state: '松口' },
+        { a: 'ying', b: 'shan', type: '操纵', state: '白手套' },
+        { a: 'yuan', b: 'lu', type: '兄妹', state: '围堵' },
+      ],
+    },
+  }))
+  const labels = [...html.matchAll(/<text class="elabel"[^>]* x="(-?\d+)" y="(-?\d+)"/gu)].map(match => ({ x: Number(match[1]), y: Number(match[2]) }))
+  const boxes = [...html.matchAll(/<rect class="nbox[^"]*" x="(-?\d+)" y="(-?\d+)" width="148" height="60"/gu)].map(match => ({ x: Number(match[1]), y: Number(match[2]) }))
+  expect(labels.length).toBe(7)
+  expect(boxes.length).toBe(6)
+  for (const label of labels) {
+    expect(boxes.some(box => label.x >= box.x && label.x <= box.x + 148 && label.y >= box.y && label.y <= box.y + 60)).toBe(false)
+  }
+  for (let left = 0; left < labels.length; left += 1) {
+    for (let right = left + 1; right < labels.length; right += 1) {
+      const dx = Math.abs((labels[left]?.x ?? 0) - (labels[right]?.x ?? 0))
+      const dy = Math.abs((labels[left]?.y ?? 0) - (labels[right]?.y ?? 0))
+      expect(dx < 44 && dy < 20).toBe(false)
+    }
+  }
+})

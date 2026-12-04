@@ -9,7 +9,9 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
-import { parseArtifactId, type Actor, type Artifact, type ArtifactId, type NovelId } from './contracts.ts'
+import { parseArtifactId, parseNovelId, type Actor, type Artifact, type ArtifactId, type NovelId } from './contracts.ts'
+import { buildNovelArchiveModel } from './archive-model.ts'
+import { archiveFilename, renderNovelArchiveHtml } from './archive-html.ts'
 import { parseAttemptId, parseRunId, type RunId, type RunStore } from './run-store.ts'
 import type { WritingService } from './service.ts'
 import { projectDocument, projectPublishedArtifact } from './projection.ts'
@@ -21,7 +23,11 @@ interface DeliveryIdentity { readonly callId: string; readonly runId: string; re
 const projectionKey = 'story-stage-deliveries'
 const projectionSchema = z.custom<StoryStageDeliveries>(value => parseStoryStageDeliveries(value) !== undefined, 'Invalid writing-stage delivery projection')
 
-function sourceId(source: StoryStageDeliverySource): string { return source.kind === 'artifact' ? source.artifactId : source.attemptId }
+function sourceId(source: StoryStageDeliverySource): string {
+  if (source.kind === 'artifact') return source.artifactId
+  if (source.kind === 'rejected-output') return source.attemptId
+  return source.novelId
+}
 function sameSource(left: StoryStageDeliverySource, right: StoryStageDeliverySource): boolean { return left.kind === right.kind && sourceId(left) === sourceId(right) }
 function invocationId(identity: DeliveryIdentity): ToolCallId {
   return brandString<ToolCallId>(['dsh-story-present', 'v1', identity.callId, identity.runId, identity.source.kind, sourceId(identity.source), randomUUID()].map(encodeURIComponent).join('/'))
@@ -37,6 +43,7 @@ function readIdentity(callId: string): DeliveryIdentity | undefined {
     let source: StoryStageDeliverySource
     if (parts[4] === 'artifact') source = { kind: 'artifact', artifactId: parseArtifactId(id) }
     else if (parts[4] === 'rejected-output') source = { kind: 'rejected-output', attemptId: parseAttemptId(id) }
+    else if (parts[4] === 'archive') source = { kind: 'archive', novelId: parseNovelId(id) }
     else return undefined
     return { callId: owner, runId, source }
   } catch (error) {
@@ -92,10 +99,10 @@ function artifactDescription(service: WritingService, actor: Actor, artifact: Ar
     case 'research-plan': label = 'Research plan'; break
     case 'research-evidence': label = 'Research evidence'; break
     case 'settings-dimension': label = `Settings dimension ${StageOutputSchemas.settings.parse(JSON.parse(artifact.text)).dimensionCode}`; break
-    case 'settings': label = 'Settings collection'; break
-    case 'book-outline': label = 'Book outline'; break
-    case 'chapter-outline': label = `Chapter ${StageOutputSchemas['chapter-outline'].parse(JSON.parse(artifact.text)).chapterNumber} outline`; break
-    case 'body': label = `Chapter ${StageOutputSchemas.body.parse(JSON.parse(artifact.text)).chapterNumber} body`; break
+    case 'settings': label = '【设定】设定集'; break
+    case 'book-outline': label = '【全书大纲】全书大纲'; break
+    case 'chapter-outline': label = `【章纲】第 ${StageOutputSchemas['chapter-outline'].parse(JSON.parse(artifact.text)).chapterNumber} 章章纲`; break
+    case 'body': label = `【正文】第 ${StageOutputSchemas.body.parse(JSON.parse(artifact.text)).chapterNumber} 章正文`; break
     case 'continuity': label = `Chapter ${StageOutputSchemas.continuity.parse(JSON.parse(artifact.text)).chapterNumber} continuity`; break
     case 'continuity-snapshot': label = `Chapter ${StageOutputSchemas['continuity-snapshot'].parse(JSON.parse(artifact.text)).chapterNumber} continuity snapshot`; break
     case 'review': {
@@ -114,7 +121,15 @@ function artifactDescription(service: WritingService, actor: Actor, artifact: Ar
 export class StageDeliveries {
   private readonly pending = new Map<string, Promise<void>>()
   /** @param ctx - Existing native tools, Session store, projection and filesystem services. @param service - Artifact authority. @param runs - Run and raw-output authority. @param directory - Validated relative preview directory. */
-  constructor(private readonly ctx: Context, private readonly service: WritingService, private readonly runs: RunStore, private readonly directory: string) {}
+  constructor(private readonly ctx: Context, private readonly service: WritingService, private readonly runs: RunStore, directory: string | (() => string)) {
+    this.directorySource = directory
+  }
+
+  private readonly directorySource: string | (() => string)
+  /** Relative preview directory. A function follows a live settings value; a string is the startup snapshot. */
+  private get directory(): string {
+    return typeof this.directorySource === 'function' ? this.directorySource() : this.directorySource
+  }
 
   /**
    * Write one direct-generation prompt or raw output into the current Session workspace.
@@ -130,6 +145,34 @@ export class StageDeliveries {
     return projectDocument(this.ctx, exec, actor, `${this.directory}/generation-audit/${runId}/${attemptId}/${role}.txt`, text)
   }
 
+  /**
+   * Rebuild the living HTML archive and present it once per call.
+   * Later publishes overwrite the same file. A repeated path and description does not add another card.
+   * @param exec - Actual owning Story tool execution.
+   * @param runId - Durable writing run.
+   * @param novelId - Run-owned novel.
+   * @param options - Display label and clock. They do not change stored artifacts.
+   * @returns After the file is current and the native delivery, if still needed, is durable.
+   */
+  async publishArchive(exec: ToolExecution, runId: RunId, novelId: NovelId, options: { readonly modelLabel?: string; readonly updatedAt?: string } = {}): Promise<void> {
+    const identity: DeliveryIdentity = { callId: exec.callId, runId, source: { kind: 'archive', novelId } }
+    return this.sequence(exec, identity, async () => {
+      exec.signal.throwIfAborted()
+      const actor = await writingActor(this.ctx, exec)
+      if (this.runs.get(actor, runId).novelId !== novelId) throw new Error('Archive novel does not belong to the writing run')
+      const novel = this.service.getNovel(actor, novelId)
+      const model = buildNovelArchiveModel(this.service, actor, novelId, {
+        runId,
+        ...(options.modelLabel === undefined ? {} : { modelLabel: options.modelLabel }),
+        ...(options.updatedAt === undefined ? {} : { updatedAt: options.updatedAt }),
+      })
+      const html = renderNovelArchiveHtml(model)
+      const path = await projectDocument(this.ctx, exec, actor, `${this.directory}/${novelId}/${archiveFilename(novel.title)}`, html, { replaceExisting: true })
+      const description = `【网页档案】《${novel.title.replace(/[\r\n]/gu, ' ')}》生成档案（推荐打开阅读）`
+      await this.present(exec, identity, path, description)
+    })
+  }
+
   /** @param exec - Actual owning Story tool execution. @param runId - Durable writing run. @param novelId - Run-owned novel. @param artifactId - Exact published version. @returns After its full preview and native delivery are durable. */
   async publishArtifact(exec: ToolExecution, runId: RunId, novelId: NovelId, artifactId: ArtifactId): Promise<void> {
     const identity: DeliveryIdentity = { callId: exec.callId, runId, source: { kind: 'artifact', artifactId } }
@@ -141,6 +184,16 @@ export class StageDeliveries {
       const preview = await projectPublishedArtifact(this.ctx, exec, actor, novel, artifact, this.directory)
       await this.present(exec, identity, preview.path, artifactDescription(this.service, actor, artifact))
     })
+  }
+
+  /** Run archive refreshes in order. A later refresh must not collapse into an earlier, staler write. */
+  private async sequence(exec: ToolExecution, identity: DeliveryIdentity, publish: () => Promise<void>): Promise<void> {
+    exec.signal.throwIfAborted()
+    const key = JSON.stringify([exec.agent?.session.id, identity.callId, identity.runId, identity.source.kind, sourceId(identity.source), 'sequence'])
+    const previous = this.pending.get(key) ?? Promise.resolve()
+    const result = previous.then(() => publish(), () => publish())
+    this.pending.set(key, result)
+    try { await result } finally { if (this.pending.get(key) === result) this.pending.delete(key) }
   }
 
   private async once(exec: ToolExecution, identity: DeliveryIdentity, publish: () => Promise<void>): Promise<void> {

@@ -967,5 +967,12 @@ export async function openWritingService(facility: DomainFacility, limits: Writi
     || !Number.isSafeInteger(manuscriptLimits.maxChapterWords) || manuscriptLimits.maxChapterWords < manuscriptLimits.minChapterWords) {
     throw new WritingError('invalid-input', 'Manuscript chapter bounds must be positive safe integers with minimum no greater than maximum')
   }
-  return new WritingService(await facility.open(writingDomain), Object.freeze({ ...limits }), Object.freeze({ ...researchLimits }), Object.freeze({ ...manuscriptLimits }))
+  return new WritingService(await facility.open(writingDomain), Object.freeze({ ...limits }), Object.freeze({ ...researchLimits }), retainLive(manuscriptLimits))
+}
+
+/** A settings-backed bounds object is already a live view. Copying it would freeze the startup snapshot. */
+const liveConfig = Symbol.for('dsh-story.live-config')
+
+function retainLive<T extends object>(value: T): T {
+  return liveConfig in value ? value : Object.freeze({ ...value }) as T
 }

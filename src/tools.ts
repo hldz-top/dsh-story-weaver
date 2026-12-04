@@ -208,7 +208,8 @@ function readView(kind: string | undefined, prose: boolean, feedChapter: number 
   return { view: 'stored' }
 }
 
-export function registerWritingTools(ctx: Context, service: WritingService, previewDirectory: string): void {
+export function registerWritingTools(ctx: Context, service: WritingService, previewDirectory: string | (() => string)): void {
+  const directory = () => typeof previewDirectory === 'function' ? previewDirectory() : previewDirectory
   ctx.effect(() => ctx.tools.register(defineStoryTool({
     name: 'story_create_novel',
     description: 'Create a novel and save its initial creative brief. Reuse the same requestId only for the same request. Creation does not change the selected novel.',
@@ -360,7 +361,7 @@ export function registerWritingTools(ctx: Context, service: WritingService, prev
       const novel = service.getNovel(actor, novelId)
       const artifact = service.getArtifact(actor, { novelId, artifactId: parseToolArtifactId(args.artifactId) })
       const imported = artifact.kind === 'settings-dimension' && service.getSettings(actor, novelId).history.some(item => item.artifact.id === artifact.id && item.origin === 'import')
-      return projectPublishedArtifact(ctx, exec, actor, novel, artifact, previewDirectory, imported)
+      return projectPublishedArtifact(ctx, exec, actor, novel, artifact, directory(), imported)
     },
   })))
 }

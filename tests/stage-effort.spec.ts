@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_REVIEW_EFFORT, reasoningEffortFor, replacementEffort } from '../src/stage-effort.ts'
+import { DEFAULT_REVIEW_EFFORT, STAGE_REASONING_EFFORT_VALUES, reasoningEffortFor, replacementEffort } from '../src/stage-effort.ts'
 
 describe('stage reasoning effort', () => {
   it('keeps the parent effort for a stage class nobody configured', () => {
     expect(reasoningEffortFor(undefined, 'body')).toBeUndefined()
     expect(reasoningEffortFor(undefined, 'planning')).toBeUndefined()
+    expect(reasoningEffortFor(undefined, 'settings')).toBeUndefined()
+    expect(reasoningEffortFor(undefined, 'continuity')).toBeUndefined()
     expect(reasoningEffortFor(undefined, undefined)).toBeUndefined()
+    expect(STAGE_REASONING_EFFORT_VALUES).toEqual(['low', 'medium', 'high', 'max'])
   })
 
   it('runs a review at low effort unless the deployment says otherwise', () => {
@@ -23,6 +26,16 @@ describe('stage reasoning effort', () => {
     expect(reasoningEffortFor({ body: 'max' }, 'review')).toBe('low')
     expect(reasoningEffortFor({ review: 'high' }, 'review')).toBe('high')
     expect(reasoningEffortFor({ planning: 'high' }, 'body')).toBeUndefined()
+    expect(reasoningEffortFor({ settings: 'xhigh', continuity: 'minimal' }, 'settings')).toBe('xhigh')
+    expect(reasoningEffortFor({ settings: 'xhigh', continuity: 'minimal' }, 'continuity')).toBe('minimal')
+  })
+
+  it('lets a review explicitly inherit and cancel the default low effort', () => {
+    expect(reasoningEffortFor('inherit', 'review')).toBeUndefined()
+    expect(reasoningEffortFor({ review: 'inherit' }, 'review')).toBeUndefined()
+    expect(reasoningEffortFor({ review: 'inherit' }, 'body')).toBeUndefined()
+    expect(reasoningEffortFor({ review: 'inherit' }, undefined)).toBeUndefined()
+    expect(reasoningEffortFor('medium', 'review')).toBe('medium')
   })
 
   it('retries an expired review at low effort instead of repeating the spent budget', () => {

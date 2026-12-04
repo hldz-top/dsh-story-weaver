@@ -27,7 +27,8 @@ export interface StageExecutionConfig {
   /** Explicit host provider and model for this child. Omit to inherit the parent route. */
   readonly model?: { readonly provider: string; readonly model: string }
   /** Explicit reasoning effort for this child. Omit to inherit the parent Agent's effort. */
-  readonly reasoningEffort?: 'low' | 'high' | 'max'
+  /** Explicit reasoning effort for this child. Omit to inherit the parent Agent's effort. Any non-blank host effort id is forwarded. */
+  readonly reasoningEffort?: string
 }
 
 /** Validated native structured capture and the Session containing its evidence. */

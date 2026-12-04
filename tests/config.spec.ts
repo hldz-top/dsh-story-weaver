@@ -55,9 +55,15 @@ it('keeps the default preview directory relative to the Session workspace', () =
 it('accepts one stage reasoning effort for every stage or a map that overrides one class', () => {
   const withEffort = (stageReasoningEffort: unknown) => new Story.Config({ ...new Story.Config(), stageReasoningEffort } as never)
   expect(withEffort('low').stageReasoningEffort).toBe('low')
+  expect(withEffort('inherit').stageReasoningEffort).toBe('inherit')
+  expect(withEffort('minimal').stageReasoningEffort).toBe('minimal')
   expect(withEffort({ review: 'high' }).stageReasoningEffort).toEqual({ review: 'high' })
-  expect(withEffort({ planning: 'high', body: 'max' }).stageReasoningEffort).toEqual({ planning: 'high', body: 'max' })
-  expect(() => withEffort({ review: 'turbo' })).toThrow()
+  expect(withEffort({ review: 'inherit' }).stageReasoningEffort).toEqual({ review: 'inherit' })
+  expect(withEffort({ planning: 'high', body: 'max', settings: 'xhigh', continuity: 'medium' }).stageReasoningEffort).toEqual({
+    planning: 'high', body: 'max', settings: 'xhigh', continuity: 'medium',
+  })
+  expect(() => withEffort('   ')).toThrow()
+  expect(() => withEffort({ review: ' ' })).toThrow()
 })
 
 it.each(['.dsh-story', 'novels/versions', '小说/预览'])('loads the plugin with relative previewDirectory %j', async (previewDirectory) => {

@@ -108,6 +108,7 @@ export async function projectArtifact(
  * Materialize complete Markdown with the same Session filesystem safeguards.
  * A missing file is created. A file that already equals `markdown` is reused.
  * With `upgradeDerived`, a file that exactly equals a known earlier derived rendering is replaced by `markdown`.
+ * With `replaceExisting`, different bytes at the same path are overwritten in place instead of copied aside.
  * Any other existing bytes are left untouched and the current text is written to an independent path.
  * @param ctx - Existing filesystem and sandbox-policy owner.
  * @param exec - Calling Session and cancellation owner.
@@ -119,7 +120,7 @@ export async function projectArtifact(
  */
 export async function projectDocument(
   ctx: Context, exec: ToolExecution, actor: Actor, relativePath: string, markdown: string,
-  options: { readonly derivedPredecessors?: readonly string[]; readonly upgradeDerived?: boolean } = {},
+  options: { readonly derivedPredecessors?: readonly string[]; readonly upgradeDerived?: boolean; readonly replaceExisting?: boolean } = {},
 ): Promise<string> {
   const session = exec.agent?.session
   if (session === undefined) throw new Error('Preview requires a Session')
@@ -154,6 +155,16 @@ export async function projectDocument(
     if (read.bytes !== null && read.bytes.equals(current)) {
       ctx.emit('fs/observed', target, { kind: 'present', version: read.info.version }, exec)
       return target.displayPath
+    }
+    if (options.replaceExisting === true) {
+      try {
+        const outcome = await ctx.fs.writeText(target, markdown, { kind: 'replaceIfVersion', version: read.info.version }, exec.signal, policy)
+        ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+        return target.displayPath
+      } catch (error) {
+        if (error instanceof FsError && error.code === 'FS_STALE_VERSION') return place(path, sidecar, attempt + 1)
+        throw error
+      }
     }
     if (read.bytes !== null && sameBytes(read.bytes, predecessors)) {
       try {

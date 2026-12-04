@@ -29,7 +29,7 @@ const writingModelChoiceSchema = z.union([
   z.literal('inherit'),
   z.strictObject({ provider: z.string().min(1), model: z.string().min(1) }).refine(route => route.provider !== 'opencode-go' && route.model !== 'opencode-go', 'OpenCode Go is not a plugin model route'),
 ])
-const stageEffortValueSchema = z.union([z.literal('low'), z.literal('high'), z.literal('max')])
+const stageEffortValueSchema = z.string().refine(value => value.trim().length > 0, 'reasoning effort must be a non-blank string')
 const executionLimitsSchema = z.strictObject({
   maxRepairAttempts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), maxParallelStages: positive,
   // Comparison drafts on a new settings batch, and first-pass candidates on a resumed per-dimension run.
@@ -39,9 +39,13 @@ const executionLimitsSchema = z.strictObject({
   minChapterWords: positive, maxChapterWords: positive, stageProvider: z.string().min(1).refine(value => value.trim().length > 0),
   /**
    * Prompt version 16 and later may record the stage-child reasoning effort; older runs omit it and inherit.
-   * One value applies to every stage; a map names planning, review or body. An omitted review still runs at low effort.
+   * One non-blank value applies to every stage. A map names settings, planning, body, review or continuity.
+   * `inherit` in that map follows the parent session. An omitted review still runs at low effort.
    */
-  stageReasoningEffort: z.union([stageEffortValueSchema, z.strictObject({ planning: stageEffortValueSchema.exactOptional(), review: stageEffortValueSchema.exactOptional(), body: stageEffortValueSchema.exactOptional() })]).exactOptional(),
+  stageReasoningEffort: z.union([stageEffortValueSchema, z.strictObject({
+    settings: stageEffortValueSchema.exactOptional(), planning: stageEffortValueSchema.exactOptional(), body: stageEffortValueSchema.exactOptional(),
+    review: stageEffortValueSchema.exactOptional(), continuity: stageEffortValueSchema.exactOptional(),
+  })]).exactOptional(),
   // Prompt version 5 and later only: whether AI-tone findings in a body review block. Recorded on every such run (begin fills
   // the default, on); absent on runs created before version 5, which keep advisory AI tone whatever the current config says.
   aiToneBlocking: z.boolean().exactOptional(),
@@ -56,9 +60,13 @@ const executionLimitsSchema = z.strictObject({
    * (begin fills `heavy` when the caller passed none). Absent on earlier runs, which do not poison-repair.
    */
   aiToneRepairFloor: z.enum(AI_TONE_REPAIR_FLOORS).exactOptional(),
-  /** Per-stage route captured for the run. Absent on runs stored before stage routing; those keep the parent model. */
+  /**
+   * Per-stage route captured for the run. Absent on runs stored before stage routing; those keep the parent model.
+   * `settings` and `continuity` are optional so a historical three-key run still reads. New runs store all five.
+   */
   writingModel: z.strictObject({
     planning: writingModelChoiceSchema, review: writingModelChoiceSchema, body: writingModelChoiceSchema,
+    settings: writingModelChoiceSchema.exactOptional(), continuity: writingModelChoiceSchema.exactOptional(),
   }).exactOptional(),
   /** Absent on runs stored before the switch. Those runs researched. A present false skips research. */
   researchEnabled: z.boolean().exactOptional(),

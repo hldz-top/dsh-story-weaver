@@ -1,42 +1,65 @@
 /** Per-stage writing model route. `inherit` uses the parent Agent's provider and model. */
+import { isDeepStrictEqual } from 'node:util'
 import type { StagePromptKind } from './stage-prompts.ts'
 
-/** Stages that can name a route. Every other stage stays on the parent model. */
-export const writingModelRoles = ['planning', 'review', 'body'] as const
+/** Stages that can name a route. Research execution stays on the parent model. */
+export const writingModelRoles = ['settings', 'planning', 'body', 'review', 'continuity'] as const
 /** One configurable writing-model role. */
 export type WritingModelRole = typeof writingModelRoles[number]
 /** An explicit host provider and model. This plugin does not choose a channel on its own. */
 export interface WritingModelRoute { readonly provider: string; readonly model: string }
 /** `inherit` keeps the parent route. A route names both provider and model. */
 export type WritingModelChoice = 'inherit' | WritingModelRoute
-/** Planning, review and body each inherit unless a deployment names a route. */
+/** Settings, planning, body, review and continuity each inherit unless a deployment names a route. */
 export interface WritingModelMap {
+  readonly settings: WritingModelChoice
   readonly planning: WritingModelChoice
-  readonly review: WritingModelChoice
   readonly body: WritingModelChoice
+  readonly review: WritingModelChoice
+  readonly continuity: WritingModelChoice
 }
 
 /** Every role inherits the parent Agent. */
-export const inheritedWritingModel: WritingModelMap = { planning: 'inherit', review: 'inherit', body: 'inherit' }
+export const inheritedWritingModel: WritingModelMap = {
+  settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit',
+}
 
 const OPENCODE = 'writingModel opencode-go is not provided by this plugin. OpenCode Go is a host subscription. Set writingModel to inherit so writing stages use the parent model and subscription.'
 const INHERIT = 'writingModel must be inherit so writing stages use the configured parent model and subscription'
 
 /**
  * Admit a plugin `writingModel` value.
- * @param value - `'inherit'`, or a map of planning, review and body.
- * @returns A complete map. Omitted roles inherit.
+ * @param value - `'inherit'`, or a map of any subset of the five stage roles.
+ * @returns A complete map. Omitted roles inherit. A historical three-key map therefore gains `settings` and `continuity` as `inherit`.
  */
 export function normalizeWritingModel(value: unknown): WritingModelMap {
   if (value === undefined || value === 'inherit') return inheritedWritingModel
   if (value === 'opencode-go') throw new Error(OPENCODE)
   if (typeof value === 'string') throw new Error(INHERIT)
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('writingModel must be inherit or a per-stage map of planning, review and body')
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('writingModel must be inherit or a per-stage map of settings, planning, body, review and continuity')
   const record = value as Record<string, unknown>
   for (const key of Object.keys(record)) {
     if (!writingModelRoles.includes(key as WritingModelRole)) throw new Error(`writingModel has an unknown stage role: ${key}`)
   }
-  return { planning: choice(record.planning, 'planning'), review: choice(record.review, 'review'), body: choice(record.body, 'body') }
+  return {
+    settings: choice(record.settings, 'settings'),
+    planning: choice(record.planning, 'planning'),
+    body: choice(record.body, 'body'),
+    review: choice(record.review, 'review'),
+    continuity: choice(record.continuity, 'continuity'),
+  }
+}
+
+/**
+ * Whether two stored or configured maps name the same routes.
+ * Missing `settings` and `continuity` are `inherit`, so a historical three-key run matches a five-key
+ * deployment that did not add a route for those roles.
+ * @param left - A run's stored map, a partial map, or undefined.
+ * @param right - The other map.
+ * @returns True when every role resolves to the same choice.
+ */
+export function equalWritingModelMaps(left: Partial<WritingModelMap> | undefined, right: Partial<WritingModelMap> | undefined): boolean {
+  return isDeepStrictEqual(normalizeWritingModel(left), normalizeWritingModel(right))
 }
 
 /**
@@ -45,22 +68,24 @@ export function normalizeWritingModel(value: unknown): WritingModelMap {
  * @returns A map role, or `inherit` when the stage has no faster-or-stronger split.
  */
 export function stageWritingRole(kind: StagePromptKind | 'research-planning' | 'research' | 'citation-repair'): WritingModelRole | 'inherit' {
-  if (kind === 'review' || kind === 'citation-repair') return 'review'
-  if (kind === 'body') return 'body'
+  if (kind === 'settings') return 'settings'
   if (kind === 'book-outline' || kind === 'chapter-outline' || kind === 'continuity-snapshot' || kind === 'research-planning') return 'planning'
+  if (kind === 'body') return 'body'
+  if (kind === 'review' || kind === 'citation-repair') return 'review'
+  if (kind === 'continuity') return 'continuity'
   return 'inherit'
 }
 
 /**
- * Resolve one role against a map.
- * @param map - Normalized stage routes.
+ * Resolve one role against a map. A historical map that omits `settings` or `continuity` inherits those roles.
+ * @param map - Normalized or historical stage routes.
  * @param role - The stage's role, or `inherit` when the stage has none.
  * @returns The explicit route, or undefined when the child inherits the parent.
  */
-export function writingModelFor(map: WritingModelMap, role: WritingModelRole | 'inherit'): WritingModelRoute | undefined {
+export function writingModelFor(map: { readonly [Role in WritingModelRole]?: WritingModelChoice | undefined }, role: WritingModelRole | 'inherit'): WritingModelRoute | undefined {
   if (role === 'inherit') return undefined
   const selected = map[role]
-  return selected === 'inherit' ? undefined : selected
+  return selected === undefined || selected === 'inherit' ? undefined : selected
 }
 
 function choice(value: unknown, role: string): WritingModelChoice {

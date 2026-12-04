@@ -6,7 +6,7 @@ import { paragraphsOfStoredCandidate } from './candidate-paragraphs.ts'
 import { nativeStageOutputSchema, openChecklistNativeSchema } from './native-stage-schema.ts'
 import { reasoningEffortFor, replacementEffort } from './stage-effort.ts'
 import { checklistRepairDecision, isOpenChecklistCode, openChecklistItems, type OpenChecklistCode } from './open-dimension-checklist.ts'
-import { AiToneReviewBlockedError, aiTonePoisonRepairInstruction, aiToneRepairInstruction, ImportRefusedError, ImportReviewBlockedError, SettingsIncompleteError, WritingError, parseArtifactId, parseRequestId, type Actor, type ArtifactId, type ArtifactRef, type ImportItem } from './contracts.ts'
+import { AiToneReviewBlockedError, aiTonePoisonRepairInstruction, aiToneRepairInstruction, ImportRefusedError, ImportReviewBlockedError, SettingsIncompleteError, WritingError, parseRequestId, type Actor, type ArtifactId, type ArtifactRef, type ImportItem } from './contracts.ts'
 import type { WritingService } from './service.ts'
 import { RunLimitsError, RunStoreError, type AiToneBlockRecord, type AttemptFailureKind, type RunLimitMismatch, type RunStore, type BeginRunInput, type RunExecutionLimits, type RunServiceLimits, type RunId, type WritingRun, type WritingAttempt } from './run-store.ts'
 import { executeDirectStage, type DirectPlainProse, type DirectStageInput } from './direct-stage.ts'
@@ -44,7 +44,7 @@ import type { AppliedChapterView, GeneratedManuscriptTarget, ManuscriptCandidate
 import type { ImportSettingsRequest, SettingsCandidateView } from './settings.ts'
 import { writingActor } from './tools.ts'
 import type { StageDeliveries } from './stage-deliveries.ts'
-import { inheritedWritingModel, stageWritingRole, writingModelFor, type WritingModelRole } from './writing-model.ts'
+import { equalWritingModelMaps, inheritedWritingModel, stageWritingRole, writingModelFor, type WritingModelRole } from './writing-model.ts'
 
 /** Author-selected scope; deployment execution limits are captured by the runner. */
 export type StartWritingInput = Omit<BeginRunInput, 'executionLimits' | 'serviceLimits' | 'revision' | 'mode'> & { readonly mode: 'write' | 'update' }
@@ -503,10 +503,10 @@ export class WritingRunner {
     }
     // Absent on archives stored before stage routing. Do not coerce a missing value to the live default before comparing:
     // that would either refuse every such run or treat a missing researchEnabled as false and skip research.
-    if (run.executionLimits.writingModel !== undefined) {
-      const savedModel = JSON.stringify(run.executionLimits.writingModel ?? null)
-      const currentModel = JSON.stringify(this.limits.writingModel ?? null)
-      if (savedModel !== currentModel) mismatched.push({ key: 'writingModel', saved: savedModel, current: currentModel })
+    // A historical three-key map omits settings and continuity. Those roles inherit, so it still matches a five-key
+    // deployment that did not name a route for them. Comparing the raw JSON would refuse every such resume.
+    if (run.executionLimits.writingModel !== undefined && !equalWritingModelMaps(run.executionLimits.writingModel, this.limits.writingModel)) {
+      mismatched.push({ key: 'writingModel', saved: JSON.stringify(run.executionLimits.writingModel), current: JSON.stringify(this.limits.writingModel ?? null) })
     }
     if (run.executionLimits.researchEnabled !== undefined && (run.executionLimits.researchEnabled ?? null) !== (this.limits.researchEnabled ?? null)) {
       mismatched.push({ key: 'researchEnabled', saved: run.executionLimits.researchEnabled ?? null, current: this.limits.researchEnabled ?? false })
@@ -620,6 +620,7 @@ export class WritingRunner {
     try {
       if (inv.run.mode === 'revise') {
         await this.revision(inv)
+        await this.syncArchive(inv)
         return await this.runs.finish(inv.actor, inv.run.id, 'completed')
       }
       await this.settings(inv)
@@ -629,9 +630,11 @@ export class WritingRunner {
       for (let chapter = inv.run.fromChapter; chapter <= inv.run.throughChapter; chapter++) {
         if (!final.appliedChapters.some(item => item.chapterNumber === chapter && !item.stale)) throw new WritingError('review-blocked', 'Requested chapter range is not completely applied')
       }
+      await this.syncArchive(inv)
       return await this.runs.finish(inv.actor, inv.run.id, 'completed')
     } catch (cause) {
       const actor = withoutSignal(inv.actor)
+      try { await this.syncArchive({ ...inv, actor }) } catch { /* The original failure stays authoritative. */ }
       return this.runs.finish(actor, inv.run.id, inv.exec.signal.aborted ? 'stopped' : 'failed', message(cause))
     }
   }
@@ -667,7 +670,7 @@ export class WritingRunner {
     const existing = this.service.getManuscript(inv.actor, inv.run.novelId).appliedChapters.find(item => item.chapterNumber === chapterNumber)
     await this.standalone(inv, { kind: 'chapter-outline', chapterNumber }, snapshotThrough)
     if (existing !== undefined && !existing.stale) {
-      await this.deliver(inv, existing.body)
+      await this.publishApplied(inv, existing.body)
       if (existing.snapshot == null) await this.publishSnapshot(inv, existing, snapshotThrough)
       return
     }
@@ -680,6 +683,7 @@ export class WritingRunner {
       ...(body.convergence === null ? {} : { bodyConvergence: body.convergence }),
       ...(continuity.convergence === null ? {} : { continuityConvergence: continuity.convergence }) })
     await this.publishSnapshot(inv, applied, snapshotThrough)
+    await this.publishApplied(inv, applied.body)
   }
 
   private async ensureLeadingSnapshots(inv: Invocation, through: number): Promise<void> {
@@ -732,7 +736,7 @@ export class WritingRunner {
     const manuscript = this.service.getManuscript(inv.actor, inv.run.novelId)
     const ownChildren = new Set(this.runs.get(inv.actor, inv.run.id).attempts.map(attempt => attempt.childSessionId))
     const applied = [...settings.applied, ...manuscript.heads].find(item => item.revisionOf === revision.baseArtifactId && ownChildren.has(item.childSessionId) && !item.stale)
-    if (applied !== undefined) { await this.deliver(inv, applied.artifact); return }
+    if (applied !== undefined) { await this.publishApplied(inv, applied.artifact); return }
     const dimension = settings.applied.find(item => item.artifact.id === revision.baseArtifactId)
     if (dimension !== undefined) {
       await this.dimension(inv, dimension.dimensionCode, 0, [], revision)
@@ -743,6 +747,7 @@ export class WritingRunner {
     const candidate = await this.generated(inv, base.target, revision)
     if (candidate.candidate.review === null) throw new WritingError('review-blocked', 'Upstream revision requires a passing review')
     await this.service.applyManuscriptCandidate(inv.actor, { novelId: inv.run.novelId, candidateId: candidate.candidate.artifact.id, reviewId: candidate.candidate.review.id, expectedAppliedId: revision.baseArtifactId, ...(candidate.convergence === null ? {} : { convergence: candidate.convergence }) })
+    await this.publishApplied(inv, candidate.candidate.artifact)
   }
 
   private async settings(inv: Invocation): Promise<void> {
@@ -758,7 +763,6 @@ export class WritingRunner {
     for (const code of needed) if (isOpenChecklistCode(code)) await this.dimension(inv, code, 0, [])
     const selected = [...plan.selectedCodes]
     const collection = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, 'settings/collection/0') })
-    await this.deliver(inv, collection.artifact)
     const issues = await this.reviewSettingsBatch(inv, plan, collection.artifact)
     if (issues.length > 0) {
       await this.admitCollection(inv, collection, issues, 'settings/collection/0')
@@ -766,9 +770,12 @@ export class WritingRunner {
       if (inv.run.executionLimits.maxRepairAttempts < 1) throw new WritingError('review-blocked', `Settings repair limit was exhausted for ${issues.map(issue => issue.dimension).join(', ')}`)
       await this.repairSettings(inv, plan, issues, brief)
       const repaired = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, 'settings/collection/1') })
-      await this.deliver(inv, repaired.artifact)
       await this.admitCollection(inv, repaired, [], 'settings/collection/1')
-    } else await this.admitCollection(inv, collection, [], 'settings/collection/0')
+      await this.publishApplied(inv, repaired.artifact)
+    } else {
+      await this.admitCollection(inv, collection, [], 'settings/collection/0')
+      await this.publishApplied(inv, collection.artifact)
+    }
     const head = this.head(inv, { kind: 'settings', selectedCodes: selected })
     if (head === undefined) throw new WritingError('review-blocked', 'Settings collection was not applied')
     await this.service.saveSettingsSnapshot(inv.actor, inv.run.novelId, { briefArtifactId: brief.id, roots: [...inv.run.settingsRoots], artifactId: head.artifact.id })
@@ -783,7 +790,7 @@ export class WritingRunner {
     const plan = planSettings(inv.run.settingsRoots)
     const head = this.head(inv, { kind: 'settings', selectedCodes: [...plan.selectedCodes] })
     if (head !== undefined && !head.stale && head.target.kind === 'settings' && equalCodes(head.target.selectedCodes, plan.selectedCodes)) {
-      await this.deliver(inv, head.artifact)
+      await this.publishApplied(inv, head.artifact)
       return
     }
     this.stopOnStaleImport(inv)
@@ -799,7 +806,6 @@ export class WritingRunner {
             const saved = JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: rejected.review.id }).text) as { reviewed?: { artifactId?: string }; issues?: { severity?: string }[] }
             if (saved.reviewed?.artifactId === raw.reviewed.artifactId && saved.issues?.some(issue => issue.severity === 'blocking') === true) {
               this.stopOnBlockedImport(inv)
-              await this.deliver(inv, rejected.artifact)
               feedback = this.feedback(rejected)
               continue
             }
@@ -815,10 +821,10 @@ export class WritingRunner {
         }
       }
       const candidate = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, `settings/collection/${round}`) })
-      await this.deliver(inv, candidate.artifact)
       const reviewed = await this.reviewManuscript(inv, `settings/collection/${round}`, candidate, ['completeness', 'consistency'])
       if (reviewed.status !== 'blocked' && reviewed.review !== null) {
         await this.service.applyManuscriptCandidate(inv.actor, { novelId: inv.run.novelId, candidateId: reviewed.artifact.id, reviewId: reviewed.review.id, expectedAppliedId: head?.artifact.id ?? null })
+        await this.publishApplied(inv, reviewed.artifact)
         return
       }
       this.stopOnBlockedImport(inv)
@@ -832,11 +838,11 @@ export class WritingRunner {
     const head = this.head(inv, { kind: 'settings', selectedCodes: selected })
     const current = head !== undefined && !head.stale && head.target.kind === 'settings' && equalCodes(head.target.selectedCodes, selected)
     const resumed = this.runs.get(inv.actor, inv.run.id).attempts.length > 0
-    if (current && resumed) { await this.deliver(inv, head.artifact); return true }
+    if (current && resumed) { await this.publishApplied(inv, head.artifact); return true }
     if (this.options.reuseSettingsSnapshot === false) return false
     const snapshot = this.service.findSettingsSnapshot(inv.actor, inv.run.novelId, brief.id, [...inv.run.settingsRoots])
     if (snapshot === undefined) return false
-    if (current && head.artifact.id === snapshot.artifactId) { await this.deliver(inv, head.artifact); return true }
+    if (current && head.artifact.id === snapshot.artifactId) { await this.publishApplied(inv, head.artifact); return true }
     return this.rebindSettingsSnapshot(inv, plan, brief, snapshot.artifactId)
   }
 
@@ -1033,8 +1039,8 @@ export class WritingRunner {
       }
     }
     const rebound = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, `settings/rebind/${brief.id}/collection`) })
-    await this.deliver(inv, rebound.artifact)
     await this.admitCollection(inv, rebound, [], `settings/rebind/${brief.id}/collection`)
+    await this.publishApplied(inv, rebound.artifact)
     await this.service.saveSettingsSnapshot(inv.actor, inv.run.novelId, { briefArtifactId: brief.id, roots: [...inv.run.settingsRoots], artifactId: rebound.artifact.id })
     return true
   }
@@ -1235,10 +1241,11 @@ export class WritingRunner {
 
   private async standalone(inv: Invocation, target: Extract<GeneratedManuscriptTarget, { kind: 'book-outline' | 'chapter-outline' }>, snapshotThrough?: number): Promise<void> {
     const current = this.head(inv, target)
-    if (current !== undefined && !current.stale && (target.kind !== 'book-outline' || (current.target.kind === 'book-outline' && current.target.chapterCount === target.chapterCount))) { await this.deliver(inv, current.artifact); return }
+    if (current !== undefined && !current.stale && (target.kind !== 'book-outline' || (current.target.kind === 'book-outline' && current.target.chapterCount === target.chapterCount))) { await this.publishApplied(inv, current.artifact); return }
     const candidate = await this.generated(inv, target, undefined, snapshotThrough)
     if (candidate.candidate.review === null) throw new WritingError('review-blocked', 'Manuscript needs an exact passing review')
     await this.service.applyManuscriptCandidate(inv.actor, { novelId: inv.run.novelId, candidateId: candidate.candidate.artifact.id, reviewId: candidate.candidate.review.id, expectedAppliedId: current?.artifact.id ?? null, ...(candidate.convergence === null ? {} : { convergence: candidate.convergence }) })
+    await this.publishApplied(inv, candidate.candidate.artifact)
   }
 
   private async generated(inv: Invocation, target: GeneratedManuscriptTarget, revision?: NonNullable<WritingRun['revision']>, snapshotThrough?: number): Promise<{ candidate: ManuscriptCandidateView; convergence: { readonly failCount: number } | null }> {
@@ -1315,7 +1322,6 @@ export class WritingRunner {
       }
       if (outlineKind !== null && promptVersionOf(inv.run) >= 7) priorOutline = JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: candidate.artifact.id }).text) as unknown
       if (target.kind === 'body' && promptVersionOf(inv.run) >= 10) priorBody = JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: candidate.artifact.id }).text) as unknown
-      await this.deliver(inv, candidate.artifact)
       // Required events are a host hit against the brief. The review is not asked to rediscover them.
       const missingEvents = target.kind === 'body' ? this.missingBodyEvents(inv, context.inputRefs, context.obligations, structured) : []
       const eventInstruction = missingEvents.length === 0 ? null : requiredEventRepairInstruction(missingEvents)
@@ -2294,24 +2300,36 @@ export class WritingRunner {
     if (isReaderDocument(artifact)) await this.deliveries.publishArtifact(inv.exec, inv.run.id, inv.run.novelId, artifact.id)
   }
 
+  /** Deliver one adopted reader document, then refresh the living HTML archive in place. */
+  private async publishApplied(inv: Invocation, artifact: ArtifactRef): Promise<void> {
+    await this.deliver(inv, artifact)
+    await this.syncArchive(inv)
+  }
+
+  /** Publish the HTML archive when any stage has been adopted. A second call overwrites the same file. */
+  private async syncArchive(inv: Invocation): Promise<void> {
+    if (!this.hasAppliedStage(inv)) return
+    const choice = inv.run.executionLimits.writingModel?.body ?? inv.run.executionLimits.writingModel?.planning
+    const modelLabel = choice === undefined || choice === 'inherit' ? '跟随会话模型' : choice.model
+    await this.deliveries.publishArchive(inv.exec, inv.run.id, inv.run.novelId, {
+      modelLabel, updatedAt: new Date().toISOString().slice(0, 10),
+    })
+  }
+
+  private hasAppliedStage(inv: Invocation): boolean {
+    const manuscript = this.service.getManuscript(inv.actor, inv.run.novelId)
+    return manuscript.heads.length > 0 || manuscript.appliedChapters.length > 0 || this.service.getSettings(inv.actor, inv.run.novelId).applied.length > 0
+  }
+
   private async deliverRetained(exec: ToolExecution, actor: Actor, run: WritingRun): Promise<void> {
-    const children = new Set(run.attempts.map(attempt => attempt.childSessionId))
-    const inputs = new Set(run.attempts.flatMap(attempt => attempt.inputRefs.map(ref => ref.artifactId)))
-    const manuscript = this.service.getManuscript(actor, run.novelId).history.filter(candidate => candidate.childSessionId !== null && children.has(candidate.childSessionId)
-      || candidate.target.kind === 'settings' && inputs.has(candidate.artifact.id))
-    const artifacts: ArtifactRef[] = manuscript.map(candidate => candidate.artifact)
-    const sessionIds = new Set([actor.sessionId, run.startedBy, run.lastResumedBy, ...run.attempts.map(attempt => attempt.parentSessionId)])
-    for (const sessionId of sessionIds) {
-      const session = this.ctx.sessions.get(sessionId)
-      if (session === undefined) continue
-      const projection = this.ctx.sessionProjections.snapshot(session).values['story-stage-deliveries']
-      if (projection === undefined) throw new Error('Writing-stage delivery projection is unavailable')
-      for (const delivery of projection.calls.flatMap(call => call.deliveries)) {
-        if (delivery.runId !== run.id || delivery.source.kind !== 'artifact') continue
-        artifacts.push(this.service.getArtifact(actor, { novelId: run.novelId, artifactId: parseArtifactId(delivery.source.artifactId) }))
-      }
-    }
+    const manuscript = this.service.getManuscript(actor, run.novelId)
+    const artifacts = [...manuscript.heads.map(item => item.artifact), ...manuscript.appliedChapters.map(item => item.body)]
     for (const artifact of uniqueRefs(artifacts).filter(isReaderDocument)) await this.deliveries.publishArtifact(exec, run.id, run.novelId, artifact.id)
+    if (artifacts.length > 0 || this.service.getSettings(actor, run.novelId).applied.length > 0) {
+      const choice = run.executionLimits.writingModel?.body ?? run.executionLimits.writingModel?.planning
+      const modelLabel = choice === undefined || choice === 'inherit' ? '跟随会话模型' : choice.model
+      await this.deliveries.publishArchive(exec, run.id, run.novelId, { modelLabel, updatedAt: new Date().toISOString().slice(0, 10) })
+    }
   }
 
   private head(inv: Invocation, target: ManuscriptTarget): ManuscriptCandidateView | undefined {

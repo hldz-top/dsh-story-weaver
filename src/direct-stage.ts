@@ -52,7 +52,8 @@ export interface DirectStageConfig {
   /** Explicit host provider and model for this stream. Omit to inherit the parent Agent. */
   readonly model?: { readonly provider: string; readonly model: string }
   /** Explicit reasoning effort for this stream. Omit to inherit the parent Agent's effort. */
-  readonly reasoningEffort?: 'low' | 'high' | 'max'
+  /** Explicit reasoning effort for this stream. Omit to inherit the parent Agent's effort. Any non-blank host effort id is forwarded. */
+  readonly reasoningEffort?: string
 }
 
 const MALFORMED_RESPONSE_CODE = 'MALFORMED_RESPONSE'
