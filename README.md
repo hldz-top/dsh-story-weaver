@@ -151,10 +151,6 @@ pnpm run build
 dsh plugin --profile web add file:/absolute/path/to/dsh_story_weaver
 ```
 
-## 自动发布（维护者）
-
-维护者不需要配置 `NPM_TOKEN`。在本地更新版本号后推送 `v*` 形式的版本 tag（例如 `v0.8.2`），GitHub Actions 会先跑完整门禁（类型检查、Lint、构建、测试），再校验 tag 与 `package.json` 中的版本号一致，最后通过 npm Trusted Publisher 的 OIDC 身份自动发布到 npm 公共仓库并生成 Provenance（来源证明）。发布流程也支持在 Actions 页面手动触发，勾选 `dry_run` 即可只做一次试运行，验证打包结果而不真正发版。
-
 ## 致谢与开源许可
 
 本项目的去 AI 味检测规则与写作约束改编自 [lieflat-less-ai-tone](https://github.com/larashero3-dotcom/lieflat-less-ai-tone)（Copyright (c) 2026 shiujan，基于 [MIT 许可证](third_party/lieflat-less-ai-tone.LICENSE) 授权）。
