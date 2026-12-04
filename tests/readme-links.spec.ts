@@ -4,6 +4,9 @@ import { expect, it } from 'vitest'
 
 const LICENSE_LINK = 'third_party/lieflat-less-ai-tone.LICENSE'
 const UPSTREAM_LINK = 'https://github.com/larashero3-dotcom/lieflat-less-ai-tone'
+// The GitHub Pages sample is a plain static file: it is linked from the README, never shipped in the npm tarball.
+const DEMO_LINK = 'https://hldz-top.github.io/dsh-story-weaver/demo/strongest-elder.html'
+const DEMO_SAMPLE = 'docs/demo/strongest-elder.html'
 const SCREENSHOT_DIR = 'assets/screenshots'
 const SCREENSHOTS = [
   '01-banner.png',
@@ -62,7 +65,7 @@ it('README frontmatter, shipped links, preview images and common tool names matc
   const targets = [...readme.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!)
   expect(targets.filter(target => /^(\.\/)?(docs|src|tests)\//.test(target))).toEqual([])
   expect(targets.filter(target => target.startsWith('https://github.com/hldz-top/dsh-story/blob/'))).toEqual([])
-  expect(new Set(targets)).toEqual(new Set([LICENSE_LINK, UPSTREAM_LINK, ...SCREENSHOT_LINKS]))
+  expect(new Set(targets)).toEqual(new Set([LICENSE_LINK, UPSTREAM_LINK, DEMO_LINK, ...SCREENSHOT_LINKS]))
 
   // Every preview must be a standard relative Markdown image, because DSH resolves those through `/detail-file`
   // while raw HTML `<img>` is stripped by `omitHtml: true`.
@@ -72,7 +75,20 @@ it('README frontmatter, shipped links, preview images and common tool names matc
   expect(readme).not.toContain('raw.githubusercontent.com')
 
   expect(manifest.files).toEqual(expect.arrayContaining(['README.md', 'third_party', SCREENSHOT_DIR]))
+  // The live demo is a GitHub Pages artifact under `docs/`, so it must never be swept into the npm tarball.
+  expect(manifest.files).not.toContain('docs')
+  expect(manifest.files.filter(entry => entry.startsWith('docs/'))).toEqual([])
   expect((await stat(new URL(`../${LICENSE_LINK}`, import.meta.url))).isFile()).toBe(true)
+  const demo = await stat(new URL(`../${DEMO_SAMPLE}`, import.meta.url))
+  expect(demo.isFile()).toBe(true)
+  expect(demo.size).toBeGreaterThan(0)
+
+  // The demo stays one plain blockquote link in the preview section; raw HTML anchors are stripped by DSH `omitHtml`.
+  const previewSection = readme.slice(readme.indexOf('## 界面预览'), readme.indexOf('## 一键安装'))
+  const demoLines = previewSection.split('\n').filter(line => line.includes(DEMO_LINK))
+  expect(demoLines).toHaveLength(1)
+  expect(demoLines[0]!.startsWith('> ')).toBe(true)
+  expect(readme).not.toMatch(/<a\b[^>]*strongest-elder\.html/i)
 
   const toolsSection = readme.slice(readme.indexOf('## 常用工具'), readme.indexOf('## 本地开发'))
   expect([...toolsSection.matchAll(/`([a-z0-9_]+)`/g)].map(match => match[1]!)).toEqual([...TOOLS])

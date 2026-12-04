@@ -17,6 +17,8 @@ kind: "package-bundle"
 
 ## 界面预览
 
+> 在线体验真实成稿档案：[打开《我靠运气当上了最强长老》互动 HTML 阅读档案（3 章完整示例）](https://hldz-top.github.io/dsh-story-weaver/demo/strongest-elder.html)
+
 | 原生五环节模型与思考强度设置页 | 实时任务进度面板与当前模型展示 |
 | --- | --- |
 | ![Story Weaver 设置页](assets/screenshots/02-settings.png) | ![Story Weaver 实时任务进度面板](assets/screenshots/05-run-progress.png) |
