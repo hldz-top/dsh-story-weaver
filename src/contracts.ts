@@ -12,8 +12,11 @@ export type ArtifactId = Branded<'story-artifact'>
 /** Caller-supplied idempotency identity; at most 256 characters. */
 export type RequestId = Branded<'story-request'>
 
-/** Durable and tool-boundary novel identifier parser. */
-export const novelIdSchema = z.string().regex(/^novel_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).transform(brandString<NovelId>)
+/**
+ * Durable and tool-boundary novel identifier parser. New novels carry eight lowercase hex characters; the full UUID
+ * form stays readable so stored records and runs written before the short ids keep working.
+ */
+export const novelIdSchema = z.string().regex(/^novel_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/).transform(brandString<NovelId>)
 /**
  * Durable and tool-boundary artifact identifier parser. New artifacts carry eight lowercase hex characters, the same
  * shape the project already uses for specification ids; the full UUID form stays readable for stored records.
@@ -26,15 +29,42 @@ export const ARTIFACT_ID_PATTERN = '^artifact_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f
 export const LEGACY_ARTIFACT_ID_PATTERN = '^artifact_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
 
 /**
+ * @param prefix - Identifier field prefix, including its trailing underscore.
+ * @param exists - Whether the candidate is already stored.
+ * @returns `prefix` and eight random lowercase hex characters that no stored record uses.
+ */
+function nextShortHex(prefix: string, exists: (id: string) => boolean): string {
+  for (let attempt = 0; attempt < 4096; attempt += 1) {
+    const id = `${prefix}${randomBytes(4).toString('hex')}`
+    if (!exists(id)) return id
+  }
+  throw new Error(`${prefix.slice(0, -1)} id space is exhausted`)
+}
+
+/**
  * @param exists - Whether this project already stores that id.
  * @returns A free identifier: `artifact_` and eight random lowercase hex characters.
  */
 export function nextArtifactId(exists: (id: ArtifactId) => boolean): ArtifactId {
-  for (let attempt = 0; attempt < 4096; attempt += 1) {
-    const id = brandString<ArtifactId>(`artifact_${randomBytes(4).toString('hex')}`)
-    if (!exists(id)) return id
-  }
-  throw new Error('Artifact id space is exhausted')
+  return brandString<ArtifactId>(nextShortHex('artifact_', id => exists(brandString<ArtifactId>(id))))
+}
+
+/**
+ * @param exists - Whether this project already stores that id.
+ * @returns A free identifier: `novel_` and eight random lowercase hex characters.
+ */
+export function nextNovelId(exists: (id: NovelId) => boolean): NovelId {
+  return brandString<NovelId>(nextShortHex('novel_', id => exists(brandString<NovelId>(id))))
+}
+
+/**
+ * Display form of any story identifier: a stored UUID identifier collapses to its git-style short form, so a preview
+ * or archive never prints the 36-character form. Anything else, including an id that is already short, passes through.
+ * @param id - Stored novel, artifact, run or attempt identifier.
+ * @returns The identifier with any historical UUID tail shortened to its leading eight hex characters.
+ */
+export function shortStoryId(id: string): string {
+  return id.replace(/^([a-z]+_)([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/, '$1$2')
 }
 /** Requests preserve exact caller bytes; blank values are invalid. */
 export const requestIdSchema = z.string().min(1).max(256).refine(value => value.trim().length > 0).transform(brandString<RequestId>)

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import type { z } from 'zod'
 import { assembleBody, countStoryWords } from './body-text.ts'
 import { settingsCollectionSchema } from './manuscript-records.ts'
-import { WritingError, type Artifact, type ResearchOutcome } from './contracts.ts'
+import { shortStoryId, WritingError, type Artifact, type ResearchOutcome } from './contracts.ts'
 import { researchEvidenceContentSchema, researchPlanContentSchema } from './research.ts'
 import { parseStoredReview, StageOutputSchemas, type EvidenceCitation, type ReviewCategory } from './stage-output.ts'
 import { literalTextBlock, quotedText, readableList, readableText } from './readable-markdown.ts'
@@ -30,9 +30,9 @@ const reviewCategories: Record<ReviewCategory, string> = {
 }
 const classifications = { internal: 'Internal context', creative: 'Creative decision', external: 'External research' }
 
-function evidenceSections(style: BlockStyle, citations: readonly EvidenceCitation[]): string[] {
+function evidenceSections(style: BlockStyle, citations: readonly EvidenceCitation[], show: (id: string) => string): string[] {
   return citations.flatMap((citation, index) => [
-    `### Evidence ${index + 1}`, `Source artifact: ${citation.artifactId}`, style.quote(citation.quote),
+    `### Evidence ${index + 1}`, `Source artifact: ${show(citation.artifactId)}`, style.quote(citation.quote),
   ])
 }
 
@@ -74,15 +74,37 @@ export function artifactMarkdown(artifact: Artifact, options: ArtifactMarkdownOp
  * @returns Its previous fenced Markdown representation.
  */
 export function legacyArtifactMarkdown(artifact: Artifact): string {
-  return renderArtifact(artifact, legacyStyle, false, true)
+  return renderArtifact(artifact, legacyStyle, false, true, false)
 }
 
-function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false, digests = false): string {
+/**
+ * The readable rendering as it was published while provenance still printed the full stored identities. Like the fenced
+ * rendering it only recognizes an unmodified older preview, so upgrading shortens the ids in place instead of writing a
+ * second projection file beside it.
+ * @param artifact - Exact stored version.
+ * @param imported - Settings dimension adopted through author import.
+ * @returns Its readable Markdown with the historical long identifiers.
+ */
+export function legacyReadableArtifactMarkdown(artifact: Artifact, imported = false): string {
+  return renderArtifact(artifact, readableStyle, imported, false, false)
+}
+
+/**
+ * @param artifact - Exact stored version.
+ * @param style - How recorded text becomes Markdown blocks.
+ * @param imported - The settings dimension was adopted through author import.
+ * @param digests - Render the legacy content-digest lines a pre-0.6 projection carried.
+ * @param shortenIds - Render stored UUID identities in their git-style short form; the frozen legacy renderings keep the
+ * exact historical bytes so an unmodified older preview can still be recognized and replaced.
+ * @returns The complete Markdown projection.
+ */
+function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false, digests = false, shortenIds = true): string {
   if (artifact.kind === 'creative-brief') return artifact.text
+  const show = (id: string): string => shortenIds ? shortStoryId(id) : id
   const sections: string[] = []
   const provenance = [
-    `Artifact: ${artifact.id}`, `Kind: ${artifact.kind}`, `Revision: ${artifact.revision}`,
-    ...(digests ? [`Artifact SHA-256: ${createHash('sha256').update(artifact.text).digest('hex')}`] : []), `Novel: ${artifact.novelId}`,
+    `Artifact: ${show(artifact.id)}`, `Kind: ${artifact.kind}`, `Revision: ${artifact.revision}`,
+    ...(digests ? [`Artifact SHA-256: ${createHash('sha256').update(artifact.text).digest('hex')}`] : []), `Novel: ${show(artifact.novelId)}`,
   ]
   if (artifact.kind === 'settings-dimension') {
     const settings = parseContent(StageOutputSchemas.settings, artifact.text)
@@ -92,7 +114,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
       sections.push(`## Fact ${index + 1}`, 'Fact ID', style.text(fact.id), 'Statement', style.text(fact.statement))
     }
     for (const [index, input] of settings.inputRefs.entries()) {
-      provenance.push(`Input ${index + 1} artifact: ${input.artifactId}`)
+      provenance.push(`Input ${index + 1} artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest(`Input ${index + 1}`, input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -109,19 +131,19 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
     }
     for (const [index, check] of review.checks.entries()) {
       sections.push(`## Check ${index + 1}`, `Category: ${reviewCategories[check.category]}`, 'Summary', style.text(check.summary),
-        ...evidenceSections(style, check.evidence))
+        ...evidenceSections(style, check.evidence, show))
     }
     for (const [index, issue] of review.issues.entries()) {
       sections.push(`## Issue ${index + 1}`, `Severity: ${issue.severity === 'blocking' ? 'Blocking' : 'Advisory'}`,
         `Category: ${reviewCategories[issue.category]}`, 'Issue ID', style.text(issue.id), 'Location', style.text(issue.location),
         ...(issue.poison === undefined ? [] : [`Poison: ${issue.poison}`]),
-        'Finding', style.text(issue.message), ...evidenceSections(style, issue.evidence))
+        'Finding', style.text(issue.message), ...evidenceSections(style, issue.evidence, show))
     }
-    provenance.push(`Reviewed artifact: ${review.reviewed.artifactId}`)
+    provenance.push(`Reviewed artifact: ${show(review.reviewed.artifactId)}`)
     const reviewedIdentity = digests ? legacyReferenceDigest('Reviewed', review.reviewed.sha256) : undefined
     if (reviewedIdentity !== undefined) provenance.push(reviewedIdentity)
     for (const [index, input] of review.inputRefs.entries()) {
-      provenance.push(`Input ${index + 1} artifact: ${input.artifactId}`)
+      provenance.push(`Input ${index + 1} artifact: ${show(input.artifactId)}`)
       const inputIdentity = digests ? legacyReferenceDigest(`Input ${index + 1}`, input.sha256) : undefined
       if (inputIdentity !== undefined) provenance.push(inputIdentity)
     }
@@ -133,7 +155,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
       for (const fact of dimension.facts) sections.push('Fact ID', style.text(fact.id), 'Statement', style.text(fact.statement))
     }
     for (const input of settings.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const inputIdentity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (inputIdentity !== undefined) provenance.push(inputIdentity)
     }
@@ -146,7 +168,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
       for (const obligation of chapter.obligations) sections.push('Required event ID', style.text(obligation.id), 'Required event', style.text(obligation.description))
     }
     for (const input of outline.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -166,7 +188,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
     for (const obligation of outline.obligations) sections.push('## Required event', 'ID', style.text(obligation.id), 'Description', style.text(obligation.description))
     for (const note of outline.stateNotes ?? []) sections.push('## State note', style.text(note))
     for (const input of outline.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -176,7 +198,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
     sections.push(`# Chapter ${body.chapterNumber}`, `Story word count: ${countStoryWords(prose)}`, '## Prose', style.text(prose))
     for (const scene of body.scenes) provenance.push(`Scene: ${scene.sceneId}`)
     for (const input of body.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -187,11 +209,11 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
       sections.push('## Character', 'Name', style.text(character.name), 'State', style.text(character.state))
       if (character.name_note !== undefined) sections.push('Name note', style.text(character.name_note))
     }
-    for (const event of continuity.timeline) sections.push('## Timeline event', style.text(event.event), ...evidenceSections(style, event.evidence))
-    for (const obligation of continuity.obligations) sections.push('## Required event', 'ID', style.text(obligation.id), `Status: ${obligation.status}`, 'Explanation', style.text(obligation.explanation), ...evidenceSections(style, obligation.evidence))
+    for (const event of continuity.timeline) sections.push('## Timeline event', style.text(event.event), ...evidenceSections(style, event.evidence, show))
+    for (const obligation of continuity.obligations) sections.push('## Required event', 'ID', style.text(obligation.id), `Status: ${obligation.status}`, 'Explanation', style.text(obligation.explanation), ...evidenceSections(style, obligation.evidence, show))
     for (const plant of continuity.plants ?? []) sections.push('## Foreshadowing plant', 'ID', style.text(plant.id), `Status: ${plant.status}`, 'Planted chapter', String(plant.plantedChapter), ...(plant.dueChapter === undefined ? [] : ['Due chapter', String(plant.dueChapter)]), ...(plant.paidChapter === undefined ? [] : ['Paid chapter', String(plant.paidChapter)]), 'Text', style.text(plant.text))
     for (const input of continuity.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -203,7 +225,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
     for (const note of snapshot.usedPlotBridges) sections.push('## Used plot bridge', style.text(note.note))
     for (const plant of snapshot.plants ?? []) sections.push('## Foreshadowing plant', 'ID', style.text(plant.id), `Status: ${plant.status}`, 'Planted chapter', String(plant.plantedChapter), ...(plant.dueChapter === undefined ? [] : ['Due chapter', String(plant.dueChapter)]), ...(plant.paidChapter === undefined ? [] : ['Paid chapter', String(plant.paidChapter)]), 'Text', style.text(plant.text))
     for (const input of snapshot.inputRefs) {
-      provenance.push(`Input artifact: ${input.artifactId}`)
+      provenance.push(`Input artifact: ${show(input.artifactId)}`)
       const identity = digests ? legacyReferenceDigest('Input', input.sha256) : undefined
       if (identity !== undefined) provenance.push(identity)
     }
@@ -215,7 +237,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
         style.text(question.question), 'Reason', style.text(question.reason))
       provenance.push(`Question ${index + 1} ID: ${question.id}`)
     }
-    provenance.push(`Creative brief: ${plan.briefArtifactId}`, `Session: ${plan.sessionId}`, `Start sequence: ${plan.startSeq}`)
+    provenance.push(`Creative brief: ${show(plan.briefArtifactId)}`, `Session: ${plan.sessionId}`, `Start sequence: ${plan.startSeq}`)
   } else if (artifact.kind === 'research-evidence') {
     const evidence = parseContent(researchEvidenceContentSchema, artifact.text)
     sections.push('# Research evidence', `Outcome: ${outcomes[evidence.outcome]}`)
@@ -258,7 +280,7 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
       }
       provenance.push(`Call ${index + 1} ID: ${observation.callId}`, `Call sequence: ${observation.callSeq}; result sequence: ${observation.resultSeq}`)
     }
-    provenance.push(`Plan: ${evidence.planId}`, `Creative brief: ${evidence.briefArtifactId}`, `Session: ${evidence.sessionId}`, `Start sequence: ${evidence.startSeq}`)
+    provenance.push(`Plan: ${show(evidence.planId)}`, `Creative brief: ${show(evidence.briefArtifactId)}`, `Session: ${evidence.sessionId}`, `Start sequence: ${evidence.startSeq}`)
   } else {
     const kind: never = artifact.kind
     throw new Error(`Unsupported artifact kind: ${kind}`)

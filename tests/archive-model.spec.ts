@@ -5,6 +5,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { join } from 'node:path'
 import { parseRequestId } from '../src/contracts.ts'
 import { assembleNovelArchive, buildNovelArchiveModel, detectArchiveTheme } from '../src/archive-model.ts'
+import { archiveRelationshipFixture } from './support/archive-relationship-fixture.ts'
 import { useStorage } from './support/storage.ts'
 
 const limits = { maxArtifactBytes: 4096, maxReadChars: 64 }
@@ -60,4 +61,32 @@ it('reads a fresh novel from the writing service without throwing', async () => 
   expect(model).toMatchObject({ novelId: novel.id, title: '青囊赘婿', genreTheme: 'qing', modelLabel: '测试模型', updatedAt: '2026-09-24', bookOutline: null })
   expect(model.synopsis).toContain('隐世医修')
   expect(model.chapters).toEqual([])
+})
+
+it('extracts the hero, concrete identities and per-person relationship edges from real-shaped settings', () => {
+  const model = assembleNovelArchive(archiveRelationshipFixture())
+  const people = new Map(model.relationships.nodes.map(person => [person.name, person]))
+  expect(people.get('陈稳')).toMatchObject({ hero: true, role: '主角' })
+  expect(people.get('陈稳')?.role).not.toBe('情感线')
+  expect(people.get('云望舒')?.role).toBe('掌门')
+  expect(people.get('韩铁衣')?.role).toBe('执法长老')
+  expect(people.get('苏清鸢')?.role).toBe('首席弟子')
+  expect(people.get('沈丹青')?.role).toBe('丹堂长老')
+  expect(people.get('王掌柜')?.role).toBe('青石镇杂货商')
+  expect(model.relationships.nodes.length).toBeGreaterThanOrEqual(6)
+  expect(model.relationships.edges.length).toBeGreaterThanOrEqual(5)
+  const nameOf = new Map(model.relationships.nodes.map(person => [person.id, person.name]))
+  const pairOf = (left: string, right: string) => [left, right].sort().join(' / ')
+  const pairs = new Set(model.relationships.edges.map(edge => pairOf(nameOf.get(edge.a) ?? '', nameOf.get(edge.b) ?? '')))
+  for (const expected of [
+    ['陈稳', '云望舒'], ['陈稳', '韩铁衣'], ['陈稳', '苏清鸢'],
+    ['陈稳', '沈丹青'], ['陈稳', '王掌柜'], ['云望舒', '韩铁衣'],
+  ] as const) {
+    expect(pairs.has(pairOf(expected[0], expected[1]))).toBe(true)
+  }
+  for (const edge of model.relationships.edges) {
+    expect(edge.type.length).toBeGreaterThan(0)
+    expect([...edge.type].length).toBeLessThanOrEqual(16)
+    expect(edge.state.length).toBeGreaterThan(0)
+  }
 })

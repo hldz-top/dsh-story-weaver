@@ -11,6 +11,7 @@ import type { WritingService } from './service.ts'
 import { RunLimitsError, RunStoreError, type AiToneBlockRecord, type AttemptFailureKind, type RunLimitMismatch, type RunStore, type BeginRunInput, type RunExecutionLimits, type RunServiceLimits, type RunId, type WritingRun, type WritingAttempt } from './run-store.ts'
 import { executeDirectStage, type DirectPlainProse, type DirectStageInput } from './direct-stage.ts'
 import { executeStage, StageExecutionError, type StageRequest, type StageResult } from './stage-executor.ts'
+import { formatStageLabel } from './stage-label.ts'
 import { CharacterSheetRejection, DEFAULT_MAX_CHARACTERS, parseCharacterSheet } from './character-sheet.ts'
 import { applyCharacterSheetPatch, buildCharacterSheetRepairPrompt, CHARACTER_SHEET_PATCH_OUTPUT_SCHEMA, characterSheetPatchError } from './character-sheet-repair.ts'
 import { assertKnownCast, assertSceneCastFields, buildCastInjection, castTaskFields, DEFAULT_MAX_CAST_CARD_CHARS, mergeCharacterSheets, uniformMisreadNote, type CastCard, type MisreadMapEntry } from './scene-cast.ts'
@@ -464,7 +465,7 @@ export class WritingRunner {
     if (items.length > 0) throw new ImportReviewBlockedError(items)
   }
 
-  /** Research planning and research children stay off when research is disabled or the remaining call allowance is below the floor. Settings official retrieval does not use this decision. */
+  /** Research planning and research children stay off when research is disabled or the remaining call allowance is below the floor. Settings official retrieval shares the 'disabled' decision and ignores the 'budget' one. */
   private researchSkip(inv: Invocation): 'disabled' | 'budget' | null {
     if (inv.run.executionLimits.researchEnabled !== true) return inv.run.executionLimits.researchEnabled === false ? 'disabled' : null
     const floor = inv.run.executionLimits.researchBudgetFloor ?? 1
@@ -859,9 +860,13 @@ export class WritingRunner {
     const drafted = attempts.find(attempt => attempt.key.startsWith('settings/batch/') && attempt.status === 'succeeded')
     let excerpts: readonly string[] = []
     if (drafted === undefined) {
-      const official = await attemptSettingsOfficialRetrieval(this.ctx, inv.exec, `Settings for ${needed.join(', ')}`)
-      if (official.kind === 'failed') throw official.error
-      if (official.kind === 'used') excerpts = official.excerpts
+      // researchEnabled=false skips official retrieval for settings as well, so nothing calls web_search or web_fetch.
+      // A run that never recorded the switch keeps researching, matching the historical-compatible default.
+      if (inv.run.executionLimits.researchEnabled !== false) {
+        const official = await attemptSettingsOfficialRetrieval(this.ctx, inv.exec, `Settings for ${needed.join(', ')}`)
+        if (official.kind === 'failed') throw official.error
+        if (official.kind === 'used') excerpts = official.excerpts
+      }
     } else excerpts = officialExcerptsFromPrompt(this.runs.storedPrompt(inv.actor, inv.run.id, drafted.key) ?? '')
     const planId = await this.ensureSettingsResearch(inv, brief)
     const groups = planSettingsBatches(needed, inv.run.limits.maxOutputBytes)
@@ -1614,8 +1619,9 @@ export class WritingRunner {
           ? 'Research is disabled for this run. Resolve this output from the supplied inputs.'
           : 'Remaining research call budget is below the configured floor. Resolve this output from the supplied inputs.'
         const recorded = await this.service.recordInputOnlyResearch(inv.actor, { novelId: inv.run.novelId, briefArtifactId: inv.run.briefArtifactId, requestId: requestId(inv.run, key), reason })
-        // Outline and body stay input-only. A settings dimension still asks the host for official text, and any used excerpts reach the settings candidate.
-        if (!isSettingsOutputTarget(outputTarget)) return { planId: recorded.planId, officialExcerpts: [] as readonly string[] }
+        // Outline and body stay input-only. A settings dimension still asks the host for official text when only the
+        // call budget sent it here; researchEnabled=false skips that official retrieval too, so no web tool runs.
+        if (skip === 'disabled' || !isSettingsOutputTarget(outputTarget)) return { planId: recorded.planId, officialExcerpts: [] as readonly string[] }
         const official = await attemptSettingsOfficialRetrieval(this.ctx, inv.exec, purpose)
         if (official.kind === 'failed') throw official.error
         return { planId: recorded.planId, officialExcerpts: official.kind === 'used' ? official.excerpts : [] }
@@ -2200,6 +2206,27 @@ export class WritingRunner {
     return (await known).has(effort)
   }
 
+  /**
+   * Novel title for one human-facing stage label. A failed read omits the book prefix instead of failing the stage.
+   * @param inv - The owning invocation.
+   * @returns The applied novel title, or an empty string when it cannot be read.
+   */
+  private stageNovelTitle(inv: Invocation): string {
+    try { return this.service.getNovel(inv.actor, inv.run.novelId).title }
+    catch { return '' }
+  }
+
+  /**
+   * Earlier durable attempts of one exact stage key, excluding the attempt this call is executing.
+   * @param inv - The owning invocation.
+   * @param key - The durable stage key, for example `body/3/candidate/1`.
+   * @returns The count of prior same-key attempts, or 0 when the run cannot be read.
+   */
+  private earlierAttemptCount(inv: Invocation, key: string): number {
+    try { return Math.max(0, this.runs.get(inv.actor, inv.run.id).attempts.filter(attempt => attempt.key === key).length - 1) }
+    catch { return 0 }
+  }
+
   private async capture(inv: Invocation, key: string, prompt: string, refs: readonly ArtifactRef[], outputSchema: object, allowedTools: readonly string[], authorizeTool?: StageRequest['authorizeTool'], readView: 'stored' | 'prose' | 'feed' = 'stored', feedChapter?: number, modelRole: WritingModelRole | 'inherit' = 'inherit', direct = false, malformedRetryLimit?: number, reviewChapter?: number, plainProse?: DirectPlainProse): Promise<CapturedStage> {
     const stageTimeoutMs = stageDeadlineMs(key, inv.run.executionLimits.stageTimeoutMs)
     const unknownRetryLimit = gradedStageOf(key) === undefined ? 0 : GRADED_STAGE_UNKNOWN_RETRIES
@@ -2242,7 +2269,9 @@ export class WritingRunner {
           }, { maxStageRequests: inv.run.executionLimits.maxStageRequests, stageTimeoutMs,
             ...(effort === undefined ? {} : { reasoningEffort: effort }),
             ...(route === undefined ? {} : { model: route }) }, async (role, text) => { await this.deliveries.writeGenerationAudit(inv.exec, inv.actor, inv.run.id, attempt.id, role, text) })
-          : await executeStage(this.ctx, inv.exec, { attemptId: attempt.id, prompt, outputSchema, ...(authorizeTool === undefined ? {} : { authorizeTool }),
+          : await executeStage(this.ctx, inv.exec, {
+            attemptId: attempt.id, label: formatStageLabel(this.stageNovelTitle(inv), key, this.earlierAttemptCount(inv, key)),
+            prompt, outputSchema, ...(authorizeTool === undefined ? {} : { authorizeTool }),
             onStarted: async childSessionId => {
               published = true
               if (readView === 'prose') {

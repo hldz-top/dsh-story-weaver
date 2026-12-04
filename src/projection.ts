@@ -6,7 +6,7 @@ import { FsError, type FsPathInfo, type FsTarget } from '@deepseek-ai/dsh-fs'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type { Actor, Artifact, NovelView } from './contracts.ts'
 import type { StoryArtifactPreview } from './preview-result.ts'
-import { artifactMarkdown, legacyArtifactMarkdown } from './artifact-markdown.ts'
+import { artifactMarkdown, legacyArtifactMarkdown, legacyReadableArtifactMarkdown } from './artifact-markdown.ts'
 
 const previewAttempts = 8
 const previewSidecars = 32
@@ -47,21 +47,35 @@ async function readProjection(ctx: Context, exec: ToolExecution, target: FsTarge
  */
 export function projectionTexts(artifact: Artifact, imported = false): { readonly current: string; readonly previous: readonly string[] } {
   const current = artifactMarkdown(artifact, { imported })
-  // Earlier releases wrote one of two shapes: the fenced legacy rendering, or a readable one that still carried
-  // content digests. Both remain recognizable so an unmodified file is replaced rather than duplicated.
-  return { current, previous: [readableWithDigests(artifact, imported), legacyArtifactMarkdown(artifact)] }
+  // Earlier releases wrote the fenced legacy rendering, or a readable one that still carried content digests, or a
+  // readable one that printed the full stored identifiers. All remain recognizable so an unmodified file is replaced
+  // rather than duplicated.
+  return { current, previous: [
+    readableWithDigests(artifact, current),
+    legacyReadableArtifactMarkdown(artifact, imported),
+    legacyReadableWithDigests(artifact, imported),
+    legacyArtifactMarkdown(artifact),
+  ] }
 }
 
 /**
- * The readable rendering as it was published before digests left the projection.
+ * @param artifact - Exact stored version.
+ * @param markdown - One readable rendering of it.
+ * @returns That rendering with the content digest older readable previews carried.
+ */
+function readableWithDigests(artifact: Artifact, markdown: string): string {
+  const ownDigest = `- Artifact SHA-256: ${createHash('sha256').update(artifact.text).digest('hex')}\n`
+  return markdown.replace(/^- Revision: \d+\n/m, match => `${match}${ownDigest}`)
+}
+
+/**
+ * The readable rendering published before provenance ids were shortened, with the digest line that release wrote.
  * @param artifact - Exact stored version.
  * @param imported - Settings dimension adopted through author import.
  * @returns That earlier text.
  */
-function readableWithDigests(artifact: Artifact, imported: boolean): string {
-  const current = artifactMarkdown(artifact, { imported })
-  const ownDigest = `- Artifact SHA-256: ${createHash('sha256').update(artifact.text).digest('hex')}\n`
-  return current.replace(/^- Revision: \d+\n/m, match => `${match}${ownDigest}`)
+function legacyReadableWithDigests(artifact: Artifact, imported: boolean): string {
+  return readableWithDigests(artifact, legacyReadableArtifactMarkdown(artifact, imported))
 }
 
 /**

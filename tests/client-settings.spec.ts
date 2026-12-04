@@ -223,8 +223,10 @@ test('apply mounts the settings page when configForms arrives later and reads a 
 
 test('zh and en settings dictionaries have the same keys', () => {
   expect(Object.keys(en).sort()).toEqual(Object.keys(zh).sort())
-  expect(zh['settings.nav']).toBe('小说写作')
+  expect(zh['settings.nav']).toBe('Story Weaver')
   expect(en['settings.nav']).toBe('Story Weaver')
+  expect(zh['settings.title']).toBe('Dsh Story Weaver')
+  expect(en['settings.title']).toBe('Dsh Story Weaver')
 })
 
 test('apply registers the settings section and refreshes its label when the locale changes', () => {
@@ -236,13 +238,19 @@ test('apply registers the settings section and refreshes its label when the loca
   expect(icon).toHaveLength(1)
   expect(section[0]?.options).toMatchObject({ id: 'dsh-story-weaver', order: 65, locale: 'dsh-story' })
   expect(icon[0]?.options).toMatchObject({ id: 'dsh-story-weaver' })
-  expect(section[0]?.label()).toBe('小说写作')
+  expect(section[0]?.label()).toBe('Story Weaver')
   expect(harness.served).toEqual([['dsh-story-weaver']])
+  const mountsBefore = harness.sectionMounts
+  const bindsBefore = harness.bindCalls
   harness.locale = 'en'
   harness.emit('locale/change')
+  // zh and en now share the same navigation label, so the remount itself proves locale/change was handled.
+  expect(harness.sectionMounts).toBe(mountsBefore + 1)
   const refreshed = harness.registrations.filter(item => item.name === 'settings.section')
   expect(refreshed).toHaveLength(1)
+  expect(refreshed[0]).not.toBe(section[0])
   expect(refreshed[0]?.label()).toBe('Story Weaver')
+  expect(harness.bindCalls).toBeGreaterThan(bindsBefore)
   expect(harness.registrations.filter(item => item.name === 'settings.section.icon')).toHaveLength(1)
 })
 
@@ -339,12 +347,15 @@ function settingsHarness(options: { forms: boolean; whileServed: boolean; catalo
   const listeners = new Map<string, (() => void)[]>()
   const served: string[][] = []
   let locale: 'zh' | 'en' = 'zh'
+  let sectionMounts = 0
+  let bindCalls = 0
   const slots = {
     inject: (_name: string, callback: () => (() => void) | void) => {
       const dispose = callback()
       return () => dispose?.()
     },
     register: (entry: Registration['options'] & { name: string }, _component: unknown) => {
+      if (entry.name === 'settings.section') sectionMounts += 1
       const record: Registration = { name: entry.name, options: entry, label: () => entry.label?.() ?? '' }
       registrations.push(record)
       return () => {
@@ -372,7 +383,14 @@ function settingsHarness(options: { forms: boolean; whileServed: boolean; catalo
     get: (name: string) => name === 'configForms' ? configForms : name === 'remote' ? remote : undefined,
     locale: {
       register: () => () => {},
-      bind: () => (key: string) => key === 'settings.nav' ? (locale === 'zh' ? '小说写作' : 'Story Weaver') : key,
+      bind: (namespace: string) => {
+        expect(namespace).toBe('dsh-story')
+        return (key: string) => {
+          bindCalls += 1
+          const dictionary = (locale === 'zh' ? zh : en) as Record<string, string>
+          return dictionary[key] ?? key
+        }
+      },
     },
     slots,
   }
@@ -387,6 +405,8 @@ function settingsHarness(options: { forms: boolean; whileServed: boolean; catalo
     served,
     get locale() { return locale },
     set locale(next: 'zh' | 'en') { locale = next },
+    get sectionMounts() { return sectionMounts },
+    get bindCalls() { return bindCalls },
     emit(event: string) { for (const listener of listeners.get(event) ?? []) listener() },
     injected: () => registrations.find(item => item.name === 'settings.section')?.options.inject?.(),
   }
@@ -427,11 +447,11 @@ function realSlots(registrations: Registration[]) {
   }
 }
 
-/** Minimal locale service that resolves the navigation label like the host dictionaries do. */
+/** Minimal locale service that resolves copy from the real Chinese dictionary like the host does. */
 function realLocale() {
   return {
     register: () => () => {},
-    bind: () => (key: string) => key === 'settings.nav' ? '小说写作' : key,
+    bind: () => (key: string) => (zh as Record<string, string>)[key] ?? key,
   }
 }
 

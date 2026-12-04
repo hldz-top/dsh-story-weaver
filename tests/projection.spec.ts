@@ -16,7 +16,7 @@ import { z } from 'zod'
 import * as Story from '../src/index.ts'
 import { mountPluginRuntime } from './support/plugin-runtime.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import { legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
+import { artifactMarkdown, legacyArtifactMarkdown, legacyReadableArtifactMarkdown } from '../src/artifact-markdown.ts'
 import { parseNovelId, parseRequestId, type NovelView } from '../src/contracts.ts'
 import { parseStoryArtifactPreview } from '../src/preview-result.ts'
 import { ScriptedModel, stop } from './support/model.ts'
@@ -148,6 +148,26 @@ it('replaces an unmodified 0.2.1 preview with specification ids without changing
   expect(again.path).toBe(opened.path)
   expect(await readFile(again.path, 'utf8')).toBe(published)
   expect(ctx.story.getArtifact(actor, { novelId: novel.id, artifactId: stored.id })).toEqual(stored)
+})
+
+it('replaces an unmodified readable preview that printed full stored identities instead of duplicating it', async () => {
+  const { ctx, cwd, actor, createNovel, preview } = await setup()
+  const novel = await createNovel('A mystery set in a fictional harbor.')
+  const plan = await ctx.story.startResearch(actor, { novelId: novel.id, requestId: parseRequestId('legacy-readable'), briefArtifactId: novel.brief.id,
+    questions: [{ id: 'genre', kind: 'creative', question: 'Choose a genre', reason: 'An authorial decision' }] }, 0)
+  const stored = ctx.story.getArtifact(actor, { novelId: novel.id, artifactId: plan.planId })
+  const directory = join(cwd, '.dsh-story', novel.id)
+  await mkdir(directory, { recursive: true })
+  const file = join(directory, `${stored.id}.md`)
+  // An 0.8.0 preview printed the stored 36-character identities in readable Markdown.
+  await writeFile(file, legacyReadableArtifactMarkdown(stored), 'utf8')
+  const opened = successfulPreview(await preview(novel, stored.id))
+  expect(opened.path).toBe(file)
+  const published = await readFile(opened.path, 'utf8')
+  expect(published).toBe(artifactMarkdown(stored))
+  expect(published).toContain('## Provenance')
+  expect(published).toMatch(/- Artifact: artifact_[0-9a-f]{8}\n/)
+  expect(published).not.toMatch(/artifact_[0-9a-f]{8}-[0-9a-f]{4}-/u)
 })
 
 it('rejects an artifact belonging to another novel before creating any projection', async () => {

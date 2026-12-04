@@ -64,6 +64,36 @@ it('admits the first child request only after its durable association completes'
   } finally { await handle.close() }
 })
 
+it('labels the native child with a supplied Chinese book-and-step label while still associating it', async () => {
+  const label = '绝对幸运修仙 · 第1章正文'
+  const fixture = await useStageFixture(() => call('structured_output', { prose: 'The labelled chapter.' }))
+  let started: SessionId | undefined
+  const path = join(fixture.root, 'stage-label.json')
+  const outcome = await fixture.run(exec => executeStage(fixture.ctx, exec, {
+    attemptId: 'attempt-label', label, prompt: 'Write the labelled chapter.', outputSchema,
+    onStarted: async childSessionId => {
+      started = childSessionId
+      await writeFile(path, JSON.stringify({ childSessionId }))
+    },
+  }, config))
+  expect(outcome.status).toBe('fulfilled')
+  expect(outcome.status === 'fulfilled' ? outcome.value.structured : undefined).toEqual({ prose: 'The labelled chapter.' })
+  const association: { childSessionId: string } = JSON.parse(await readFile(path, 'utf8'))
+  if (started === undefined) throw new Error('Missing child association')
+  expect(association.childSessionId).toBe(started)
+  expect(outcome.status === 'fulfilled' ? outcome.value.childSessionId : undefined).toBe(started)
+  const handle = await fixture.ctx.sessionPersistence.open(SessionId(association.childSessionId), 'read')
+  try {
+    const { events } = await handle.read()
+    const descriptor = events.find(event => event.type === 'subagent/descriptor')
+    expect(descriptor?.data).toMatchObject({ mode: 'continuable', label, provider: 'stage-spawn' })
+    expect(JSON.stringify(descriptor?.data)).not.toContain('attempt_')
+    expect(events.filter(event => event.type === 'tool/call')).toHaveLength(1)
+    expect(events.some(event => event.type === 'user/message' && event.data.content.some(block => block.type === 'text' && block.text === 'Write the labelled chapter.'))).toBe(true)
+  } finally { await handle.close() }
+  expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
+})
+
 it('stops invalid structured-output retries at the configured native request budget', async () => {
   const fixture = await useStageFixture((_request, index) => call('structured_output', { prose: index < 3 ? 42 : 'Must not reach this retry.' }))
   const outcome = await fixture.run(exec => executeStage(fixture.ctx, exec, {

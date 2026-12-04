@@ -4,32 +4,65 @@ kind: "package-bundle"
 ---
 # DSH Story Weaver
 
-`dsh-story-weaver` 是一款运行在 DSH 宿主环境中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到章节正文创作与审校的完整流程。
+`dsh-story-weaver` 是运行在 DSH 宿主中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.1` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
 
-## 核心功能
+## 一键安装
 
-- **多维设定与题材调研**：围绕题材类型、受众、风格基调、时空背景、主角人设、金手指与核心主线等维度自动开展背景调研，生成结构化的小说设定集，并支持导入作者自定义设定。
-- **全书大纲与章节细纲**：基于生效的设定集自动规划全书故事脉络与分章细纲，明确每章核心事件与节奏。
-- **正文创作与连贯性校验**：按章节细纲生成小说正文（默认单章 3,000–5,000 字），每一章均经过正文质量评审与前后剧情连贯性校验，自动修复字数偏差、设定矛盾或剧情断层。已采纳正文的修补默认只返回补丁。补丁套用失败会带上错误再试一次；再次失败则留下已采纳正文。只有显式打开 `bodyPatchFallback` 时，才会在连续两次补丁被拒之后请求整章重写。第一章开头 50 个 Story 字内要出现人物、事件和冲突。正文除此以外已经通过时，缺了只记一条提示，不另开修补，也不因此失败。若这一轮本来就要为别的原因修补，这条提示会写进那次修补。
-- **去 AI 味写作与审校**：深度集成开源去 AI 味项目 [lieflat-less-ai-tone](https://github.com/larashero3-dotcom/lieflat-less-ai-tone)（MIT License）。写作提示仍提醒避免翻案腔、套话和名词化总结；评审按密度给出 hint / notice / heavy 分级。文风问题可标可选 `poison`（`false-target`、`synonym`、`forced`、`none`）：错靶、近义替换、强行对照，`none` 表示宿主标记是正当用法。默认 `aiToneRepairFloor` 为 `heavy`：只有标了 poison 且不是 `none`、并且等级达到门槛的句子会再修，notice 只记录，hint 忽略。若正文原本已干净、只因 heavy 三毒进入额外修补，预算用尽仍未收敛，则回退并应用最后一版干净正文，未解决的三毒只作提示。文笔和 AI 味不会因此打回整章或阻止应用。对话不参与检测。硬性阻断仍只针对义务缺失、设定或人设矛盾、跨章连续性冲突，以及宿主对整章字数的验收。
-- **局部修订与断点续跑**：支持单独修订某一项设定、全书大纲或章节细纲，并按需更新受影响的下游内容；所有阶段产物与运行状态均持久化保存在本地存储中，支持随时中断与恢复运行。
-- **版本化预览**：支持将设定、大纲、正文及评审记录一键导出为带版本的 Markdown 文件，在会话中直接预览。
+DSH Desktop：
 
-## 安装与卸载
+```sh
+dsh plugin --profile desktop add dsh-story-weaver
+```
 
-在满足 Node ≥ 22.19、DSH 0.2.2-rc.3 及 pnpm（推荐 `11.7.0`）的环境中，通过 DSH CLI 安装：
+DSH Web：
 
 ```sh
 dsh plugin --profile web add dsh-story-weaver
 ```
 
-也可以在 DSH Web 界面的 **Plugins → Add plugin** 中输入 `dsh-story-weaver` 进行安装。
+不习惯用终端也没关系，两种等价方式任选其一：
 
-卸载插件：
+- 在 DSH 对话框中直接输入「安装插件 `dsh-story-weaver`」，由宿主完成安装；
+- 打开「设置 → 插件管理」，搜索 `dsh-story-weaver` 后点击安装。
+
+升级到最新版本：
 
 ```sh
+dsh plugin --profile desktop update dsh-story-weaver
+dsh plugin --profile web update dsh-story-weaver
+```
+
+卸载（仅移除插件本身）：
+
+```sh
+dsh plugin --profile desktop remove dsh-story-weaver
 dsh plugin --profile web remove dsh-story-weaver
 ```
+
+安装或升级完成后，在「设置 → Story Weaver」中确认配置页正常打开，即表示插件已生效。
+
+## 核心功能
+
+- **原生可视化设置页**：在「设置 → Story Weaver」中把写作流程拆成 5 个独立环节——设定构建、规划与大纲、正文写作、评审与核查、连续性记录——每个环节都能单独选择模型，并按所选模型公布的能力动态联动思考强度；保存即热生效，不必重启 DSH。
+- **多维设定与可控外部研究**：围绕题材类型、受众、风格基调、时空背景、主角人设、金手指与核心主线等维度生成结构化设定集，并可导入作者自定义设定。外部研究默认关闭，新书开写不会被联网卡住；开启后自动检索并在资料抓取不可用时降级保留摘要，不让失败被悄悄吞掉。
+- **戏剧张力驱动的大纲与正文**：基于生效设定规划全书脉络与分章细纲，再按细纲生成正文（默认单章 3,000–5,000 字）；每一章都经过正文质量评审与前后剧情连贯性校验，字数偏差、设定矛盾与剧情断层会被自动修复。已采纳正文的修补默认只返回补丁，补丁套用失败会带着错误重试一次，仍然失败则保留已采纳正文，不静默回退。
+- **局部修订与断点续跑**：可以只修订某一项设定、全书大纲或章节细纲，并按需重建受影响的下游内容；所有阶段产物与运行状态都持久化在本地存储，中断后可从断点继续，不会重发结果未知的模型请求。
+- **深度去 AI 味审校**：检测翻案腔、套话、名词化总结与高频结构病，按密度分为 hint / notice / heavy 三级；文风问题带可选 `poison` 标记（`false-target`、`synonym`、`forced`、`none`），只有达到门槛的真实问题才会进入额外修补，干净正文不会被硬性退回。硬性阻断只针对义务缺失、设定或人设矛盾、跨章连续性冲突与宿主字数验收。
+- **互动 HTML 阅读档案**：一键生成可交互的阅读档案，包含多源人物关系网，以及设定、大纲、正文、伏笔的分类浏览；子智能体执行时显示中文步骤标签，长任务进度一眼可读。
+
+## 安装与卸载
+
+运行环境要求：
+
+- Node.js `^22.19.0 || >=24`；
+- DSH `>=0.2.2-rc.3 <0.3.0-0`（整个 `0.2.x` 系列均可加载，`0.3.0` 及以上需要新的插件版本）；
+- 包管理器推荐 pnpm `11.7.0`。
+
+完整的安装、升级与卸载命令见上方「一键安装」。三条常用排查思路：
+
+- 安装后设置页未出现：确认当前 profile 与安装时使用的 `--profile` 一致（`desktop` 或 `web`）；
+- 提示找不到版本：确认包名拼写为 `dsh-story-weaver`，且 npm registry 指向公共仓库；
+- 安装后功能异常：先升级到最新版本并重启 DSH，再重试。
 
 ## 常用工具
 
@@ -46,12 +79,21 @@ dsh plugin --profile web remove dsh-story-weaver
 ## 本地开发
 
 ```sh
-npm run typecheck
-npm run lint
-npm test
-npm run build
+pnpm install
+pnpm run typecheck
+pnpm run lint
+pnpm run test
+pnpm run build
+```
+
+从源码检出目录本地安装到 DSH 时，需要使用绝对路径：
+
+```sh
+dsh plugin --profile web add file:/absolute/path/to/dsh_story_weaver
 ```
 
 ## 致谢与开源许可
 
 本项目的去 AI 味检测规则与写作约束改编自 [lieflat-less-ai-tone](https://github.com/larashero3-dotcom/lieflat-less-ai-tone)（Copyright (c) 2026 shiujan，基于 [MIT 许可证](third_party/lieflat-less-ai-tone.LICENSE) 授权）。
+
+本项目以 MIT 许可证开源，欢迎在 DSH 社区中使用并反馈问题。

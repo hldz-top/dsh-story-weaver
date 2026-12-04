@@ -1,13 +1,12 @@
 /** Novel creation and exact creative-brief versions over the host storage domain. */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { z } from 'zod'
-import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Domain, DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { researchSelectedConclusions, type ResearchSelection, type ResearchSelectedFinding, type SelectedResearchObservation } from './research-selection.ts'
 import type { Actor, Artifact, ArtifactId, ArtifactKind, ArtifactRef, ArtifactRequest, ArtifactSlice, CreateNovelRequest, NovelId, NovelView, ReadArtifactRequest, RequestId, ResearchCall, ResearchLimits, ResearchObservation, ResearchRequest, ResearchView, SaveBriefRequest, StartResearchRequest, WritingLimits } from './contracts.ts'
-import { nextArtifactId, WritingError } from './contracts.ts'
+import { nextArtifactId, nextNovelId, WritingError } from './contracts.ts'
 import { checkModelArtifactBytes } from './stage-rejection.ts'
 import { writingDomain, type NovelRecord, type ResearchRecord, type SettingsRecord } from './records.ts'
 import { parseSelectedFindings, researchEvidenceContentSchema, researchPlanContentSchema, researchQuestions } from './research.ts'
@@ -103,7 +102,7 @@ export class WritingService {
   }
 
   private async persistNovel(actor: Actor, request: CreateNovelRequest, hash: string): Promise<NovelView> {
-    const id = brandString<NovelId>(`novel_${randomUUID()}`)
+    const id = nextNovelId(candidate => this.domain.table('novels').get(candidate) !== undefined)
     const artifact = this.artifact(id, 1, request.brief, 'creative-brief')
     await this.domain.table('artifacts').put(artifact.id, artifact)
     actor.signal?.throwIfAborted()

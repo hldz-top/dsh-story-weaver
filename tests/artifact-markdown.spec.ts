@@ -6,6 +6,9 @@ import { parseArtifactId, parseNovelId, type Artifact, type ArtifactKind } from 
 
 const novelId = parseNovelId('novel_00c38d7c-50d8-4a1b-93f0-188daf5a9859')
 const artifactId = parseArtifactId('artifact_00c38d7c-50d8-4a1b-93f0-188daf5a9859')
+// Historical identities keep their stored 36-character UUID; every readable projection shortens them.
+const novelShort = 'novel_00c38d7c'
+const artifactShort = 'artifact_00c38d7c'
 const inputs = { version: 1, novelId, briefArtifactId: artifactId, sessionId: 'author', startSeq: 10 }
 
 function artifact(kind: ArtifactKind, text: string): Artifact {
@@ -24,7 +27,7 @@ it('renders plan classifications, questions and reasons with provenance instead 
   expect(markdown).toContain('# Research plan\n')
   expect(markdown).toContain('Classification: Creative decision')
   expect(markdown).toContain('Classification: Creative decision\n\n为何留下？\n\nReason\n\n由作者决定。')
-  expect(markdown).toContain('## Provenance\n\n- Artifact: ' + artifactId + '\n- Kind: research-plan\n')
+  expect(markdown).toContain('## Provenance\n\n- Artifact: ' + artifactShort + '\n- Kind: research-plan\n')
   expect(markdown).toContain('\n- Session: author\n- Start sequence: 10\n')
   expect(markdown).not.toContain('```')
   expect(markdown).not.toContain(text)
@@ -75,7 +78,7 @@ it('renders the complete settings dimension, facts and exact input versions as a
   expect(markdown).not.toContain('```')
   expect(markdown).toContain('## Fact 1\n\nFact ID\n\ngenre\n\nStatement\n\nA mystery.')
   expect(markdown).toContain('## Fact 2\n\nFact ID\n\nworld\n\nStatement\n\nA fictional harbor.')
-  expect(markdown).toContain('Input 1 artifact: ' + artifactId)
+  expect(markdown).toContain('Input 1 artifact: ' + artifactShort)
   // The readable projection carries no content digest: the artifact id names the exact stored version.
   expect(markdown).not.toContain('SHA-256')
   expect(markdown).toContain('Kind: settings-dimension')
@@ -98,15 +101,15 @@ it('renders review checks, blocking and advisory issues, quoted evidence and exa
   expect(markdown).toContain('Review result: Blocking issues found')
   expect(markdown).toContain('Blocking issues: 1\n\nAdvisory issues: 1')
   expect(markdown).toContain('## Check 1\n\nCategory: Consistency\n\nSummary\n\nThe two versions disagree.')
-  expect(markdown).toContain('Source artifact: ' + artifactId + '\n\n> &#96;&#96;&#96;&#96;  \n> &#35; A quoted heading  \n> The lighthouse was dark.')
+  expect(markdown).toContain('Source artifact: ' + artifactShort + '\n\n> &#96;&#96;&#96;&#96;  \n> &#35; A quoted heading  \n> The lighthouse was dark.')
   expect(markdown).not.toContain('```')
   expect(markdown).toContain('## Issue 1\n\nSeverity: Blocking\n\nCategory: Consistency')
   expect(markdown).toContain('Issue ID\n\nlight\n\nLocation\n\nOpening scene\n\nFinding\n\nKeep the light off.')
   expect(markdown).toContain('## Issue 2\n\nSeverity: Advisory\n\nCategory: Style')
   expect(markdown).toContain('Vary the sentence rhythm.')
-  expect(markdown).toContain('Source artifact: ' + reviewedId + '\n\n> The harbor waited.')
-  expect(markdown).toContain('Reviewed artifact: ' + reviewedId)
-  expect(markdown).toContain('Input 1 artifact: ' + artifactId)
+  expect(markdown).toContain('Source artifact: artifact_00000000\n\n> The harbor waited.')
+  expect(markdown).toContain('Reviewed artifact: artifact_00000000')
+  expect(markdown).toContain('Input 1 artifact: ' + artifactShort)
   expect(markdown).not.toContain('SHA-256')
   expect(markdown).not.toContain('Status: Applied')
 })
@@ -161,8 +164,8 @@ it('renders chapter plans, complete scene prose and actual continuity without dr
   const prose = '夜色沉沉。'.repeat(1000) + '\nEND-BODY'
   const body = { version: 1, inputRefs, chapterNumber: 1, scenes: [{ sceneId: 'search', text: prose }] }
   const chapter = artifactMarkdown(artifact('body', JSON.stringify(body)))
-  expect(chapter).toContain('## Prose\n\n' + '夜色沉沉。'.repeat(1000) + '  \nEND-BODY\n\n## Provenance\n\n- Artifact: ' + artifactId + '\n- Kind: body\n- Revision: 1\n')
-  expect(chapter).toContain('\n- Scene: search\n- Input artifact: ' + artifactId + '\n')
+  expect(chapter).toContain('## Prose\n\n' + '夜色沉沉。'.repeat(1000) + '  \nEND-BODY\n\n## Provenance\n\n- Artifact: ' + artifactShort + '\n- Kind: body\n- Revision: 1\n')
+  expect(chapter).toContain('\n- Scene: search\n- Input artifact: ' + artifactShort + '\n')
   expect(chapter).not.toContain('SHA-256')
   expect(chapter).not.toContain('```')
   const continuity = { version: 1, inputRefs, chapterNumber: 1, summary: 'The keeper has the manifest.', characters: [{ name: 'Keeper', state: 'At the tower.' }],
@@ -205,4 +208,37 @@ it('keeps the previous fenced rendering byte-exact so unmodified older preview f
   expect(artifactMarkdown(stored)).toContain('## Prose\n\n潮水退去。&#96;&#96;\n\n灯亮了。\n\n## Provenance\n\n- Artifact: ')
   const brief = artifact('creative-brief', '# 简报')
   expect(legacyArtifactMarkdown(brief)).toBe(artifactMarkdown(brief))
+})
+
+it('prints historical 36-character identities in Provenance as git-style 8-character ids', () => {
+  const inputRefs = [{ artifactId, sha256: 'a'.repeat(64) }]
+  const outline = { version: 1, inputRefs, chapterNumber: 1, title: 'Fog', throughLine: 'Find the manifest.', constraints: [],
+    scenes: [{ id: 'search', purpose: 'Locate the hidden log.', action: 'Search the tower.', obligationIds: ['manifest'] }],
+    obligations: [{ id: 'manifest', description: 'Recover the manifest.' }] }
+  const stored = artifact('chapter-outline', JSON.stringify(outline))
+  const markdown = artifactMarkdown(stored)
+  const provenance = markdown.slice(markdown.indexOf('## Provenance'))
+  expect(provenance).toContain(`- Artifact: ${artifactShort}`)
+  expect(provenance).toContain(`- Novel: ${novelShort}`)
+  expect(provenance).toContain(`- Input artifact: ${artifactShort}`)
+  // No readable text keeps a historical UUID tail; the stored record and every SHA-256 digest are untouched.
+  expect(markdown).not.toMatch(/(?:artifact|novel)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/u)
+  expect(stored.id).toBe(artifactId)
+  expect(stored.novelId).toBe(novelId)
+})
+
+it('keeps git-style 8-character identities unchanged in Provenance', () => {
+  const shortNovel = parseNovelId('novel_6bdb3a47')
+  const shortArtifact = parseArtifactId('artifact_ef0b0569')
+  const text = JSON.stringify({ version: 1, inputRefs: [{ artifactId: shortArtifact }], chapterNumber: 1, title: 'Fog',
+    throughLine: 'Find the manifest.', constraints: [],
+    scenes: [{ id: 'search', purpose: 'Locate the hidden log.', action: 'Search the tower.', obligationIds: ['manifest'] }],
+    obligations: [{ id: 'manifest', description: 'Recover the manifest.' }] })
+  const stored: Artifact = { id: shortArtifact, novelId: shortNovel, kind: 'chapter-outline', revision: 1, text,
+    chars: [...text].length, bytes: Buffer.byteLength(text) }
+  const markdown = artifactMarkdown(stored)
+  const provenance = markdown.slice(markdown.indexOf('## Provenance'))
+  expect(provenance).toContain('- Artifact: artifact_ef0b0569')
+  expect(provenance).toContain('- Novel: novel_6bdb3a47')
+  expect(provenance).toContain('- Input artifact: artifact_ef0b0569')
 })

@@ -1,5 +1,5 @@
 /** Durable writing-run progress in the host's existing storage domain facility. */
-import { randomUUID } from 'node:crypto'
+import { randomBytes } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { QuoteRepair } from './evidence-quote.ts'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
@@ -12,12 +12,24 @@ import { AI_TONE_REPAIR_FLOORS } from './ai-tone.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion } from './stage-prompts.ts'
 import { artifactIdSchema, novelIdSchema, requestIdSchema, type Actor, type NovelId } from './contracts.ts'
 
-/** Opaque identity of one durable writing request. */
+/** Opaque identity of one durable writing request. New runs carry the git-style short form; stored UUID runs stay readable. */
 export type RunId = Branded<'story-run'>
-const runIdSchema = z.string().regex(/^run_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).transform(brandString<RunId>)
-/** Opaque identity of one prepared native stage invocation. */
+const runIdSchema = z.string().regex(/^run_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/).transform(brandString<RunId>)
+/** Opaque identity of one prepared native stage invocation. New attempts carry the git-style short form; stored UUID attempts stay readable. */
 export type AttemptId = Branded<'story-attempt'>
-const attemptIdSchema = z.string().regex(/^attempt_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).transform(brandString<AttemptId>)
+const attemptIdSchema = z.string().regex(/^attempt_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/).transform(brandString<AttemptId>)
+/**
+ * @param prefix - Identifier field prefix, including its trailing underscore.
+ * @param exists - Whether the candidate is already stored.
+ * @returns `prefix` and eight random lowercase hex characters no stored record uses.
+ */
+function nextShortHex(prefix: string, exists: (id: string) => boolean): string {
+  for (let attempt = 0; attempt < 4096; attempt += 1) {
+    const id = `${prefix}${randomBytes(4).toString('hex')}`
+    if (!exists(id)) return id
+  }
+  throw new Error(`${prefix.slice(0, -1)} id space is exhausted`)
+}
 /** @param value - Tool or wire run identifier. @returns An admitted opaque run identifier. */
 export function parseRunId(value: unknown): RunId { return runIdSchema.parse(value) }
 /** @param value - Tool or wire attempt identifier. @returns An admitted opaque attempt identifier. */
@@ -232,7 +244,7 @@ export class RunStore {
       validateRevisionBudget(parsed.data, this.limits)
       const holder = current.runs.find(active)
       if (holder !== undefined) throw new ActiveRunError('The novel already has an unfinished writing run', holder.id)
-      result = { ...request, limits: { ...this.limits }, id: brandString<RunId>(`run_${randomUUID()}`), status: 'running', startedBy: actor.sessionId, lastResumedBy: actor.sessionId, attempts: [], error: null, promptVersion }
+      result = { ...request, limits: { ...this.limits }, id: brandString<RunId>(nextShortHex('run_', candidate => this.runIdTaken(candidate))), status: 'running', startedBy: actor.sessionId, lastResumedBy: actor.sessionId, attempts: [], error: null, promptVersion }
       return { ...current, version: 2, runs: [...current.runs, result] }
     })
     if (result === undefined) fail('corrupt-run', 'Run creation did not produce a record')
@@ -296,7 +308,7 @@ export class RunStore {
         if (previous.status !== 'failed' && previous.status !== 'unknown') return current
       }
       if (current.attempts.length >= current.limits.maxAttempts) fail('attempt-budget', 'Writing run exhausted its prepared attempt budget')
-      const next: AttemptRecord = { id: brandString<AttemptId>(`attempt_${randomUUID()}`), parentSessionId: actor.sessionId, request, status: 'prepared', childSessionId: null, output: null, error: null, retryAuthorized: false }
+      const next: AttemptRecord = { id: brandString<AttemptId>(nextShortHex('attempt_', candidate => this.attemptIdTaken(candidate))), parentSessionId: actor.sessionId, request, status: 'prepared', childSessionId: null, output: null, error: null, retryAuthorized: false }
       return { ...current, attempts: [...current.attempts.map(attempt => attempt.id === previous?.id ? { ...attempt, retryAuthorized: false } : attempt), next] }
     })
     const attempt = run.attempts.findLast(item => item.request.key === request.key)
@@ -481,6 +493,26 @@ export class RunStore {
 
   private own(actor: Actor, record: NovelRuns): void {
     if (actor.workspace !== record.workspace) fail('workspace-mismatch', 'Writing run belongs to another workspace')
+  }
+  /**
+   * @param candidate - Free-form eight-hex candidate, suffixed by {@link nextShortHex}.
+   * @returns Whether any stored run already owns that id.
+   */
+  private runIdTaken(candidate: string): boolean {
+    for (const [, record] of this.domain.table('novels').entries()) {
+      if (record.runs.some(run => run.id === candidate)) return true
+    }
+    return false
+  }
+  /**
+   * @param candidate - Free-form eight-hex candidate, suffixed by {@link nextShortHex}.
+   * @returns Whether any stored attempt, or an output record keyed by it, already owns that id.
+   */
+  private attemptIdTaken(candidate: string): boolean {
+    for (const [, record] of this.domain.table('novels').entries()) {
+      if (record.runs.some(run => run.attempts.some(attempt => attempt.id === candidate))) return true
+    }
+    return this.domain.table('outputs').get(brandString<AttemptId>(candidate)) !== undefined
   }
   private async ensureNovel(actor: Actor, novelId: NovelId): Promise<void> {
     if (this.domain.table('novels').get(novelId) !== undefined) return

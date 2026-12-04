@@ -36,8 +36,9 @@ function record(value: unknown, keys: readonly string[]): value is Record<string
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
 }
 function text(value: unknown): value is string { return typeof value === 'string' && value.trim().length > 0 }
+/** Browser-safe copy of the novel identity grammar: new ids are eight hex characters, stored UUID ids stay readable. */
 function novelId(value: unknown): value is string {
-  return typeof value === 'string' && /^novel_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+  return typeof value === 'string' && /^novel_(?:[0-9a-f]{8}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/.test(value)
 }
 function source(value: unknown): value is StoryStageDeliverySource {
   return (record(value, ['kind', 'artifactId']) && value.kind === 'artifact' && text(value.artifactId))

@@ -11,7 +11,6 @@ import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ResearchNecessity } from './research-planning.ts'
 import type { ResearchStageRequest } from './research-stage.ts'
 
-const OFFICIAL_TOOLS = ['web_search', 'web_fetch'] as const
 const EXCERPT_CHARS = 400
 const EXCERPT_TOTAL = 1200
 /** Selection failures and a tool the step cannot admit. WEB_PROVIDER_ERROR stays a real failure. */
@@ -24,12 +23,14 @@ export function isSettingsOutputTarget(target: object): boolean {
 
 /**
  * Classify one official-retrieval failure. Unavailable and quota/billing are silent for settings.
- * Every other failure stays fail-close.
+ * Every other failure stays fail-close. An HTTP 404 means the endpoint itself is not served
+ * (e.g. api.deepseek.com/v1/tools/fetch), so it is unavailable rather than a transient failure.
  * @param failure - Tool or provider failure text, code, and HTTP status when known.
  */
 export function officialRetrievalFailureKind(failure: { readonly message?: string; readonly code?: string; readonly statusCode?: number }): 'unavailable' | 'quota' | 'other' {
   const message = failure.message ?? ''
   const code = failure.code ?? ''
+  if (failure.statusCode === 404 || /\b404\b/.test(message)) return 'unavailable'
   if (UNAVAILABLE_CODES.has(code) || message.includes('WEB_PROVIDER_UNAVAILABLE')) return 'unavailable'
   if (/quota/i.test(code) || /billing/i.test(code) || failure.statusCode === 402 || /\b402\b/.test(message) || /quota/i.test(message) || /billing/i.test(message)) return 'quota'
   return 'other'
@@ -55,20 +56,23 @@ export type SettingsOfficialRetrieval =
   | { readonly kind: 'failed'; readonly error: unknown }
 
 /**
- * Invoke official web_search, then web_fetch when a result has an HTTP(S) URL.
- * Missing tools and unavailable or quota/billing failures skip. Other failures are returned for fail-close.
+ * Invoke official web_search and, when a result has an HTTP(S) URL and web_fetch is admitted, web_fetch.
+ * web_search alone is enough to start: a missing web_fetch, an unserved fetch endpoint (404) or any other
+ * non-cancellation fetch failure degrades to the search excerpts the host already has. Search failures
+ * still follow {@link officialRetrievalFailureKind}: unavailable and quota/billing skip, other fails.
  * @param ctx - Host context whose tool registry owns web_search and web_fetch.
  * @param exec - Parent writing-tool execution and its cancellation signal.
  * @param purpose - Settings research purpose, used only as the search query.
  */
 export async function attemptSettingsOfficialRetrieval(ctx: Context, exec: ToolExecution, purpose: string): Promise<SettingsOfficialRetrieval> {
   const agent = exec.agent
-  if (agent === undefined || OFFICIAL_TOOLS.some(name => ctx.tools.get(name, agent) === undefined)) return { kind: 'skipped', reason: 'unavailable' }
+  if (agent === undefined || ctx.tools.get('web_search', agent) === undefined) return { kind: 'skipped', reason: 'unavailable' }
   const selection = modelSelection(agent)
   if (selection === undefined) return { kind: 'skipped', reason: 'unavailable' }
   const toolSet = await ctx.tools.resolve({ agent, modelSelection: selection, signal: exec.signal })
   try {
-    if (!OFFICIAL_TOOLS.every(name => toolSet.view(agent).has(name))) return { kind: 'skipped', reason: 'unavailable' }
+    const view = toolSet.view(agent)
+    if (!view.has('web_search')) return { kind: 'skipped', reason: 'unavailable' }
     const query = [...purpose.trim()].slice(0, 300).join('').trim()
     const search = await callOfficialTool(ctx, exec, toolSet, 'web_search', { queries: [query.length > 0 ? query : 'settings'] })
     if (search.kind !== 'ok') return search.outcome
@@ -76,10 +80,13 @@ export async function attemptSettingsOfficialRetrieval(ctx: Context, exec: ToolE
     const sources = sourcesOf(value)
     const excerpts = collectExcerpts(textOf(value.content), ...sources.map(source => source.snippet ?? source.summary ?? ''))
     const url = sources.find(source => source.url.startsWith('https://') || source.url.startsWith('http://'))?.url
-    if (url === undefined) return { kind: 'used', excerpts }
+    if (url === undefined || !view.has('web_fetch')) return { kind: 'used', excerpts }
     const fetched = await callOfficialTool(ctx, exec, toolSet, 'web_fetch', { url })
-    if (fetched.kind !== 'ok') return fetched.outcome
-    if (statusOf(fetched.value) === 402) return { kind: 'skipped', reason: 'quota' }
+    // Any non-cancellation fetch failure (404, 402, timeout, provider error, unreadable page) keeps the
+    // search excerpts. callOfficialTool already threw for an aborted parent, so cancellation stays intact.
+    if (fetched.kind !== 'ok') return { kind: 'used', excerpts }
+    const status = statusOf(fetched.value)
+    if (status === 402 || status === 404) return { kind: 'used', excerpts }
     const body = textOf(fetched.value.body && typeof fetched.value.body === 'object' ? (fetched.value.body as { content?: unknown }).content : undefined)
     return { kind: 'used', excerpts: collectExcerpts(...excerpts, body) }
   } finally { toolSet.dispose() }

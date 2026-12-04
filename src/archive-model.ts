@@ -166,6 +166,7 @@ export interface ArchiveStats {
 
 /** The complete value rendered into one self-contained HTML archive. */
 export interface NovelArchiveModel {
+  /** Internal identity only: the renderer never prints it, so no archive page shows a stored 36-character UUID. */
   readonly novelId: string
   readonly title: string
   readonly synopsis: string
@@ -700,48 +701,283 @@ function normalizeRelationships(
 
 function extractRelationships(settings: readonly ArchiveSetting[], chapters: readonly ArchiveChapter[]): NovelArchiveModel['relationships'] {
   const latest = chapters[chapters.length - 1]
+  const heroName = heroNameFromSettings(settings)
+  const specificRoles = specificRoleHints(settings)
+  const genericRoles = genericRoleHints(settings)
   const people = new Map<string, ArchivePerson>()
-  const roleOf = roleHints(settings)
   for (const character of latest?.characters ?? []) {
     const id = personId(character.name)
-    people.set(id, { id, name: character.name, role: character.role || roleOf.get(character.name) || '', state: character.state, hero: false })
+    const role = clean(character.role)
+      || (heroName !== undefined && character.name === heroName ? '主角' : '')
+      || specificRoles.get(character.name)
+      || stateRole(character.state)
+      || genericRoles.get(character.name)
+      || ''
+    people.set(id, { id, name: character.name, role, state: character.state, hero: false })
   }
-  for (const [name, role] of roleOf) {
+  for (const [name, role] of roleHints(settings)) {
     const id = personId(name)
     const current = people.get(id)
     if (current === undefined) people.set(id, { id, name, role, state: '', hero: false })
     else if (current.role.length === 0) people.set(id, { ...current, role })
   }
-  const nodes = markHero([...people.values()], settings).slice(0, 20)
-  const known = new Set(nodes.map(item => item.id))
-  const edges: ArchiveEdge[] = []
-  const seen = new Set<string>()
-  for (const setting of settings.filter(item => item.code === 'g2' || item.code === 'e8' || item.code === 'e2')) {
-    for (const line of setting.markdown.split('\n')) {
-      const match = /([^\s—–\-|：:]{1,12})\s*[—–\-|]\s*([^\s—–\-|：:]{1,12})\s*[：:]\s*(.+)/u.exec(line)
-        ?? /([^\s与和，。]{1,12})(?:与|和)([^\s与和，。：:]{1,12})[：:]\s*(.+)/u.exec(line)
-      if (match === null) continue
-      const left = personId(match[1]!.trim())
-      const right = personId(match[2]!.trim())
-      if (!known.has(left) || !known.has(right) || left === right) continue
-      const key = [left, right].sort().join('|')
-      if (seen.has(key)) continue
-      seen.add(key)
-      const type = match[3]!.trim().slice(0, 40)
-      edges.push({ id: `edge-${edges.length + 1}`, a: left, b: right, type, state: type })
-    }
+  const nodes = markHero([...people.values()], settings).slice(0, MAX_PEOPLE)
+  const byId = new Map(nodes.map(item => [item.id, item]))
+  const known = new Set(byId.keys())
+  const heroId = nodes.find(item => item.hero)?.id
+  const drafts = new Map<string, RelationshipDraft>()
+  const addEdge = (a: string, b: string, detail: string, priority: number) => {
+    if (a === b || !known.has(a) || !known.has(b)) return
+    const state = clean(detail)
+    if (state.length === 0) return
+    const key = [a, b].sort().join('|')
+    const current = drafts.get(key)
+    if (current !== undefined && current.priority >= priority) return
+    drafts.set(key, { a, b, state, priority })
   }
+  addSingleLineEdges(settings, addEdge)
+  addSectionEdges(settings, nodes, heroId, addEdge)
+  addStateFallbackEdges(nodes, heroId, drafts, addEdge)
+  const edges = [...drafts.values()].map((draft, index) => ({
+    id: `edge-${index + 1}`,
+    a: draft.a,
+    b: draft.b,
+    type: relationLabel(draft.state, `${byId.get(draft.a)?.name ?? ''}与${byId.get(draft.b)?.name ?? ''}`),
+    state: draft.state,
+  }))
   const source = latest === undefined ? '设定' : `第 ${latest.chapterNumber} 章续写`
   return { source: nodes.length === 0 ? '' : source, nodes, edges }
 }
 
-function roleHints(settings: readonly ArchiveSetting[]): Map<string, string> {
-  const roles: readonly { readonly code: string; readonly role: string }[] = [
-    { code: 'e1', role: '主角' }, { code: 'e2', role: '情感线' }, { code: 'e3', role: '反派' },
-    { code: 'e4', role: '阶段对手' }, { code: 'e5', role: '助攻' },
-  ]
+interface RelationshipDraft {
+  readonly a: string
+  readonly b: string
+  readonly state: string
+  readonly priority: number
+}
+
+interface MarkdownBlock {
+  readonly level: number
+  readonly title: string
+  readonly text: string
+}
+
+interface NamedRole {
+  readonly name: string
+  readonly role: string
+}
+
+const MAX_PEOPLE = 20
+const MAX_MENTIONS_PER_SECTION = 4
+const SPECIFIC_ROLE_CODES = new Set(['g2', 'e5', 'e6', 'e8', 'e2', 'e3', 'e4'])
+const SECTION_CODES = new Set(['g2', 'e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e8'])
+const SINGLE_LINE_CODES = new Set(['g2', 'e8', 'e2', 'e1', 'e5', 'e6'])
+const GENERIC_ROLE_HINTS: readonly { readonly code: string; readonly role: string }[] = [
+  { code: 'e2', role: '情感线' }, { code: 'e3', role: '反派' },
+  { code: 'e4', role: '阶段对手' }, { code: 'e5', role: '助攻' },
+]
+const GENERIC_ROLES = new Set(GENERIC_ROLE_HINTS.map(item => item.role))
+const HERO_STOPWORDS = new Set(['主角', '设定', '人物', '角色', '简介', '概述', '说明', '关系', '主线', '情节', '开篇', '世界观', '穿越', '处境', '状态', '身份', '当前', '此刻'])
+const ROLE_STOPWORDS = new Set(['关系', '事实', '人物关系', '关系事实', '开篇状态', '此刻想要', '想要', '转变', '供奉', '会什么', '不会什么', '说话', '想事', '处境', '当前', '状态', '做法', '吃法', '用途', '来历', '出处', '价格', '成本', '等级', '境界', '体系', '分类', '规则', '设定', '简介', '概述', '说明', '列表', '一览'])
+
+function addSingleLineEdges(
+  settings: readonly ArchiveSetting[],
+  addEdge: (a: string, b: string, detail: string, priority: number) => void,
+): void {
+  for (const setting of settings.filter(item => SINGLE_LINE_CODES.has(item.code))) {
+    for (const line of setting.markdown.replace(/&#35;|&#x23;/giu, '#').split('\n')) {
+      const match = /([^\s—–\-|：:]{1,12})\s*[—–\-|]\s*([^\s—–\-|：:]{1,12})\s*[：:]\s*(.+)/u.exec(line)
+        ?? /([^\s与和，。]{1,12})(?:与|和)([^\s与和，。：:]{1,12})[：:]\s*(.+)/u.exec(line)
+      if (match === null) continue
+      addEdge(personId(match[1]!.trim()), personId(match[2]!.trim()), match[3]!.trim(), 2)
+    }
+  }
+}
+
+function addSectionEdges(
+  settings: readonly ArchiveSetting[],
+  nodes: readonly ArchivePerson[],
+  heroId: string | undefined,
+  addEdge: (a: string, b: string, detail: string, priority: number) => void,
+): void {
+  const byName = new Map(nodes.flatMap(person => person.name.length === 0 ? [] : [[person.name, person] as const]))
+  for (const setting of settings.filter(item => SECTION_CODES.has(item.code))) {
+    let lastOwnerId: string | undefined
+    for (const block of markdownBlocks(setting.markdown)) {
+      const ownerName = headingName(block.title)
+      const owner = ownerName === undefined ? undefined : byName.get(ownerName)
+      const pairName = relationPairTarget(block.title)
+      const pair = pairName === undefined ? undefined : byName.get(pairName)
+      if (owner !== undefined) {
+        const detail = relationshipDetail(block.text)
+        if (detail !== undefined) {
+          const mentioned = mentionedPeople(detail, owner.id, nodes)
+          if (mentioned.length > 0) {
+            for (const other of mentioned.slice(0, MAX_MENTIONS_PER_SECTION)) addEdge(owner.id, other.id, detail, 3)
+          }
+          if (owner.id !== heroId && heroId !== undefined && !mentioned.some(item => item.id === heroId)) {
+            addEdge(owner.id, heroId, detail, 3)
+          }
+        }
+      }
+      if (pair !== undefined) {
+        const detail = sectionParagraph(block.text)
+        const from = heroId ?? lastOwnerId
+        if (detail !== undefined && from !== undefined) addEdge(from, pair.id, detail, 3)
+      }
+      if (owner !== undefined) lastOwnerId = owner.id
+    }
+  }
+}
+
+function addStateFallbackEdges(
+  nodes: readonly ArchivePerson[],
+  heroId: string | undefined,
+  drafts: ReadonlyMap<string, RelationshipDraft>,
+  addEdge: (a: string, b: string, detail: string, priority: number) => void,
+): void {
+  const linked = new Set<string>()
+  for (const draft of drafts.values()) {
+    linked.add(draft.a)
+    linked.add(draft.b)
+  }
+  const hero = heroId === undefined ? undefined : nodes.find(item => item.id === heroId)
+  for (const person of nodes) {
+    if (person.hero || person.id === heroId || linked.has(person.id) || person.state.length === 0) continue
+    const mentioned = mentionedPeople(person.state, person.id, nodes)
+    const other = hero !== undefined && mentioned.some(item => item.id === hero.id) ? hero : mentioned[0]
+    if (other === undefined) continue
+    addEdge(person.id, other.id, person.state, 1)
+    linked.add(person.id)
+    linked.add(other.id)
+  }
+}
+
+function markdownBlocks(markdown: string): MarkdownBlock[] {
+  const blocks: MarkdownBlock[] = []
+  let level = 0
+  let title = ''
+  let lines: string[] = []
+  const flush = () => {
+    if (title.length > 0) blocks.push({ level, title, text: lines.join('\n').trim() })
+    lines = []
+  }
+  for (const line of markdown.replace(/&#35;|&#x23;/giu, '#').split('\n')) {
+    const heading = /^(#{1,6})\s+(.+)$/u.exec(line.trim())
+    if (heading !== null) {
+      flush()
+      level = heading[1]!.length
+      title = (heading[2] ?? '').trim()
+      continue
+    }
+    lines.push(line)
+  }
+  flush()
+  return blocks
+}
+
+function headingName(title: string): string | undefined {
+  const text = title.trim()
+  const separated = /^([^\s（(：:，,、；;]{1,8})\s*(?:[（(]|[：:])/u.exec(text)
+  if (separated !== null) return separated[1]!.trim()
+  const plain = /^([^\s（(：:，,、；;·]{2,6})$/u.exec(text)
+  return plain?.[1]?.trim()
+}
+
+function relationPairTarget(title: string): string | undefined {
+  const match = /^与\s*([^\s的，,。：:（(]{1,8})\s*(?:的|之间|关系|往来|交易|[：:])/u.exec(title.trim())
+  return match?.[1]?.trim()
+}
+
+function relationshipDetail(text: string): string | undefined {
+  const match = /(?:关系事实|人物关系|关系)\s*[：:]\s*([\s\S]+)/u.exec(text)
+  if (match === null) return undefined
+  const paragraph = (match[1] ?? '').split(/\n\s*\n/u)[0] ?? ''
+  const detail = clean(paragraph)
+  return detail.length === 0 ? undefined : detail
+}
+
+function sectionParagraph(text: string): string | undefined {
+  const block = text.split(/\n\s*\n/u).map(item => item.trim()).find(item => item.length > 0 && !item.startsWith('#'))
+  return block === undefined ? undefined : clean(block)
+}
+
+function mentionedPeople(detail: string, selfId: string, people: readonly ArchivePerson[]): ArchivePerson[] {
+  return people
+    .flatMap(person => person.id === selfId || person.name.length === 0 ? [] : [{ person, at: detail.indexOf(person.name) }])
+    .filter(item => item.at >= 0)
+    .sort((left, right) => left.at - right.at)
+    .map(item => item.person)
+}
+
+function relationLabel(detail: string, fallback: string): string {
+  let label = clean(detail).replace(/^(?:关系事实|人物关系|关系)\s*[：:]\s*/u, '')
+  label = label.split(/[。；;！？!?\n]/u)[0]?.trim() ?? label
+  label = label.replace(/^(?:他们|她们|他|她|它|两人|二人|双方|对方|此人)\s*(?:对|与|和|跟|同|向|把|将|的|是|在)?\s*/u, '')
+  label = label.replace(/^[“"'‘’]|["'”’]$/gu, '')
+  label = label.replace(/^[，,、：:\s]+/u, '')
+  return clip(label.length === 0 ? fallback : label, 14)
+}
+
+function heroNameFromSettings(settings: readonly ArchiveSetting[]): string | undefined {
+  const setting = settings.find(item => item.code === 'e1')
+  if (setting === undefined) return undefined
+  const markdown = setting.markdown.replace(/&#35;|&#x23;/giu, '#')
+  const explicit = /(?:姓名|名字|主角)\s*[：:]\s*([^\s，。；、：:（）()]{1,12})/u.exec(markdown)?.[1]
+  if (explicit !== undefined && isPersonName(explicit)) return explicit
+  const bold = /\*\*([^\s*]{1,8})\*\*/u.exec(markdown)?.[1]
+  if (bold !== undefined && isPersonName(bold)) return bold
+  const heading = /^\s*#{1,3}\s+(.+)$/mu.exec(markdown)?.[1]?.trim()
+  if (heading === undefined) return undefined
+  const separated = /^([^\s：:（(，,、；;]{1,8})\s*(?:[：:]|[（(])/u.exec(heading)?.[1]
+  if (separated !== undefined && isPersonName(separated)) return separated
+  const plain = /^([^\s：:（(，,、；;·]{2,5})$/u.exec(heading)?.[1]
+  if (plain !== undefined && isPersonName(plain) && !HERO_STOPWORDS.has(plain)) return plain
+  return undefined
+}
+
+function isPersonName(value: string): boolean {
+  const name = value.trim()
+  const length = [...name].length
+  return length >= 2 && length <= 8 && /^[\p{Script=Han}A-Za-z0-9·]+$/u.test(name) && !HERO_STOPWORDS.has(name)
+}
+
+function headingIdentity(title: string): NamedRole | undefined {
+  const match = /^([^\s（(：:，,、；;]{1,8})\s*[（(]([^）)]{1,40})[）)]\s*$/u.exec(title.trim())
+  if (match === null) return undefined
+  const name = match[1]!.trim()
+  if (!isPersonName(name)) return undefined
+  const role = (match[2] ?? '').split(/[，,、；;]/u)[0]!.trim()
+  const length = [...role].length
+  if (length === 0 || length > 10 || !/^[\p{Script=Han}A-Za-z0-9·]+$/u.test(role) || ROLE_STOPWORDS.has(role)) return undefined
+  return { name, role }
+}
+
+function stateRole(state: string): string | undefined {
+  const head = (state.split(/[。；;，,]/u)[0] ?? '').trim()
+  const length = [...head].length
+  if (length < 2 || length > 10) return undefined
+  if (/^[被在他她它是已]/u.test(head) || !/^[\p{Script=Han}A-Za-z0-9·]+$/u.test(head)) return undefined
+  if (ROLE_STOPWORDS.has(head) || HERO_STOPWORDS.has(head)) return undefined
+  return head
+}
+
+function specificRoleHints(settings: readonly ArchiveSetting[]): Map<string, string> {
+  const hero = heroNameFromSettings(settings)
   const found = new Map<string, string>()
-  for (const hint of roles) {
+  for (const setting of settings.filter(item => SPECIFIC_ROLE_CODES.has(item.code))) {
+    for (const block of markdownBlocks(setting.markdown)) {
+      const person = headingIdentity(block.title)
+      if (person === undefined || person.name === hero || found.has(person.name)) continue
+      found.set(person.name, person.role)
+    }
+  }
+  return found
+}
+
+function genericRoleHints(settings: readonly ArchiveSetting[]): Map<string, string> {
+  const found = new Map<string, string>()
+  for (const hint of GENERIC_ROLE_HINTS) {
     const setting = settings.find(item => item.code === hint.code)
     if (setting === undefined) continue
     const named = /(?:姓名|名字|主角|反派)\s*[：:]\s*([^\s，。；]{1,12})/u.exec(setting.markdown)?.[1]
@@ -751,12 +987,23 @@ function roleHints(settings: readonly ArchiveSetting[]): Map<string, string> {
   return found
 }
 
+function roleHints(settings: readonly ArchiveSetting[]): Map<string, string> {
+  const found = new Map<string, string>()
+  const hero = heroNameFromSettings(settings)
+  if (hero !== undefined) found.set(hero, '主角')
+  for (const [name, role] of specificRoleHints(settings)) if (!found.has(name)) found.set(name, role)
+  for (const [name, role] of genericRoleHints(settings)) if (!found.has(name)) found.set(name, role)
+  return found
+}
+
 function markHero(nodes: readonly ArchivePerson[], settings: readonly ArchiveSetting[]): ArchivePerson[] {
   const hinted = roleHints(settings)
   const heroName = [...hinted.entries()].find(([, role]) => role === '主角')?.[0]
   const index = nodes.findIndex(item => item.hero || item.role.includes('主角') || item.name === heroName)
   const heroAt = index < 0 ? 0 : index
-  return nodes.map((item, at) => ({ ...item, hero: at === heroAt && nodes.length > 0 }))
+  return nodes.map((item, at) => at === heroAt && nodes.length > 0
+    ? { ...item, hero: true, role: item.role.length === 0 || GENERIC_ROLES.has(item.role) ? '主角' : item.role }
+    : { ...item, hero: false })
 }
 
 function normalizePerson(person: Partial<ArchivePerson>): ArchivePerson[] {

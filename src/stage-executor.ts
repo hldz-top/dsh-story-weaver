@@ -10,6 +10,8 @@ import type { LlmFailure, ReasoningEffortId, StreamChunk } from '@deepseek-ai/ds
 /** One already-provisioned writing attempt and its durable child association. */
 export interface StageRequest {
   readonly attemptId: string
+  /** Human-facing child label shown in the host subagent list (book and writing step). Blank or omitted keeps the attempt id. */
+  readonly label?: string
   readonly prompt: string
   readonly outputSchema: object
   readonly onStarted: (childSessionId: SessionId) => Promise<void>
@@ -89,6 +91,9 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
   const parent = exec.agent
   if (parent === undefined) throw new Error('Writing stages require a parent Agent')
   exec.signal.throwIfAborted()
+  // The host shows this label verbatim in its subagent list; a stage without a human-facing label falls back to the
+  // durable attempt id, which is unique per attempt and therefore still matches exactly one child.
+  const label = request.label !== undefined && request.label.trim().length > 0 ? request.label : request.attemptId
   if (!Number.isSafeInteger(config.maxStageRequests) || config.maxStageRequests < 1) {
     throw new StageExecutionError('stage-config', 'maxStageRequests must be a positive safe integer')
   }
@@ -125,8 +130,8 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
   let truncated = false
   // The continuable descriptor is appended before subagent/start, which is itself before the prompt.
   const stopObserving = ctx.on('session/event', (session, event) => {
-    if (event.type === 'subagent/descriptor' && event.data.mode === 'continuable'
-      && event.data.label === request.attemptId && event.data.provider === config.stageProvider
+    if (childId === undefined && event.type === 'subagent/descriptor' && event.data.mode === 'continuable'
+      && event.data.label === label && event.data.provider === config.stageProvider
       && session.header.parentSession === parent.session.id) childId = session.id
     else if (event.type === 'turn/end' && childId !== undefined && session.id === childId) {
       turnCompleted = event.data.reason.kind === 'completed'
@@ -190,7 +195,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
     const agent = ctx.get('agents')?.get(info.id)
     if (agent === undefined || childAgent !== undefined) return
     const matched = agent.session.ownEvents().some(event => event.type === 'subagent/descriptor' && event.data.mode === 'continuable'
-      && event.data.label === request.attemptId && event.data.provider === config.stageProvider)
+      && event.data.label === label && event.data.provider === config.stageProvider)
     if (!matched) return
     childId = agent.id
     childAgent = agent
@@ -198,7 +203,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
   }, { global: true })
   try {
     activation = await ctx.subagents.startActivation({
-      provider: config.stageProvider, label: request.attemptId, parent,
+      provider: config.stageProvider, label, parent,
       prompt: [{ type: 'text', text: request.prompt }], signal, delivery: 'caller',
       outputSchema: request.outputSchema, maxDepth: config.maxDelegationDepth,
       ...(config.model === undefined && config.reasoningEffort === undefined ? {} : { agentOptions: {

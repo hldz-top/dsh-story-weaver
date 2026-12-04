@@ -117,9 +117,15 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
     body?: 'inherit' | { provider: string; model: string }
     continuity?: 'inherit' | { provider: string; model: string }
   }
-  /** When false, research planning and research children do not run. Default false. Official settings retrieval is independent of this switch. */
+  /**
+   * When false, research planning and research children do not run and the settings stage makes no official
+   * web_search / web_fetch call either. Default false. A run stored before this switch existed keeps researching.
+   */
   researchEnabled: boolean
-  /** Skip research planning and research children when remaining native web-call slots are below this floor. Default 1. Settings official retrieval still runs. */
+  /**
+   * Skip research planning and research children when remaining native web-call slots are below this floor. Default 1.
+   * With researchEnabled on, settings official retrieval still runs, because web_search alone is enough there.
+   */
   researchBudgetFloor: number
   /**
    * Reasoning effort for stage children: one non-blank value for every stage, or a map of settings, planning, body, review and continuity.

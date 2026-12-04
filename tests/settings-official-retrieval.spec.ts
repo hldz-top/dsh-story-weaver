@@ -2,7 +2,7 @@ import { expect, it } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { WebError } from '@deepseek-ai/dsh-web'
+import { WebError, type WebFetchRequest } from '@deepseek-ai/dsh-web'
 import { parseArtifactId, parseNovelId, parseRequestId } from '../src/contracts.ts'
 import { buildResearchPlanningPrompt } from '../src/research-planning.ts'
 import { buildResearchPrompt, researchStageTools, researchToolAuthorization, type ResearchStageRequest } from '../src/research-stage.ts'
@@ -51,6 +51,8 @@ it('classifies unavailable and quota or billing failures separately from other r
   expect(officialRetrievalFailureKind({ code: 'WEB_PROVIDER_UNAVAILABLE', message: 'no usable web provider is registered' })).toBe('unavailable')
   expect(officialRetrievalFailureKind({ code: 'UNKNOWN_TOOL', message: 'unknown tool "web_search"' })).toBe('unavailable')
   expect(officialRetrievalFailureKind({ message: 'search failed: WEB_PROVIDER_UNAVAILABLE' })).toBe('unavailable')
+  expect(officialRetrievalFailureKind({ statusCode: 404, message: 'HTTP 404 Not Found' })).toBe('unavailable')
+  expect(officialRetrievalFailureKind({ message: 'POST https://api.deepseek.com/v1/tools/fetch returned 404' })).toBe('unavailable')
   expect(officialRetrievalFailureKind({ statusCode: 402, message: 'payment rejected' })).toBe('quota')
   expect(officialRetrievalFailureKind({ message: 'HTTP 402' })).toBe('quota')
   expect(officialRetrievalFailureKind({ code: 'ACCOUNT_QUOTA', message: 'account exhausted' })).toBe('quota')
@@ -77,15 +79,24 @@ async function writeSettings(options: Parameters<typeof useWritingFixture>[0] = 
   return { fixture, run: result.value, official }
 }
 
+/** The settings draft's exact model-visible prompt. */
+function settingsPrompt(fixture: Awaited<ReturnType<typeof useWritingFixture>>): string {
+  const settings = [...fixture.stages.values()].find(stage => stage.kind === 'settings')
+  const request = fixture.childRequests.find(item => item.sessionId === settings?.sessionId)
+  return request === undefined ? '' : request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
+}
+
+const harborSearch = async () => ({ content: 'A harbor light marks the channel.', sources: [{ url: 'https://example.test/harbor', title: 'Harbor', snippet: 'The stone mole shelters the channel.' }], truncated: false })
+
 it('calls official web_search and web_fetch for settings and passes the text to the settings writer', async () => {
-  const { fixture, run, official } = await writeSettings({ executionLimits: { researchEnabled: true, researchBudgetFloor: 1 }, webSearch: async () => ({ content: 'A harbor light marks the channel.', sources: [{ url: 'https://example.test/harbor', title: 'Harbor', snippet: 'The stone mole shelters the channel.' }], truncated: false }) })
+  const { fixture, run, official } = await writeSettings({ executionLimits: { researchEnabled: true, researchBudgetFloor: 1 }, webSearch: harborSearch })
   expect(run.error).toBeNull()
   expect(official.some(call => call.startsWith('web_search:'))).toBe(true)
   expect(official.some(call => call.startsWith('web_fetch:'))).toBe(true)
   expect(official.filter(call => call.startsWith('web_fetch:')).every(call => call.includes('https://example.test/harbor'))).toBe(true)
-  const settings = [...fixture.stages.values()].find(stage => stage.kind === 'settings')
-  const prompt = fixture.childRequests.find(request => request.sessionId === settings?.sessionId)?.messages.flatMap(message => message.content).find(block => block.type === 'text' && block.text.includes('officialRetrieval'))
-  expect(prompt?.type === 'text' ? prompt.text : '').toContain('The stone mole shelters the channel.')
+  const prompt = settingsPrompt(fixture)
+  expect(prompt).toContain('officialRetrieval')
+  expect(prompt).toContain('The stone mole shelters the channel.')
   expect([...fixture.stages.values()].some(stage => stage.kind === 'research-planning')).toBe(true)
   const outline = [...fixture.stages.values()].find(stage => stage.kind === 'research' && stage.data.kind === 'research' && stage.data.purpose.startsWith('Resolve evidence needed for'))
   const outlineTools = fixture.childRequests.find(request => request.sessionId === outline?.sessionId)?.tools?.map(tool => tool.name) ?? []
@@ -96,7 +107,7 @@ it.each([
   ['provider unavailable', () => { throw new WebError('no usable web provider is registered', 'WEB_PROVIDER_UNAVAILABLE') }],
   ['quota billing', () => { throw new Error('HTTP 402 quota exceeded for this billing account') }],
 ] as const)('continues settings when official retrieval is %s', async (_label, search) => {
-  const { run, official } = await writeSettings({ webSearch: search })
+  const { run, official } = await writeSettings({ executionLimits: { researchEnabled: true }, webSearch: search })
   expect(run.status).toBe('completed')
   expect(run.error).toBeNull()
   expect(official.some(call => call.startsWith('web_search:'))).toBe(true)
@@ -104,16 +115,53 @@ it.each([
 })
 
 it('continues settings when official web tools are not registered', async () => {
-  const { run, official } = await writeSettings({ registerWebTools: false })
+  const { run, official } = await writeSettings({ executionLimits: { researchEnabled: true }, registerWebTools: false })
   expect(run.status).toBe('completed')
   expect(run.error).toBeNull()
   expect(official).toEqual([])
   expect(run.attempts.some(attempt => attempt.key === 'settings/batch/a1/draft' && attempt.status === 'succeeded')).toBe(true)
 })
 
-it('keeps a non-quota retrieval failure fail-close for the settings layer', async () => {
-  const { run } = await writeSettings({ webSearch: async () => { throw new Error('socket hang up') } })
+it('keeps a non-quota search failure fail-close for the settings layer', async () => {
+  const { run } = await writeSettings({ executionLimits: { researchEnabled: true }, webSearch: async () => { throw new Error('socket hang up') } })
   expect(run.status).toBe('failed')
   expect(run.error).toContain('socket hang up')
   expect(run.attempts.some(attempt => attempt.key.startsWith('settings/batch/'))).toBe(false)
+})
+
+it.each([
+  ['an HTTP 404 error', () => { throw new Error('POST https://api.deepseek.com/v1/tools/fetch failed with HTTP 404') }],
+  ['a 404 result status', async (request: WebFetchRequest) => ({ url: request.url, statusCode: 404, body: { kind: 'text' as const, content: 'Not Found' }, truncated: false })],
+  ['a generic network error', () => { throw new Error('socket hang up') }],
+] as const)('keeps the web_search excerpts when web_fetch fails with %s', async (_label, fetch) => {
+  const { fixture, run, official } = await writeSettings({ executionLimits: { researchEnabled: true, researchBudgetFloor: 1 }, webSearch: harborSearch, webFetch: fetch })
+  expect(run.status).toBe('completed')
+  expect(run.error).toBeNull()
+  expect(official.some(call => call.startsWith('web_search:'))).toBe(true)
+  expect(official.some(call => call.startsWith('web_fetch:'))).toBe(true)
+  const prompt = settingsPrompt(fixture)
+  expect(prompt).toContain('officialRetrieval')
+  expect(prompt).toContain('The stone mole shelters the channel.')
+  expect(prompt).toContain('A harbor light marks the channel.')
+  expect(run.attempts.some(attempt => attempt.key === 'settings/batch/a1/draft' && attempt.status === 'succeeded')).toBe(true)
+})
+
+it('runs official web_search alone when the host does not register web_fetch', async () => {
+  const { fixture, run, official } = await writeSettings({ executionLimits: { researchEnabled: true, researchBudgetFloor: 1 }, webSearch: harborSearch, registerWebFetchTool: false })
+  expect(run.status).toBe('completed')
+  expect(run.error).toBeNull()
+  expect(official.some(call => call.startsWith('web_search:'))).toBe(true)
+  expect(official.some(call => call.startsWith('web_fetch:'))).toBe(false)
+  const prompt = settingsPrompt(fixture)
+  expect(prompt).toContain('officialRetrieval')
+  expect(prompt).toContain('The stone mole shelters the channel.')
+})
+
+it('makes no official call at all when research is disabled, even if both tools would fail', async () => {
+  const { fixture, run, official } = await writeSettings({ executionLimits: { researchEnabled: false }, webSearch: async () => { throw new Error('POST https://api.deepseek.com/v1/tools/fetch failed with HTTP 404') }, webFetch: () => { throw new Error('socket hang up') } })
+  expect(run.status).toBe('completed')
+  expect(run.error).toBeNull()
+  expect(official).toEqual([])
+  expect(settingsPrompt(fixture)).not.toContain('officialRetrieval')
+  expect(run.attempts.some(attempt => attempt.key === 'settings/batch/a1/draft' && attempt.status === 'succeeded')).toBe(true)
 })

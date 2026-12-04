@@ -1,6 +1,6 @@
 {
   "name": "dsh-story-weaver",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Independent novel-writing tools, versioned artifacts and review workflows for DSH.",
   "license": "MIT",
   "keywords": [
@@ -9,21 +9,23 @@
     "deepseek",
     "deepseek-harness",
     "novel",
-    "writing"
+    "writing",
+    "story",
+    "dsh-bundle"
   ],
-  "homepage": "https://github.com/hldz-top/dsh-story#readme",
+  "homepage": "https://github.com/hldz-top/dsh_story_weaver#readme",
   "bugs": {
-    "url": "https://github.com/hldz-top/dsh-story/issues"
+    "url": "https://github.com/hldz-top/dsh_story_weaver/issues"
   },
   "type": "module",
   "packageManager": "pnpm@11.7.0",
   "engines": {
     "node": "^22.19.0 || >=24",
-    "dsh": "^0.2.2-rc.3"
+    "dsh": ">=0.2.2-rc.3 <0.3.0-0"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hldz-top/dsh-story.git"
+    "url": "git+https://github.com/hldz-top/dsh_story_weaver.git"
   },
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
@@ -74,24 +76,29 @@
     "budget:mock": "bash scripts/budget/mock/check.sh"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-fs": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-llm": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-sandbox-policy": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-session": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-session-persistence": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-session-projection": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-storage-domain": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-subagent": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-tool-present": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-tool-web": "^0.2.2-rc.3",
-    "@deepseek-ai/dsh-tools": "^0.2.2-rc.3"
+    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/dsh-brand": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-fs": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-llm": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-sandbox-policy": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-session": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-session-persistence": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-session-projection": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-storage-domain": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-subagent": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-tool-present": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-tool-web": ">=0.2.2-rc.3 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.3 <0.3.0-0"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/cordis": {
+      "optional": true
+    },
+    "@deepseek-ai/dsh-brand": {
       "optional": true
     },
     "@deepseek-ai/dsh-fs": {
@@ -129,9 +136,8 @@
     }
   },
   "dependencies": {
-    "@deepseek-ai/dsh-brand": "0.2.2-rc.3",
-    "@deepseek-ai/schemastery": "3.19.0",
-    "zod": "4.6.6"
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
@@ -147,6 +153,7 @@
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.2-rc.3",
     "@deepseek-ai/dsh-api-workspace-files": "0.2.2-rc.3",
     "@deepseek-ai/dsh-attachment": "0.2.2-rc.3",
+    "@deepseek-ai/dsh-brand": "0.2.2-rc.3",
     "@deepseek-ai/dsh-client-connection": "0.2.2-rc.3",
     "@deepseek-ai/dsh-client-file-upload": "0.2.2-rc.3",
     "@deepseek-ai/dsh-client-locale": "0.2.2-rc.3",

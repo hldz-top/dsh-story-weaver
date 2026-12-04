@@ -78,7 +78,7 @@ describe.each(['json', 'sqlite'] as const)('%s writing service', (backend) => {
       requestId: requestId('create-a'), title: '雾港', brief: '侦探在雾港寻找失踪的航船。',
     })
     expect(novel).toMatchObject({ title: '雾港', workspace: owner.workspace, revision: 1 })
-    expect(novel.id).toMatch(/^novel_[0-9a-f-]{36}$/)
+    expect(novel.id).toMatch(/^novel_[0-9a-f]{8}$/)
     expect(h.service.getNovel(owner, novel.id)).toEqual(novel)
     expect(h.service.getArtifact(owner, { novelId: novel.id, artifactId: novel.brief.id })).toMatchObject({
       novelId: novel.id, kind: 'creative-brief', revision: 1, text: '侦探在雾港寻找失踪的航船。',

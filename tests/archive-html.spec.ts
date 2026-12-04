@@ -2,6 +2,7 @@
 import { expect, it } from 'vitest'
 import { archiveFilename, renderNovelArchiveHtml } from '../src/archive-html.ts'
 import { assembleNovelArchive } from '../src/archive-model.ts'
+import { archiveRelationshipFixture } from './support/archive-relationship-fixture.ts'
 
 it('cleans a download name and falls back when the title cannot be a filename', () => {
   expect(archiveFilename('青囊赘婿')).toBe('青囊赘婿-生成档案.html')
@@ -79,6 +80,18 @@ it('bows a non-hero chord away from the center card and keeps radial edges strai
   expect(html).not.toContain('.rel.dim .person:not(.on){opacity')
 })
 
+it('draws real-shaped relationship edges and concrete identity labels', () => {
+  const model = assembleNovelArchive(archiveRelationshipFixture())
+  expect(model.relationships.edges.length).toBeGreaterThan(0)
+  const html = renderNovelArchiveHtml(model)
+  expect(html).toMatch(/<(?:line|path) class="edge"/u)
+  expect(html).toMatch(/class="nrole[^"]*"[^>]*>掌门</u)
+  expect(html).toMatch(/class="nrole[^"]*"[^>]*>执法长老</u)
+  expect(html).toMatch(/class="nrole[^"]*"[^>]*>首席弟子</u)
+  expect(html).toMatch(/class="nrole[^"]*"[^>]*>丹堂长老</u)
+  expect(html).toMatch(/class="nrole[^"]*"[^>]*>青石镇杂货商</u)
+})
+
 it('keeps the inline archive script syntactically valid', () => {
   const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
   const withoutJson = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/u, '')
@@ -125,4 +138,16 @@ it('keeps relationship labels off the person cards and away from each other', ()
       expect(dx < 44 && dy < 20).toBe(false)
     }
   }
+})
+
+it('never prints a stored 36-character identity in the reading archive', () => {
+  const legacyNovelId = 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc'
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: legacyNovelId,
+    title: '雾港',
+    chapters: [{ chapterNumber: 1, title: '夜航', wordCount: 3200, minChapterWords: 3000, maxChapterWords: 5000,
+      scenes: [{ id: 's1', paragraphs: ['林澜推开舱门。'] }] }],
+  }))
+  expect(html).not.toContain(legacyNovelId)
+  expect(html).not.toMatch(/13941dc3-e4ab/u)
 })

@@ -1,4 +1,4 @@
-/** Research is off unless enabled, and a low remaining call budget skips it without failing settings. Settings official retrieval still runs. */
+/** Research is off unless enabled, and a low remaining call budget skips it without failing settings. With research on, settings official retrieval still runs; with it off, no official web call runs. */
 import { expect, it } from 'vitest'
 import type { GenerateOptions } from '@deepseek-ai/dsh-llm'
 import { WebError } from '@deepseek-ai/dsh-web'
@@ -46,19 +46,18 @@ function expectSettingsOnlyRetrieval(fixture: Awaited<ReturnType<typeof useWriti
   }
 }
 
-it('completes a chapter with research disabled and still passes official settings text to the candidate', async () => {
+it('completes a chapter with research disabled and makes no official web call', async () => {
   const { fixture, run, official } = await runSkipped({ executionLimits: { researchEnabled: false }, webSearch: harborSearch })
   expect(run.status).toBe('completed')
+  expect(run.error).toBeNull()
   expectNoResearchChildren(fixture)
+  expect(official).toEqual([])
   expect(fixture.service.getSettings(fixture.actor, fixture.novel.id).applied.some(item => item.dimensionCode === 'a1' && !item.stale)).toBe(true)
   const research = fixture.service.listResearch(fixture.actor, fixture.novel.id)
   expect(research.length).toBeGreaterThan(0)
   expect(research.every(plan => plan.outcome === 'not-needed' && plan.reservedCalls.length === 0)).toBe(true)
   expect(fixture.service.getManuscript(fixture.actor, fixture.novel.id).appliedChapters).toHaveLength(1)
-  expectSettingsOnlyRetrieval(fixture, official)
-  expect(official.some(call => call.startsWith('web_fetch:') && call.includes('https://example.test/harbor'))).toBe(true)
-  expect(settingsPrompt(fixture)).toContain('officialRetrieval')
-  expect(settingsPrompt(fixture)).toContain('The stone mole shelters the channel.')
+  expect(settingsPrompt(fixture)).not.toContain('officialRetrieval')
   expect([...fixture.stages.values()].some(stage => stage.kind === 'book-outline')).toBe(true)
   expect([...fixture.stages.values()].some(stage => stage.kind === 'chapter-outline')).toBe(true)
   expect([...fixture.stages.values()].some(stage => stage.kind === 'body')).toBe(true)
@@ -76,17 +75,18 @@ it('skips research below the call-budget floor and still passes official setting
 it.each([
   ['provider unavailable', () => { throw new WebError('no usable web provider is registered', 'WEB_PROVIDER_UNAVAILABLE') }],
   ['quota billing', () => { throw new Error('HTTP 402 quota exceeded for this billing account') }],
-] as const)('continues settings when research is disabled and official retrieval is %s', async (_label, search) => {
+  ['endpoint 404', () => { throw new Error('POST https://api.deepseek.com/v1/tools/fetch returned 404') }],
+] as const)('makes no official call and completes when research is disabled and the provider is %s', async (_label, search) => {
   const { fixture, run, official } = await runSkipped({ executionLimits: { researchEnabled: false }, webSearch: search })
   expect(run.status).toBe('completed')
   expect(run.error).toBeNull()
   expectNoResearchChildren(fixture)
+  expect(official).toEqual([])
   expect(fixture.service.getSettings(fixture.actor, fixture.novel.id).applied.some(item => item.dimensionCode === 'a1' && !item.stale)).toBe(true)
-  expect(official.some(call => call.startsWith('web_search:') && call.includes('Settings for'))).toBe(true)
   expect(settingsPrompt(fixture)).not.toContain('officialRetrieval')
 })
 
-it('continues settings when research is disabled and official web tools are not registered', async () => {
+it('completes when research is disabled and official web tools are not registered', async () => {
   const { fixture, run, official } = await runSkipped({ executionLimits: { researchEnabled: false }, registerWebTools: false })
   expect(run.status).toBe('completed')
   expect(run.error).toBeNull()
@@ -96,12 +96,12 @@ it('continues settings when research is disabled and official web tools are not 
   expect(settingsPrompt(fixture)).not.toContain('officialRetrieval')
 })
 
-it('keeps a non-quota retrieval failure fail-close when research is disabled', async () => {
-  const { fixture, run } = await runSkipped({ executionLimits: { researchEnabled: false }, webSearch: async () => { throw new Error('socket hang up') } })
-  expect(run.status).toBe('failed')
-  expect(run.error).toContain('socket hang up')
-  expect(run.attempts.some(attempt => attempt.key.startsWith('settings/batch/'))).toBe(false)
-  expect(run.attempts.some(attempt => attempt.key.startsWith('settings/0/a1/candidate'))).toBe(false)
+it('does not fail settings when research is disabled and the web provider would fail non-quotatically', async () => {
+  const { fixture, run, official } = await runSkipped({ executionLimits: { researchEnabled: false }, webSearch: async () => { throw new Error('socket hang up') } })
+  expect(run.status).toBe('completed')
+  expect(run.error).toBeNull()
   expectNoResearchChildren(fixture)
-  expect(fixture.service.getSettings(fixture.actor, fixture.novel.id).applied).toEqual([])
+  expect(official).toEqual([])
+  expect(run.attempts.some(attempt => attempt.key === 'settings/batch/a1/draft' && attempt.status === 'succeeded')).toBe(true)
+  expect(settingsPrompt(fixture)).not.toContain('officialRetrieval')
 })

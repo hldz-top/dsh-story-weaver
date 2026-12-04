@@ -342,7 +342,7 @@ describe('version-20 readable chapter outline', () => {
       '# Chapter 1 outline', 'Title', 'Fog', '## Through-line', 'Find the manifest.', '## Constraint', 'The light remains off.',
       '## Scene', 'Scene ID', 'search', 'Purpose', 'Locate the hidden log.', 'Action', 'Search the tower.', 'Required event IDs', 'manifest',
       '## Required event', 'ID', 'manifest', 'Description', 'Recover the manifest.', '## Provenance',
-      `- Artifact: ${artifactId}\n- Kind: chapter-outline\n- Revision: 1\n- Novel: ${novelId}\n- Input artifact: ${artifactId}`,
+      '- Artifact: artifact_00c38d7c\n- Kind: chapter-outline\n- Revision: 1\n- Novel: novel_00c38d7c\n- Input artifact: artifact_00c38d7c',
     ].join('\n\n') + '\n')
   })
 })
