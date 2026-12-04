@@ -1,6 +1,7 @@
 /** Authoritative, read-only extraction of one novel into a browser archive model. */
 import { settingsCatalog } from './settings-catalog.ts'
 import { assembleBody, countStoryWords } from './body-text.ts'
+import { diagnoseNovelPacing, type NovelDiagnosticsReport } from './platform-diagnostics.ts'
 import { StageOutputSchemas } from './stage-output.ts'
 import type { Actor, ArtifactId, NovelId } from './contracts.ts'
 import type { WritingService } from './service.ts'
@@ -183,6 +184,8 @@ export interface NovelArchiveModel {
   readonly bookOutline: ArchiveBookOutline | null
   readonly chapterOutlines: readonly ArchiveChapterOutline[]
   readonly chapters: readonly ArchiveChapter[]
+  /** Zero-token pacing report over the applied chapters. Null only when no chapter has been published. */
+  readonly diagnostics: NovelDiagnosticsReport | null
 }
 
 /** Loose settings row accepted by the pure assembler. */
@@ -462,6 +465,12 @@ export function assembleNovelArchive(input: ArchiveAssemblyInput): NovelArchiveM
     bookOutline: book,
     chapterOutlines: outlines,
     chapters,
+    // Pure local statistics: the same chapters always produce the same report, and no model call is made.
+    diagnostics: chapters.length === 0 ? null : diagnoseNovelPacing(chapters.map(chapter => ({
+      chapterNumber: chapter.chapterNumber,
+      title: chapter.title,
+      paragraphs: chapter.scenes.flatMap(scene => scene.paragraphs),
+    }))),
   }
 }
 

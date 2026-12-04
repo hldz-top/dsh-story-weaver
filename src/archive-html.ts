@@ -2,6 +2,7 @@
 import type {
   ArchiveChapter, ArchiveChapterOutline, ArchiveObligation, ArchivePart, ArchivePerson, ArchiveSetting, ArchiveTheme, NovelArchiveModel,
 } from './archive-model.ts'
+import type { NovelDiagnosticsReport, PacingGrade } from './platform-diagnostics.ts'
 import { WHALECHAN_GIF_DATA_URI } from './archive-mascot.ts'
 
 interface Palette {
@@ -545,7 +546,66 @@ function bodySection(model: NovelArchiveModel): string {
   }
   const tabs = model.chapters.map((chapter, index) => `<button class="chtab" role="tab" id="chtab-${chapter.chapterNumber}" aria-controls="chpanel-${chapter.chapterNumber}" aria-selected="${index === 0 ? 'true' : 'false'}" data-ch="${chapter.chapterNumber}">第${chapter.chapterNumber}章 ${escapeHtml(clip(chapter.title, 12))}</button>`).join('')
   const panels = model.chapters.map((chapter, index) => chapterPanel(chapter, index !== 0)).join('')
-  return `<section class="stage" id="bodies"><div class="node" aria-hidden="true">四</div><div class="stage-head"><h2>正文</h2></div><div class="flow"><span class="step">起草</span><span class="arrow">›</span><span class="step">评审</span><span class="arrow">›</span><span class="step">原子发布</span></div><div class="chtabs" role="tablist" aria-label="章节">${tabs}</div>${panels}</section>`
+  const diagnostics = model.diagnostics === null ? '' : diagnosticsPanel(model.diagnostics)
+  return `<section class="stage" id="bodies"><div class="node" aria-hidden="true">四</div><div class="stage-head"><h2>正文</h2></div><div class="flow"><span class="step">起草</span><span class="arrow">›</span><span class="step">评审</span><span class="arrow">›</span><span class="step">原子发布</span></div>${diagnostics}<div class="chtabs" role="tablist" aria-label="章节">${tabs}</div>${panels}</section>`
+}
+
+function diagnosticsPanel(diagnostics: NovelDiagnosticsReport): string {
+  const golden = diagnostics.goldenThree
+  const dimensions = golden === null ? '' : `<div class="dx-golden">${golden.dimensions.map(dimension => `<article class="dx-dim">
+  <div class="dx-dim-top"><b>${escapeHtml(dimension.label)}</b><span class="dx-grade dx-${diagnosticGradeClass(dimension.grade)}">${escapeHtml(dimension.grade)}</span></div>
+  <div class="dx-meter" role="img" aria-label="${escapeHtml(dimension.label)} ${dimension.score} 分"><span style="width:${Math.max(2, Math.min(100, dimension.score))}%"></span></div>
+  <div class="dx-dim-score"><b>${dimension.score}</b><span>/ 100</span></div>
+  <p>${escapeHtml(dimension.detail)}</p>
+</article>`).join('')}</div>`
+  const readability = diagnostics.readability
+  const metrics: readonly { readonly label: string; readonly value: string; readonly hint: string }[] = [
+    { label: '短段比例', value: percentText(readability.shortParagraphRatio), hint: '≤120 字短段 · 建议 ≥60%' },
+    { label: '对话占比', value: percentText(readability.dialogueRatio), hint: '引号内汉字 · 建议 ≥15%' },
+    { label: '章末钩子率', value: percentText(readability.chapterEndHookRate), hint: '章末 ≥60 分占比' },
+    { label: '平均段长', value: `${readability.averageParagraphHan} 字`, hint: '移动端建议 ≤120 字' },
+    { label: '最长段', value: `${readability.longestParagraphHan} 字`, hint: '超过 220 字需拆分' },
+    { label: '字数一致性', value: percentText(readability.chapterWordConsistency), hint: '1.00 为完全一致' },
+  ]
+  const rows = diagnostics.chapters.map(chapter => `<tr>
+  <td>第${chapter.chapterNumber}章${chapter.title.length > 0 ? ` ${escapeHtml(clip(chapter.title, 10))}` : ''}</td>
+  <td class="num">${chapter.hanChars}</td>
+  <td class="num">${percentText(chapter.shortParagraphRatio)}</td>
+  <td class="num">${percentText(chapter.dialogueRatio)}</td>
+  <td class="num"><span class="dx-dot dx-${diagnosticGradeClass(chapter.endHookGrade)}"></span>${chapter.endHookScore}</td>
+</tr>`).join('')
+  const suggestions = diagnostics.suggestions.map(item => `<li>${escapeHtml(item)}</li>`).join('')
+  const goldenLine = golden === null
+    ? ''
+    : `<p class="dx-golden-line">黄金三章：第 ${golden.chapterNumbers.join('、')} 章${golden.complete ? '（完整）' : '（部分章节）'} · 四维均分 <b>${golden.score}</b> · ${escapeHtml(golden.grade)}</p>`
+  return `<aside class="panel dx" id="diagnostics" aria-labelledby="dx-title">
+  <div class="dx-head">
+    <div class="dx-head-copy">
+      <span class="dx-chip">零 token · 本地统计</span>
+      <h3 id="dx-title">创作体检与节奏诊断</h3>
+      <p class="muted">黄金三章 4D 与移动端可读性，只作参考，不参与评审与采用判定。</p>
+      ${goldenLine}
+    </div>
+    <div class="dx-overall dx-${diagnosticGradeClass(diagnostics.grade)}"><span>整体评级</span><b>${escapeHtml(diagnostics.grade)}</b><small>节奏趋势 · ${escapeHtml(readability.pacingTrend)}</small></div>
+  </div>
+  ${dimensions}
+  <div class="dx-grid">${metrics.map(metric => `<div class="dx-metric"><span>${escapeHtml(metric.label)}</span><b>${escapeHtml(metric.value)}</b><small>${escapeHtml(metric.hint)}</small></div>`).join('')}</div>
+  <div class="dx-suggest">
+    <div class="label">优化建议</div>
+    <ol class="dx-list">${suggestions}</ol>
+  </div>
+  <details class="dx-details"><summary>查看逐章体检（${diagnostics.chapterCount} 章 · ${diagnostics.hanChars} 字）</summary>
+    <div class="dx-scroll"><table class="dx-table"><thead><tr><th>章节</th><th>字数</th><th>短段</th><th>对话</th><th>章末钩子</th></tr></thead><tbody>${rows}</tbody></table></div>
+  </details>
+</aside>`
+}
+
+function diagnosticGradeClass(grade: PacingGrade): string {
+  return grade === '优秀' ? 'good' : grade === '良好' ? 'ok' : 'warn'
+}
+
+function percentText(value: number): string {
+  return `${Math.round(value * 100)}%`
 }
 
 function chapterPanel(chapter: ArchiveChapter, hidden: boolean): string {
@@ -853,6 +913,47 @@ details.sec{margin-top:10px}details>summary{cursor:pointer;list-style:none;displ
 details>summary::before{content:"";width:7px;height:7px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
 .chtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow:auto}.chtab{border:0;background:transparent;padding:10px 14px;color:var(--ink-2);cursor:pointer;border-bottom:3px solid transparent}.chtab[aria-selected="true"]{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:700}
 .chart{width:100%;height:auto}.chart .band{fill:var(--accent-soft)}.chart .bar{fill:var(--accent)}.chart .target{stroke:var(--metal);stroke-width:2;stroke-dasharray:4 3}.chart .axis{stroke:var(--line)}.chart .tick,.chart .lab{font-size:11px;fill:var(--ink-3)}.chart .big{font-size:13px;font-weight:700;fill:var(--ink)}
+.dx{padding:20px 22px}
+.dx-head{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between}
+.dx-head-copy{min-width:0;flex:1 1 320px}
+.dx-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.06em;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif}
+.dx-head h3{font-size:20px;margin-top:7px}
+.dx-head p{font-size:12.5px;margin-top:4px;max-width:62ch}
+.dx-head p.dx-golden-line{margin-top:8px;color:var(--ink-2)}.dx-golden-line b{color:var(--accent-ink)}
+.dx-overall{flex:none;display:flex;flex-direction:column;align-items:flex-start;gap:1px;min-width:118px;padding:9px 14px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);transition:border-color .2s ease,transform .22s cubic-bezier(.22,1,.36,1)}
+.dx-overall:hover{transform:translateY(-2px)}
+.dx-overall span{font-size:11px;letter-spacing:.08em;color:var(--ink-3)}
+.dx-overall b{font-size:22px;line-height:1.2}
+.dx-overall small{font-size:10.5px;color:var(--ink-3)}
+.dx-good{border-color:color-mix(in srgb,var(--accent) 34%,var(--line));background:color-mix(in srgb,var(--accent-soft) 62%,var(--surface))}
+.dx-good b,.dx-good .dx-grade{color:var(--accent-ink)}
+.dx-ok{border-color:color-mix(in srgb,var(--metal) 32%,var(--line));background:color-mix(in srgb,var(--metal-soft) 58%,var(--surface))}
+.dx-ok b,.dx-ok .dx-grade{color:var(--metal)}
+.dx-warn .dx-grade{color:var(--ink-2)}
+.dx-golden{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:16px}
+.dx-dim{display:flex;flex-direction:column;gap:7px;padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--surface-2) 72%,transparent);border:1px solid color-mix(in srgb,var(--line) 80%,transparent);transition:transform .22s cubic-bezier(.22,1,.36,1),border-color .2s ease}
+.dx-dim:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--accent) 34%,var(--line))}
+.dx-dim-top{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:13px}
+.dx-grade{font-size:10.5px;line-height:1.7;padding:0 7px;border-radius:999px;border:1px solid color-mix(in srgb,currentColor 28%,transparent);font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif}
+.dx-grade.dx-good{color:var(--accent-ink);background:var(--accent-soft)}
+.dx-grade.dx-ok{color:var(--metal);background:var(--metal-soft)}
+.dx-grade.dx-warn{color:var(--ink-2);background:var(--surface-2)}
+.dx-meter{height:6px;border-radius:999px;background:color-mix(in srgb,var(--line) 68%,transparent);overflow:hidden}
+.dx-meter span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--metal))}
+.dx-dim-score{display:flex;align-items:baseline;gap:3px}.dx-dim-score b{font-size:18px;line-height:1}.dx-dim-score span{font-size:10.5px;color:var(--ink-3)}
+.dx-dim p{font-size:11.5px;line-height:1.6;color:var(--ink-2)}
+.dx-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}
+.dx-metric{display:flex;flex-direction:column;gap:1px;padding:9px 11px;border-radius:10px;background:color-mix(in srgb,var(--surface-2) 66%,transparent);border:1px solid color-mix(in srgb,var(--line) 74%,transparent)}
+.dx-metric span{font-size:11px;color:var(--ink-3)}.dx-metric b{font-size:17px;line-height:1.3}.dx-metric small{font-size:10px;line-height:1.4;color:var(--ink-3)}
+.dx-suggest{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+.dx-list{margin:8px 0 0;padding-left:1.4em;display:grid;gap:6px;font-size:13.5px;line-height:1.7}
+.dx-list li::marker{color:var(--accent);font-weight:700}
+.dx-details{margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+.dx-details>summary{font-size:12.5px;color:var(--ink-2)}
+.dx-scroll{overflow:auto;max-height:340px;margin-top:10px;border:1px solid var(--line);border-radius:10px}
+.dx-table{font-size:12.5px}.dx-table th{position:sticky;top:0;background:var(--surface-2);z-index:1}
+.dx-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+.dx-dot.dx-good{background:var(--accent)}.dx-dot.dx-ok{background:var(--metal)}.dx-dot.dx-warn{background:var(--ink-3)}
 .outline-pop{margin-top:12px;padding:12px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:8px}.pop-link{display:inline-block;margin-top:8px;color:var(--accent-ink);font-size:13px}
 details.fulltext{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px}.prose{font-size:16px;line-height:1.95;max-width:40em;margin:14px auto 0}.prose p{margin:0 0 .9em;text-indent:2em}.prose h4{font-size:16px;color:var(--accent-ink);margin:1.4em 0 .8em;text-align:center;letter-spacing:.2em}
 .collapse{display:block;margin:18px auto 4px}.avoid-label{margin-top:14px}
@@ -884,8 +985,8 @@ html[data-mode="read"] .progress{display:block}
 @keyframes ds-spark-rise{0%,100%{opacity:.25;transform:translateY(5px) scale(.85)}50%{opacity:1;transform:translateY(-7px) scale(1.15)}}
 @keyframes ds-ripple-out{0%{opacity:.78;transform:scale(.7)}100%{opacity:0;transform:scale(2.8)}}
 @keyframes ds-edge-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-26}}
-@media (max-width:860px){.bookhead-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.ds-hero-scene{margin-top:4px}.ds-stage-svg{max-width:240px}.explorer{grid-template-columns:1fr}.dimlist{flex-direction:row;flex-wrap:wrap;max-height:200px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.dimsep{display:none}.arcs,.stylecards,.g2,.pgrid{grid-template-columns:1fr}.segbar{flex-direction:column}.reader{grid-template-columns:1fr}.drawer{position:static;max-height:none}.drawer.is-collapsed{display:none}}
-@media (max-width:720px){body{padding-top:136px}.toolbar{flex-wrap:wrap;gap:6px 8px;padding:8px 12px}.ds-pill{display:none}.tools{width:100%;justify-content:flex-start}.search{flex:1 1 100%;min-width:0}.search input{min-width:0;width:100%}.bookhead.ds-hero{padding:20px 18px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pipeline{grid-template-columns:1fr 1fr}.station:nth-child(2){border-right:0}.meridian{padding-left:40px}.meridian::before,.meridian-fill{left:14px}.node{left:-40px;width:30px;height:30px;font-size:14px}.book{font-size:38px}.reader-prose{padding:20px 18px}.rel{width:100%;min-width:0}.ds-top-btn{right:12px;bottom:14px}}
+@media (max-width:860px){.dx-golden{grid-template-columns:repeat(2,minmax(0,1fr))}.dx-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.bookhead-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.ds-hero-scene{margin-top:4px}.ds-stage-svg{max-width:240px}.explorer{grid-template-columns:1fr}.dimlist{flex-direction:row;flex-wrap:wrap;max-height:200px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.dimsep{display:none}.arcs,.stylecards,.g2,.pgrid{grid-template-columns:1fr}.segbar{flex-direction:column}.reader{grid-template-columns:1fr}.drawer{position:static;max-height:none}.drawer.is-collapsed{display:none}}
+@media (max-width:720px){.dx{padding:16px 14px}.dx-golden,.dx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dx-head{flex-direction:column}.dx-overall{align-items:flex-start}body{padding-top:136px}.toolbar{flex-wrap:wrap;gap:6px 8px;padding:8px 12px}.ds-pill{display:none}.tools{width:100%;justify-content:flex-start}.search{flex:1 1 100%;min-width:0}.search input{min-width:0;width:100%}.bookhead.ds-hero{padding:20px 18px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pipeline{grid-template-columns:1fr 1fr}.station:nth-child(2){border-right:0}.meridian{padding-left:40px}.meridian::before,.meridian-fill{left:14px}.node{left:-40px;width:30px;height:30px;font-size:14px}.book{font-size:38px}.reader-prose{padding:20px 18px}.rel{width:100%;min-width:0}.ds-top-btn{right:12px;bottom:14px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.panel.is-reveal{opacity:1!important;transform:none!important}}
 `
 }
