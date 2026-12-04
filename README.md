@@ -13,7 +13,7 @@ kind: "package-bundle"
 
 ![Story Weaver — 长篇小说创作引擎](assets/screenshots/01-banner.png)
 
-`dsh-story-weaver` 是运行在 DSH 宿主中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.5` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
+`dsh-story-weaver` 是运行在 DeepSeek Harness 中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.5` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
 
 ## 界面预览
 

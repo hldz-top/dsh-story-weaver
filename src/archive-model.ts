@@ -303,6 +303,126 @@ export function detectArchiveTheme(texts: readonly string[]): ArchiveTheme {
   return themeRules.find(rule => rule.pattern.test(haystack))?.theme ?? 'qing'
 }
 
+/** Section labels that announce the one-sentence story inside a creative brief. */
+const heroStoryLabels = ['一句话故事', '一句话梗概', '一句话简介', '一句话卖点', '故事梗概', '核心梗概', '故事简介'] as const
+
+/** Each label's accepted spellings: bracket tag, heading, bold label or inline `label：`. */
+const heroStoryDetectors = heroStoryLabels.map(label => [
+  new RegExp(`【[^\\S\\n]*${label}[^\\S\\n]*】`, 'u'),
+  new RegExp(`(?:^|\\n)[^\\S\\n]*#{1,6}[^\\S\\n]*${label}[^\\S\\n]*(?=[:：]|\\n|$)`, 'u'),
+  new RegExp(`\\*\\*${label}\\*\\*[^\\S\\n]*[:：]?`, 'u'),
+  new RegExp(`${label}[^\\S\\n]*[:：]`, 'u'),
+])
+
+/** Metadata-only sections that must not become the Hero lead. */
+const heroMetadataLabels = new Set(['书名', '类型与基调', '类型', '基调', '题材', '类型基调', '题材基调'])
+
+/**
+ * Pick the Hero card's one-line lead out of a creative brief.
+ * An explicit 一句话故事 section wins over raw prose; otherwise the earliest non-metadata prose is cut on a sentence
+ * boundary so a 720-character structured brief never becomes a wall of text in the Hero.
+ * @param bookSynopsis - Adopted book-outline synopsis, used when the brief has no explicit hook.
+ * @param briefText - Raw creative brief, which may carry 【书名】/【类型与基调】/【一句话故事】 sections.
+ * @param mainLineMarkdown - Main-line setting markdown used when the first two are empty.
+ * @returns An intact hook up to 220 characters, otherwise a sentence-bounded lead of at most 181 characters.
+ */
+export function extractHeroSynopsis(bookSynopsis: string | undefined, briefText: string | undefined, mainLineMarkdown: string | undefined): string {
+  for (const source of [briefText, bookSynopsis, mainLineMarkdown]) {
+    const explicit = labeledHeroSection(source)
+    // A real 1–2 sentence hook stays whole; only a runaway section needs the sentence-aware cap.
+    if (explicit.length > 0) return [...explicit].length <= 220 ? explicit : condenseHook(explicit, 200)
+  }
+  return condenseHook(heroCandidate(firstText(bookSynopsis, briefText, mainLineMarkdown)), 180)
+}
+
+/** @returns The text after the best matching 一句话故事 label, or an empty string when the source has none. */
+function labeledHeroSection(text: string | undefined): string {
+  const source = text?.trim() ?? ''
+  if (source.length === 0) return ''
+  for (const forms of heroStoryDetectors) {
+    const starts = forms.flatMap(form => {
+      const match = form.exec(source)
+      return match === null ? [] : [{ index: match.index, end: match.index + match[0].length }]
+    }).sort((left, right) => left.index - right.index)
+    const first = starts[0]
+    if (first === undefined) continue
+    const section = sectionContent(source, first.end)
+    if (section.length > 0) return section
+  }
+  return ''
+}
+
+/**
+ * Read one labeled section up to the next section marker.
+ * @param text - Whole source text.
+ * @param start - Index where the section body begins.
+ * @returns The body with leading colons and whitespace removed and inner whitespace collapsed.
+ */
+function sectionContent(text: string, start: number): string {
+  // Skip the label's colon and any blank line right after a heading so the body itself is what gets measured.
+  const rest = text.slice(start).replace(/^[\s:：]+/u, '')
+  const stops = [
+    rest.search(/【[^】\n]*】/u),
+    rest.search(/(?:^|\n)[^\S\n]*#{1,6}[^\S\n]/u),
+    rest.search(/\n[^\S\n]*\n/u),
+  ].filter(index => index >= 0)
+  const end = stops.length === 0 ? rest.length : Math.min(...stops)
+  return rest.slice(0, end).replace(/\s+/gu, ' ').trim()
+}
+
+/**
+ * Remove the leading brief scaffolding that used to leak into the Hero card.
+ * Drops Markdown title headings, leading 【书名】/【类型与基调】 metadata sections, and a leftover section tag.
+ * @param text - Raw brief or synopsis.
+ * @returns The first story-bearing prose the Hero may show.
+ */
+function heroCandidate(text: string): string {
+  let rest = text.trim()
+  for (let pass = 0; pass < 4; pass += 1) {
+    const heading = /^#{1,6}[^\S\n]*([^\n]*?)[^\S\n]*(?:\n|$)/u.exec(rest)
+    if (heading === null) break
+    const body = rest.slice(heading[0].length)
+    const label = heading[1]!.replace(/[:：][^\S\n]*$/u, '').trim()
+    // A metadata heading behaves like a 【类型与基调】 section: skip it only when a real section follows.
+    const next = heroMetadataLabels.has(label) ? body.search(/(?:^|\n)[^\S\n]*#{1,6}[^\S\n]|【[^】\n]{1,12}】/u) : -1
+    rest = (next < 0 ? body : body.slice(next)).trim()
+  }
+  for (let pass = 0; pass < 4; pass += 1) {
+    const tag = /^【([^】\n]{1,8})】/u.exec(rest)
+    // Keep a trailing metadata section: with no following section it is the only content left.
+    const next = tag === null ? -1 : rest.slice(tag[0].length).search(/【[^】\n]{1,12}】/u)
+    if (tag === null || !heroMetadataLabels.has(tag[1]!.trim()) || next < 0) break
+    rest = rest.slice(tag[0].length + next).trim()
+  }
+  const leading = /^【[^】\n]{1,12}】/u.exec(rest)
+  if (leading !== null) rest = sectionContent(rest, leading[0].length)
+  return rest
+    .replace(/^#{1,6}[^\S\n]*[^\n]*$/gmu, ' ')
+    .replace(/\*\*/gu, '')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+/**
+ * Flat-cap a hook without cutting a clause in half.
+ * @param text - Candidate prose, already stripped of section scaffolding.
+ * @param max - Hard ceiling in characters.
+ * @returns The text when it fits; otherwise the last sentence ending between 40 and max characters, else a clip.
+ */
+function condenseHook(text: string, max: number): string {
+  const flat = text.replace(/\s+/gu, ' ').trim()
+  if ([...flat].length <= max) return flat
+  let best = ''
+  for (const match of flat.matchAll(/[。！？]+|[.!?](?=\s)/gu)) {
+    const sentence = flat.slice(0, (match.index ?? 0) + match[0].length).trim()
+    const length = [...sentence].length
+    if (length < 40) continue
+    if (length > max) break
+    best = sentence
+  }
+  return best.length > 0 ? best : clip(flat, max)
+}
+
 /**
  * Assemble a complete archive model from already-read structures.
  * Missing stages become empty collections. This function does not touch storage and does not throw on absent fields.
@@ -316,7 +436,7 @@ export function assembleNovelArchive(input: ArchiveAssemblyInput): NovelArchiveM
   const satisfied = new Set(input.satisfiedObligationIds ?? [])
   const book = input.bookOutline == null ? null : normalizeBook(input.bookOutline, satisfied)
   const chapters = normalizeChapters(input.chapters ?? [], outlines)
-  const synopsis = firstText(book?.synopsis, input.briefText, settings.find(item => item.code === 'g2')?.markdown)
+  const themeBasis = firstText(book?.synopsis, input.briefText, settings.find(item => item.code === 'g2')?.markdown)
   const relationships = normalizeRelationships(input.relationships, settings, chapters)
   const foreshadows = book?.obligations ?? []
   const publishedWords = chapters.reduce((sum, chapter) => sum + chapter.wordCount, 0)
@@ -324,8 +444,8 @@ export function assembleNovelArchive(input: ArchiveAssemblyInput): NovelArchiveM
   return {
     novelId: input.novelId,
     title,
-    synopsis: clip(synopsis, 720),
-    genreTheme: detectArchiveTheme([title, synopsis, settings.find(item => item.code === 'a1')?.markdown ?? '']),
+    synopsis: extractHeroSynopsis(book?.synopsis, input.briefText, settings.find(item => item.code === 'g2')?.markdown),
+    genreTheme: detectArchiveTheme([title, themeBasis, settings.find(item => item.code === 'a1')?.markdown ?? '']),
     modelLabel: clean(input.modelLabel) || '写作管线',
     updatedAt,
     stats: {
