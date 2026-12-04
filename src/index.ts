@@ -16,7 +16,7 @@ import type { ResearchLimits } from './contracts.ts'
 import { onQuoteRepair } from './evidence-quote.ts'
 import { assertVerifiedDshHost, resolvedSubagentPackageVersion } from './host-contract.ts'
 import { AI_TONE_REPAIR_FLOORS, type AiToneRepairFloor } from './ai-tone.ts'
-import { normalizeWritingModel } from './writing-model.ts'
+import { inheritedWritingModel, normalizeWritingModel } from './writing-model.ts'
 
 export { openWritingService, WritingService } from './service.ts'
 export * from './contracts.ts'
@@ -107,8 +107,9 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
   aiToneRepairFloor: AiToneRepairFloor
   /**
    * Writing-stage model route. `inherit` uses the parent Agent's configured model and subscription for every stage.
-   * A map names settings, planning, body, review and continuity. Omitted roles inherit.
-   * `opencode-go` is rejected: OpenCode Go is a host subscription, and this plugin registers no adapter.
+   * A map names settings, planning, body, review and continuity. Omitted roles inherit. A role names a host provider
+   * and model from the host's own catalog; research planning and external research follow the planning role.
+   * A plain string other than `inherit` is rejected: a route needs both a provider and a model.
    */
   writingModel: string | {
     settings?: 'inherit' | { provider: string; model: string }
@@ -245,7 +246,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (typeof initial.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
   registerSettingsPresentation(ctx)
-  const executionLimits = liveExecutionLimits(config)
+  const logger = ctx.logger('dsh-story')
+  const executionLimits = liveExecutionLimits(config, logger)
   const manuscriptLimits = liveView(() => ({ minChapterWords: executionLimits.minChapterWords, maxChapterWords: executionLimits.maxChapterWords }))
   let previewDirectory = initial.previewDirectory
   const previewDirectoryOf = () => {
@@ -261,7 +263,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     maxResearchLogEvents: initial.maxResearchLogEvents,
   }
   const service = await openWritingService(ctx.storageDomain, { maxArtifactBytes: initial.maxArtifactBytes, maxReadChars: initial.maxReadChars }, researchLimits, manuscriptLimits)
-  const logger = ctx.logger('dsh-story')
   const stopQuoteLog = onQuoteRepair(repair => logger.info('evidence quote %s: %s', repair.kind, JSON.stringify({
     declared: repair.declared.artifactId, admitted: repair.admitted.map(item => item.artifactId), distance: repair.distance,
     from: [...repair.declared.quote].slice(0, 80).join(''), to: repair.admitted.map(item => [...item.quote].slice(0, 80).join('')) })))
@@ -335,32 +336,77 @@ function assertStageReasoningEffort(value: StageReasoningEffort | undefined): vo
   }
 }
 
-function executionLimitsOf(config: Config): RunExecutionLimits {
-  const effort = config.stageReasoningEffort
-  assertStageReasoningEffort(effort)
+/** Host logger surface a refused live setting is reported to. */
+interface LiveConfigLogger { warn(message: string, ...args: readonly unknown[]): void }
+
+/** Every limit that is read as-is, without the two live-parsed route fields. */
+function scalarExecutionLimits(config: Config): Omit<RunExecutionLimits, 'writingModel' | 'stageReasoningEffort'> {
   return {
     stageProvider: config.stageProvider, maxDelegationDepth: config.maxDelegationDepth,
-    ...(effort === undefined ? {} : { stageReasoningEffort: effort }),
     maxStageRequests: config.maxStageRequests, stageTimeoutMs: config.stageTimeoutMs, maxRepairAttempts: config.maxRepairAttempts,
     maxParallelStages: config.maxParallelStages, settingsCandidateCount: config.settingsCandidateCount ?? 1,
     minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
     aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor,
-    writingModel: normalizeWritingModel(config.writingModel), researchEnabled: config.researchEnabled, researchBudgetFloor: config.researchBudgetFloor,
+    researchEnabled: config.researchEnabled, researchBudgetFloor: config.researchBudgetFloor,
   }
 }
 
-function liveExecutionLimits(config: Config): RunExecutionLimits {
+function executionLimitsOf(config: Config): RunExecutionLimits {
+  const effort = config.stageReasoningEffort
+  assertStageReasoningEffort(effort)
+  return {
+    ...scalarExecutionLimits(config),
+    ...(effort === undefined ? {} : { stageReasoningEffort: effort }),
+    writingModel: normalizeWritingModel(config.writingModel),
+  }
+}
+
+/**
+ * Live limits for a mounted plugin. Each volatile setting is parsed on its own, so one invalid value neither
+ * discards an unrelated update (a new per-stage model map would silently stay on the previous route) nor
+ * disappears without a warning: a refused value is logged and its previous value stays in force.
+ * @param config - The running plugin config, whose volatile fields hold live references.
+ * @param logger - Host logger for a refused live value.
+ * @returns Limits that read the current config on every property access.
+ */
+function liveExecutionLimits(config: Config, logger: LiveConfigLogger): RunExecutionLimits {
   let last = executionLimitsOf(readConfig(config))
   return liveView(() => {
-    try {
-      const next = executionLimitsOf(readConfig(config))
-      if (next.minChapterWords > next.maxChapterWords) return last
-      last = next
-      return next
-    } catch {
-      return last
+    const raw = readConfig(config)
+    // The model map is always complete: a new per-stage route applies to the next stage immediately.
+    const writingModel = liveSetting('writingModel', logger, () => normalizeWritingModel(raw.writingModel), last.writingModel ?? inheritedWritingModel)
+    const effort = raw.stageReasoningEffort
+    const stageReasoningEffort = liveSetting('stageReasoningEffort', logger, () => {
+      assertStageReasoningEffort(effort)
+      return effort
+    }, last.stageReasoningEffort)
+    // An inverted range is one invalid pair: keep both previous bounds instead of applying half of it.
+    const bounded = raw.minChapterWords > raw.maxChapterWords
+    if (bounded) logger.warn('live minChapterWords %d exceeds maxChapterWords %d; keeping the previous chapter bounds %d-%d', raw.minChapterWords, raw.maxChapterWords, last.minChapterWords, last.maxChapterWords)
+    const next: RunExecutionLimits = {
+      ...scalarExecutionLimits(bounded ? { ...raw, minChapterWords: last.minChapterWords, maxChapterWords: last.maxChapterWords } : raw),
+      ...(stageReasoningEffort === undefined ? {} : { stageReasoningEffort }),
+      writingModel,
     }
+    last = next
+    return next
   })
+}
+
+/**
+ * Read one live configuration field, keeping the value already in force when the new one is refused.
+ * @param field - Config key, named in the warning.
+ * @param logger - Host logger. A refused live value is never a silent fallback.
+ * @param read - Parses the current value; throws when it is invalid.
+ * @param previous - The value in force before this read.
+ * @returns The parsed value, or the previous one.
+ */
+function liveSetting<T>(field: string, logger: LiveConfigLogger, read: () => T, previous: T): T {
+  try { return read() }
+  catch (cause) {
+    logger.warn('live %s was refused and the previous value stays in force: %s', field, cause instanceof Error ? cause.message : String(cause))
+    return previous
+  }
 }
 
 function liveView<T extends object>(read: () => T): T {

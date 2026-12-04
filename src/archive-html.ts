@@ -40,6 +40,8 @@ const groups: readonly { readonly prefix: string; readonly label: string }[] = [
   { prefix: 'a', label: '题材' }, { prefix: 'b', label: '世界' }, { prefix: 'c', label: '力量' }, { prefix: 'd', label: '势力' },
   { prefix: 'e', label: '人物' }, { prefix: 'f', label: '命名' }, { prefix: 'g', label: '情节' }, { prefix: 'h', label: '叙事' },
 ]
+/** `settings-batch` stores one synthetic `batch-<code>` host fact for reviewer quoting; it is not reader content. */
+const syntheticBatchFact = /^batch-[a-z][0-9]+$/u
 
 /**
  * Safe download name for the living archive. Path separators and reserved characters are removed.
@@ -265,7 +267,8 @@ function explorer(settings: readonly ArchiveSetting[]): string {
     const selected = index === 0
     buttons.push(`<button class="dimbtn" role="tab" id="tab-${attr(setting.code)}" aria-controls="pane-${attr(setting.code)}" aria-selected="${selected ? 'true' : 'false'}" data-dim="${attr(setting.code)}" data-search="setting"><code>${escapeHtml(setting.code)}</code>${escapeHtml(setting.title)}</button>`)
     const deps = setting.dependencies.length === 0 ? '' : `<p class="deps">承接：${setting.dependencies.map(code => `<button type="button" class="deplink" data-dim="${attr(code)}">${escapeHtml(code)}</button>`).join('')}</p>`
-    const facts = setting.facts.length === 0 ? '' : `<ul class="facts">${setting.facts.map(fact => `<li><code>${escapeHtml(fact.id)}</code>${escapeHtml(fact.statement)}</li>`).join('')}</ul>`
+    const visibleFacts = setting.facts.filter(fact => !syntheticBatchFact.test(fact.id))
+    const facts = visibleFacts.length === 0 ? '' : `<ul class="facts">${visibleFacts.map(fact => `<li><code>${escapeHtml(fact.id)}</code>${escapeHtml(fact.statement)}</li>`).join('')}</ul>`
     panes.push(`<div class="dimpane" role="tabpanel" id="pane-${attr(setting.code)}" aria-labelledby="tab-${attr(setting.code)}" data-search="setting"${selected ? '' : ' hidden'}><div class="panehead"><code>${escapeHtml(setting.code)}</code><h3>${escapeHtml(setting.title)}</h3></div>${deps}<div class="md">${renderMarkdown(setting.markdown)}</div>${facts}</div>`)
   })
   return `<div class="panel explorer"><div class="dimlist" role="tablist" aria-label="设定维度">${buttons.join('')}</div><div class="dimpanes">${panes.join('')}</div></div>`
@@ -585,7 +588,7 @@ function readerShell(model: NovelArchiveModel): string {
       <div class="fonts" role="group" aria-label="行距"><button type="button" data-leading="1.7" aria-pressed="false">紧</button><button type="button" data-leading="1.9" aria-pressed="true">适</button><button type="button" data-leading="2.15" aria-pressed="false">松</button></div>
       <button type="button" id="back-archive">返回档案</button>
     </div>
-    <article id="reader-article" class="reader-prose">${empty ? '<p class="reader-empty">尚未生成正文。可以切回档案模式，先读已定稿的设定与大纲。</p><button type="button" id="empty-back">返回档案模式</button>' : ''}</article>
+    <article id="reader-article" class="reader-prose">${empty ? '<p class="reader-empty">尚未生成正文。可以切回档案模式，先读已定稿的设定与大纲。</p><button type="button" class="cta-primary" id="empty-back">返回档案模式</button>' : ''}</article>
     <div class="pager"><button type="button" id="prev-chapter">上一章</button><button type="button" id="next-chapter">下一章</button></div>
   </div>
 </div>`
@@ -814,7 +817,8 @@ body{position:relative;margin:0;background:var(--ground);color:var(--ink);font-f
 .dot{width:9px;height:9px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--accent-soft);flex:none}.station.empty .dot{background:transparent;box-shadow:inset 0 0 0 1.5px var(--ink-3)}
 .meridian{position:relative;margin-top:44px;padding-left:58px}.meridian::before{content:"";position:absolute;left:21px;top:8px;bottom:8px;width:2px;background:var(--line);opacity:.7;border-radius:2px}
 .meridian-fill{position:absolute;left:21px;top:8px;bottom:8px;width:2px;background:linear-gradient(180deg,var(--accent),var(--metal));border-radius:2px;transform-origin:top center;transform:scaleY(0);box-shadow:0 0 12px color-mix(in srgb,var(--metal) 65%,transparent);pointer-events:none}
-.stage{position:relative;padding-bottom:56px;scroll-margin-top:76px}.stage:last-child{padding-bottom:0}
+.stage{position:relative;padding-bottom:56px;scroll-margin-top:84px}.stage:last-child{padding-bottom:0}
+#rel-panel,[id^="outline-"]{scroll-margin-top:84px}
 .node{position:absolute;left:-58px;top:0;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--surface);border:2px solid var(--accent);font-weight:700;font-size:19px;color:var(--accent-ink);box-shadow:0 0 0 4px color-mix(in srgb,var(--accent-soft) 75%,transparent);transition:transform .3s cubic-bezier(.22,1,.36,1),box-shadow .3s ease,background-color .3s ease,color .3s ease}
 .stage.is-active .node{background:var(--accent);color:var(--on-accent);transform:scale(1.06);box-shadow:0 0 0 6px var(--accent-soft),0 6px 20px color-mix(in srgb,var(--accent) 42%,transparent)}
 .stage-head h2{font-size:26px}.flow{display:flex;flex-wrap:wrap;align-items:center;gap:6px 4px;margin:10px 0 18px}
@@ -862,7 +866,7 @@ html[data-mode="read"] .wrap{display:none}html[data-mode="read"] .reader{display
 .drawer button[aria-current="true"]{background:var(--accent-soft);color:var(--accent-ink)}
 .reader-main{min-width:0}.reader-tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 auto 18px;max-width:740px;width:100%}.fonts{display:flex;gap:4px}
 .reader-prose{font-size:var(--read-size,17px);line-height:var(--read-leading,1.9);max-width:740px;width:100%;margin:0 auto;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:32px 40px}.reader-prose .prose{font-size:inherit;line-height:inherit;max-width:none;margin:20px 0 0}.reader-prose p{margin:0 0 .95em;text-indent:2em}.reader-prose h2,.reader-prose h4{text-align:center;letter-spacing:.18em;color:var(--accent-ink)}
-.reader-empty{text-indent:0!important;color:var(--ink-2)}.pager{display:flex;justify-content:space-between;gap:12px;margin:28px auto 0;max-width:740px;width:100%}
+.reader-empty{text-indent:0!important;color:var(--ink-2)}#empty-back{margin-top:16px}.pager{display:flex;justify-content:space-between;gap:12px;margin:28px auto 0;max-width:740px;width:100%}
 html[data-mode="read"] .progress{display:block}
 @keyframes ds-aurora{0%{transform:translate3d(0,0,0) scale(1)}100%{transform:translate3d(-28px,18px,0) scale(1.12)}}
 @keyframes ds-thread-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-360}}
@@ -1037,6 +1041,18 @@ function clientScript(): string {
   document.addEventListener('click', (event) => {
     const link = event.target.closest && event.target.closest('.deplink');
     if (link && document.getElementById('pane-' + link.dataset.dim)) selectDim(link.dataset.dim, true);
+  });
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest && event.target.closest('a[href^="#"]');
+    if (!link) return;
+    const id = link.getAttribute('href').slice(1);
+    if (id.length === 0) return;
+    const target = document.getElementById(id);
+    if (target === null) return;
+    event.preventDefault();
+    if (root.dataset.mode === 'read') setMode('archive');
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try { history.replaceState(null, '', '#' + id); } catch (error) {}
   });
   tabGroup([...document.querySelectorAll('.chtab')], (tab) => tab.dataset.ch, (num) => {
     document.querySelectorAll('.chpanel').forEach((panel) => { panel.hidden = panel.id !== 'chpanel-' + num; });

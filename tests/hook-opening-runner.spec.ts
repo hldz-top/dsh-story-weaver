@@ -22,7 +22,7 @@ it('fails a repeated hookType and accepts the repair inside the outline budget',
   if (outcome.status === 'rejected') throw outcome.reason
   const run = outcome.value
   expect(run.status).toBe('completed')
-  expect(run.promptVersion).toBe(20)
+  expect(run.promptVersion).toBe(21)
   const outlines = run.attempts.filter(item => item.key.startsWith('chapter-outline/2/candidate/') && !item.key.includes('/review'))
   expect(outlines.map(item => item.key)).toEqual(['chapter-outline/2/candidate/0', 'chapter-outline/2/candidate/1'])
   expect(outlines.every(item => item.failureSignature === undefined)).toBe(true)

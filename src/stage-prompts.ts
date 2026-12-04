@@ -59,12 +59,16 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * anti-RLHF dramatic rule (no frictionless walkthrough, no one-round win, no polite wrap-up) and a per-scene reference
  * length. A body patch gains paragraph-anchor previews so a repair targets the intended paragraph. Versions 1–19
  * keep their prompt bytes and their published schemas.
+ * Version 21, for new runs only, adds `task.catalog` (`{ code, name, kind, dependsOn }[]`) and strict catalog-role
+ * instructions to the settings batch draft, consistency review and repair prompts, so a model never has to guess what
+ * a dimension code such as `g1` or `g2` means and never substitutes another topic for it. Versions 1–20 stay
+ * byte-identical for resume.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 20
+export const CURRENT_PROMPT_VERSION: PromptVersion = 21
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'continuity' | 'continuity-snapshot'

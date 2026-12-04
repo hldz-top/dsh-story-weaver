@@ -18,6 +18,7 @@ Call `registerStageDeliveryProjection(ctx)` once in the plugin's owning scope. I
 | Method | Required inputs | Completion |
 | --- | --- | --- |
 | `publishArtifact` | Actual owning `ToolExecution`, exact `runId`, its `novelId`, published `artifactId`. | Full artifact preview and native delivery are durable. |
+| `reportProgress` | Actual owning `ToolExecution` and one immutable progress snapshot without its Session sequence. | Best effort: one ignorable plugin record is appended, or nothing when the call has no Agent. |
 
 `publishArtifact` returns `Promise<void>` and propagates failures. It is a generic publisher API that can render stored artifact kinds beyond the four automatic kinds; its availability does not authorize automatic display of internal results. Rejected outputs are not published. The runner owns its four-kind selection and awaits each eligible publication before continuing the dependent stage. Its existing cancellation and shutdown lifecycle owns in-flight publication; the publisher starts no detached work. The Host must supply native tools, filesystem, Session storage, and Session projections. Availability of `present` is checked in the actual Agent scope; its normal runtime policy and cancellation still apply.
 
@@ -37,6 +38,10 @@ A successful first native return must have exactly one matching `deliverables/pr
 
 Completed concurrent deliveries remain separate; requests for the same source under one Session and owning Story call share pending work.
 
+## Live progress records
+
+The runner reports its [actual run progress](writing-runner.md) with `reportProgress`, which appends one ignorable `plugin:dsh-story-weaver/run-progress` record (`RUN_PROGRESS_RECORD_TYPE`) carrying `{ callId, progress }`. The record is advisory: a store that refuses the append, or a call without an Agent, records nothing and never fails writing. The projection folds the record into the owning call's `progress` field and stamps `updatedAtSeq` with the record's Session sequence. A record whose payload is not the declared shape, whose call id is blank, or whose progress fails the strict parser is skipped and leaves the projection unchanged; deliverables stay authoritative and replayable. A `deliverables/presented` event arriving after a progress record keeps that progress on the same call, and a later progress record keeps the call's deliveries.
+
 Deduplication uses the owning call, run and exact source. A new owning tool call can receive a new delivery for the same historical version. The runner republishes only eligible exact saved versions when recovering or skipping completed work; this service does not traverse other Sessions or replay completed model requests. Cold projection reads reconstruct the card list from built-in delivery events, including historical internal-result or rejected-output deliveries recorded before the four-kind policy. No Client filter erases those receipts. A run receipt is not a substitute for that durable event.
 
 ## Client fields
@@ -49,6 +54,7 @@ The [browser-safe parser](../../src/stage-delivery.ts) accepts a complete versio
 | `calls` | Ordered list of owner groups; empty before any delivery. |
 | `calls[].callId` | Actual Story tool call identity, unique within the value. |
 | `calls[].deliveries` | Completed deliveries in their committed event order. |
+| `calls[].progress` | Optional live progress of the run that owns this call; absent on a projection written before progress existed. |
 | `runId` | Durable writing run owning the source. |
 | `source.kind` | Exactly `artifact` or `rejected-output`. |
 | `source.artifactId` | Required only for an immutable writing artifact. |
@@ -56,6 +62,8 @@ The [browser-safe parser](../../src/stage-delivery.ts) accepts a complete versio
 | `path` | Exact nonblank file path, passed unchanged to the Session's `openFile`. |
 | `description` | Recorded nonblank human description of the delivered version. |
 | `eventSeq` | Nonnegative safe integer identifying its native delivery event. |
+
+Progress carries `runId`, `operation` (`write`, `update` or `revise`), `status` (`running`, `completed`, `failed` or `stopped`), `phase`, the `completedPhases` milestones, `targetChapters`, per-chapter `{ chapterNumber, status, stepLabel?, repairRound? }`, the currently `activeSteps` with their formatted labels, real repair rounds and, for a step that names a host model route, the exact `model` it runs on, an optional `failedStepLabel`, and `updatedAtSeq`. `phase` is one of `settings`, `book-outline`, `chapter-outline`, `body`, `continuity`, `archive` or `completed`; a revision has no chapter plan, so it reports `chapter-outline` as its revision milestone. Every optional key is omitted rather than set to `undefined`, and a malformed progress value rejects the whole projection like any other malformed entry.
 
 The existing Story card reads this projection through `useProjection`, selects its exact `callId`, and opens files only on user action. Parent-tool failure or stop does not remove earlier version links. The projection is rebuildable display data; authoritative writing content remains in the writing store, and raw rejected responses remain in the run store.
 

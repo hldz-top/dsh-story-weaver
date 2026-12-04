@@ -62,10 +62,10 @@ function bodyBrief(promptVersion?: 19 | 20): string {
 }
 
 describe('version 19 is frozen by version 20', () => {
-  it('rebuilds every version-19 prompt byte for byte and leaves version 20 as the new run version', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(20)
+  it('rebuilds every version-19 prompt byte for byte and leaves version 21 as the new run version', () => {
+    expect(CURRENT_PROMPT_VERSION).toBe(21)
     expect(PROMPT_VERSIONS).toContain(20)
-    expect(PROMPT_VERSIONS.at(-1)).toBe(20)
+    expect(PROMPT_VERSIONS.at(-1)).toBe(21)
     expect(sha256(buildStagePrompt({ ...base, kind: 'book-outline', promptVersion: 19 }))).toBe(frozenV19['book-outline'])
     expect(sha256(buildStagePrompt({ ...base, kind: 'chapter-outline', promptVersion: 19 }))).toBe(frozenV19['chapter-outline'])
     expect(sha256(buildStagePrompt({ ...base, kind: 'review', reviewedKind: 'chapter-outline', promptVersion: 19 }))).toBe(frozenV19['review-chapter-outline'])
@@ -170,7 +170,7 @@ describe('host drama gate', () => {
     const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
     if (outcome.status === 'rejected') throw outcome.reason
     expect(outcome.value.status, outcome.value.error ?? '').toBe('completed')
-    expect(outcome.value.promptVersion).toBe(20)
+    expect(outcome.value.promptVersion).toBe(21)
     const gated = gatedOutlineStages(fixture.stages)
     expect(gated).toHaveLength(1)
     const patchStage = gated[0]!

@@ -5,7 +5,7 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
@@ -17,9 +17,19 @@ import type { WritingService } from './service.ts'
 import { projectDocument, projectPublishedArtifact } from './projection.ts'
 import { parseStoredReview, StageOutputSchemas } from './stage-output.ts'
 import { writingActor } from './tools.ts'
-import { parseStoryStageDeliveries, type StoryStageDeliverySource, type StoryStageDeliveries } from './stage-delivery.ts'
+import { parseStoryRunProgress, parseStoryStageDeliveries, type StoryRunProgress, type StoryStageDeliverySource, type StoryStageDeliveries } from './stage-delivery.ts'
 
 interface DeliveryIdentity { readonly callId: string; readonly runId: string; readonly source: StoryStageDeliverySource }
+/** The record type this plugin writes onto the owning Session log for live run progress. */
+export const RUN_PROGRESS_RECORD_TYPE = 'plugin:dsh-story-weaver/run-progress' as const
+
+declare module '@deepseek-ai/dsh-session/types' {
+  interface PluginRecordMap {
+    /** One live-progress snapshot of the writing call that owns it; the projection stamps its Session sequence. */
+    'plugin:dsh-story-weaver/run-progress': { readonly callId: string; readonly progress: Omit<StoryRunProgress, 'updatedAtSeq'> }
+  }
+}
+
 const projectionKey = 'story-stage-deliveries'
 const projectionSchema = z.custom<StoryStageDeliveries>(value => parseStoryStageDeliveries(value) !== undefined, 'Invalid writing-stage delivery projection')
 
@@ -71,6 +81,8 @@ export function registerStageDeliveryProjection(ctx: Context): Promise<Projectio
     key: projectionKey, stateSchema: projectionSchema, stateVersion: 1,
     init: (): StoryStageDeliveries => ({ version: 1, calls: [] }),
     apply(state, event): StoryStageDeliveries {
+      const record = pluginRecordOf(event)
+      if (record !== undefined) return applyProgress(state, record.type, record.data, event.seq)
       const delivery = deliveryEvent(event)
       if (delivery === undefined) return state
       const { identity, ...file } = delivery
@@ -79,17 +91,43 @@ export function registerStageDeliveryProjection(ctx: Context): Promise<Projectio
       if (previous !== undefined) {
         if (previous.description !== file.description) throw new Error('Repeated writing-stage delivery changed its document')
         if (previous.path === file.path) return state
+        // A delivery added after a progress record keeps that live progress on the same call.
         return { version: 1, calls: state.calls.map(call => call === owner
-          ? { callId: call.callId, deliveries: call.deliveries.map(entry => entry.runId === identity.runId && sameSource(entry.source, identity.source) ? { ...entry, path: file.path } : entry) }
+          ? { ...call, deliveries: call.deliveries.map(entry => entry.runId === identity.runId && sameSource(entry.source, identity.source) ? { ...entry, path: file.path } : entry) }
           : call) }
       }
       const entry = { runId: identity.runId, source: identity.source, ...file }
-      return { version: 1, calls: owner === undefined
-        ? [...state.calls, { callId: identity.callId, deliveries: [entry] }]
-        : state.calls.map(call => call === owner ? { callId: call.callId, deliveries: [...call.deliveries, entry] } : call) }
+      // A raw output or first artifact of a call that already reported progress is appended under that progress.
+      if (owner !== undefined) return { version: 1, calls: state.calls.map(call => call === owner ? { ...call, deliveries: [...call.deliveries, entry] } : call) }
+      return { version: 1, calls: [...state.calls, { callId: identity.callId, deliveries: [entry] }] }
     },
     wire: { viewSchema: projectionSchema, view: state => state },
   })
+}
+
+/**
+ * Fold one plugin record into the projection. A malformed record or an unknown payload never fails the Session
+ * projection: it is skipped, because progress is advisory and the durable deliveries must keep restoring.
+ * @param state - Current projection state.
+ * @param type - The record type read from the log.
+ * @param data - The record payload as committed.
+ * @param seq - Session sequence of that record.
+ * @returns A new state carrying the validated progress, or the same state when this record is not usable.
+ */
+function applyProgress(state: StoryStageDeliveries, type: string, data: unknown, seq: number): StoryStageDeliveries {
+  if (type !== RUN_PROGRESS_RECORD_TYPE) return state
+  if (typeof data !== 'object' || data === null || Array.isArray(data)) return state
+  const payload = data as Record<string, unknown>
+  const callId = payload.callId
+  if (typeof callId !== 'string' || callId.trim().length === 0) return state
+  const raw = payload.progress
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return state
+  const progress = parseStoryRunProgress({ ...(raw as Record<string, unknown>), updatedAtSeq: seq })
+  if (progress === undefined) return state
+  const owner = state.calls.find(call => call.callId === callId)
+  return { version: 1, calls: owner === undefined
+    ? [...state.calls, { callId, deliveries: [], progress }]
+    : state.calls.map(call => call === owner ? { ...call, progress } : call) }
 }
 
 function artifactDescription(service: WritingService, actor: Actor, artifact: Artifact): string {
@@ -129,6 +167,18 @@ export class StageDeliveries {
   /** Relative preview directory. A function follows a live settings value; a string is the startup snapshot. */
   private get directory(): string {
     return typeof this.directorySource === 'function' ? this.directorySource() : this.directorySource
+  }
+
+  /**
+   * Advertise the run's current progress on the owning Session log as an ignorable plugin record.
+   * The write is best effort: a missing or rejected record never fails writing, and the durable deliveries stay authoritative.
+   * @param exec - Owning Story tool execution and cancellation; a call without an Agent records nothing.
+   * @param progress - Immutable snapshot computed from actual runner state, without the Session sequence.
+   */
+  reportProgress(exec: ToolExecution, progress: Omit<StoryRunProgress, 'updatedAtSeq'>): void {
+    const agent = exec.agent
+    if (agent === undefined) return
+    try { appendPluginRecord(agent.session, RUN_PROGRESS_RECORD_TYPE, { callId: exec.callId, progress }) } catch { /* Advisory: live progress never blocks writing. */ }
   }
 
   /**

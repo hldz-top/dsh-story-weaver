@@ -7,7 +7,7 @@ import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
 import * as DomainStorage from '@deepseek-ai/dsh-storage-domain'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
-import { SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
@@ -15,8 +15,9 @@ import { legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
 import { parseRequestId } from '../src/contracts.ts'
 import { openWritingService } from '../src/service.ts'
 import { openRunStore } from '../src/run-store.ts'
-import { StageDeliveries, registerStageDeliveryProjection } from '../src/stage-deliveries.ts'
+import { RUN_PROGRESS_RECORD_TYPE, StageDeliveries, registerStageDeliveryProjection } from '../src/stage-deliveries.ts'
 import { useStageFixture } from './support/stage-fixture.ts'
+import type { StoryRunProgress } from '../src/stage-delivery.ts'
 import { testManuscriptLimits, testResearchLimits } from './support/storage.ts'
 import { stop } from './support/model.ts'
 
@@ -268,4 +269,57 @@ it('overwrites the living HTML archive in place and does not present a second ca
     expect(fixture.ctx.sessionProjections.snapshot(fixture.parent.session).values['story-stage-deliveries']!.calls[0]!.deliveries).toHaveLength(1)
   })
   expect(outcome.status).toBe('fulfilled')
+})
+
+/** One actual progress snapshot of a running write, without the Session sequence the projection stamps. */
+const liveProgress: Omit<StoryRunProgress, 'updatedAtSeq'> = {
+  runId: 'run_88888888-8888-4888-8888-888888888888', operation: 'write', status: 'running', phase: 'settings',
+  completedPhases: [], targetChapters: [1], chapters: [{ chapterNumber: 1, status: 'pending' }],
+  activeSteps: [{ label: '设定', repairRound: 0 }],
+}
+
+it('records live progress on the owning call and keeps it when deliveries arrive, including on replay', async () => {
+  const fixture = await setup()
+  const { ctx, parent, publisher, writingRun: run, novel } = fixture
+  const outcome = await fixture.run(async exec => {
+    publisher.reportProgress(exec, liveProgress)
+    const reported = ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!
+    expect(reported.calls).toHaveLength(1)
+    expect(reported.calls[0]!.deliveries).toHaveLength(0)
+    expect(reported.calls[0]!.progress).toMatchObject(liveProgress)
+    expect(reported.calls[0]!.progress!.updatedAtSeq).toBeGreaterThan(0)
+    await publisher.publishArtifact(exec, run.id, novel.id, novel.brief.id)
+    const delivered = ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!
+    expect(delivered.calls).toHaveLength(1)
+    expect(delivered.calls[0]!.deliveries).toHaveLength(1)
+    expect(delivered.calls[0]!.progress).toEqual(reported.calls[0]!.progress)
+    publisher.reportProgress(exec, { ...liveProgress, phase: 'book-outline', completedPhases: ['settings'] })
+    const advanced = ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!
+    expect(advanced.calls[0]!.progress).toMatchObject({ phase: 'book-outline', completedPhases: ['settings'] })
+    expect(advanced.calls[0]!.deliveries).toEqual(delivered.calls[0]!.deliveries)
+    // Progress records are advisory, so nothing awaits their flush; this test reads them back only after one.
+    await ctx.sessions.flush(parent.session)
+    const handle = await ctx.sessionPersistence.open(parent.session.id, 'read')
+    try {
+      const { events } = await handle.read()
+      expect(events.filter(event => (event.type as string) === RUN_PROGRESS_RECORD_TYPE)).toHaveLength(2)
+      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
+      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(advanced)
+    } finally { await handle.close() }
+  })
+  if (outcome.status === 'rejected') throw outcome.reason
+})
+
+it('skips a malformed progress record instead of failing the projection or inventing progress', async () => {
+  const fixture = await setup()
+  const { ctx, parent, publisher, writingRun: run, novel } = fixture
+  const outcome = await fixture.run(async exec => {
+    await publisher.publishArtifact(exec, run.id, novel.id, novel.brief.id)
+    const before = ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!
+    // A record an older or broken build could have written: not the declared payload shape.
+    appendPluginRecord(parent.session, RUN_PROGRESS_RECORD_TYPE, { callId: exec.callId, progress: { phase: 'settings' } } as never)
+    appendPluginRecord(parent.session, RUN_PROGRESS_RECORD_TYPE, { callId: '', progress: liveProgress } as never)
+    expect(ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']).toEqual(before)
+  })
+  if (outcome.status === 'rejected') throw outcome.reason
 })

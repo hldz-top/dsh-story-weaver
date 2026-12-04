@@ -174,3 +174,35 @@ it('defaults to the deepseek whale-blue palette with offline inline SVG animatio
   expect(html).not.toMatch(/<img\b/u)
   expect(html).not.toContain('fonts.googleapis.com')
 })
+
+it('styles the empty-reader back button as a pill and scrolls every in-page anchor smoothly', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
+  expect(html).toContain('<button type="button" class="cta-primary" id="empty-back">返回档案模式</button>')
+  expect(html).toContain('#empty-back{margin-top:16px}')
+  expect(html).toMatch(/\.cta-primary[^{}]*\{[^}]*border-radius:999px/u)
+  expect(html).toContain('.stage{position:relative;padding-bottom:56px;scroll-margin-top:84px}')
+  expect(html).toContain('#rel-panel,[id^="outline-"]{scroll-margin-top:84px}')
+  expect(html).not.toContain('scroll-margin-top:76px')
+  const withoutJson = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/u, '')
+  const script = /<script>([\s\S]*?)<\/script>/u.exec(withoutJson)?.[1] ?? ''
+  expect(script).toContain('a[href^="#"]')
+  expect(script).toContain('scrollIntoView')
+  expect(script).toContain("history.replaceState(null, '', '#' + id)")
+  expect(() => new Function(script)).not.toThrow()
+})
+
+it('hides the synthetic batch placeholder fact while keeping real setting facts', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '雾港',
+    settings: [
+      { code: 'g2', markdown: '主线围绕追查账本展开。', facts: [{ id: 'batch-g2', statement: '重复的首行' }, { id: 'main-line', statement: '真正的设定事实' }] },
+      { code: 'g3', markdown: '阶段目标尚未定稿。', facts: [{ id: 'batch-g3', statement: '另一个重复首行' }] },
+    ],
+  }))
+  expect(html).toContain('真正的设定事实')
+  expect(html).not.toContain('batch-g2')
+  expect(html).not.toContain('batch-g3')
+  expect(html).toContain('<ul class="facts"><li><code>main-line</code>真正的设定事实</li></ul>')
+  expect(html.match(/<ul class="facts">/gu)?.length).toBe(1)
+})

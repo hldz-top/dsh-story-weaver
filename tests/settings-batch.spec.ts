@@ -5,7 +5,7 @@ import { estimateSettingsBatchBytes, parseSettingsBatch, parseSettingsConsistenc
 import { settingsCatalog } from '../src/settings-catalog.ts'
 import { StageDeliveries } from '../src/stage-deliveries.ts'
 import { WritingRunner } from '../src/writing-runner.ts'
-import { useWritingFixture } from './support/writing-fixture.ts'
+import { useWritingFixture, type WritingFixtureStage } from './support/writing-fixture.ts'
 
 const kinds = new Map(settingsCatalog.map(item => [item.code, item.kind]))
 const body = '本书是一部发生在虚构雾港的悬疑冒险小说。'
@@ -81,3 +81,75 @@ it('does not reuse a snapshot when reuseSettingsSnapshot is off, even if the bri
   expect(outcome.value.status).toBe('completed')
   expect(outcome.value.attempts.some(item => item.key === 'settings/batch/a1/draft')).toBe(true)
 }, 180_000)
+
+/** The complete TASK_DATA.task object a model saw, including keys the fixture's shared task schema does not model. */
+function taskOf(stage: WritingFixtureStage): Record<string, unknown> {
+  return JSON.parse((stage.data as { task: string }).task) as Record<string, unknown>
+}
+/** @param stage - One settings child. @returns The requirement sentences the host sent with it. */
+function requirementsOf(stage: WritingFixtureStage): readonly string[] {
+  return (stage.data as { requirements: readonly string[] }).requirements
+}
+/** @param fixture - A writing fixture after its run. @returns Every settings child, draft, consistency review and repair. */
+function settingsStages(fixture: Awaited<ReturnType<typeof useWritingFixture>>): WritingFixtureStage[] {
+  return [...fixture.stages.values()].filter(stage => stage.data.kind === 'settings')
+}
+/** The version-20 settings requirements, frozen so a later version cannot rewrite a resumed prompt. */
+const V20_DRAFT = 'This is the dimension-batch draft. Return only {"dimensions":[{"code":"code","body":"markdown"}]} with one body for every code in task.codes, and no other code. body is reader-facing Markdown for that dimension. The host binds inputRefs; do not include them.'
+const V20_CONSISTENCY = 'This is the cross-dimension consistency review, not generation. Return only {"issues":[{"dimension":"code","kind":"conflict|gap","quote":"exact excerpt"}]}. Name only conflicts and gaps. Quote an exact excerpt of that dimension body. Return {"issues":[]} when nothing conflicts and nothing is missing. Do not score style.'
+const V20_REPAIR = 'This is the targeted settings repair. Return only {"dimensions":[{"code":"code","body":"markdown"}]} for task.codes, the dimensions named by the consistency review. Do not return any other dimension. The host binds inputRefs; do not include them.'
+/** The version-21 additions. Every one is appended to the untouched version-20 sentence above. */
+const V21_DRAFT = `${V20_DRAFT} Every dimension code in task.codes has its authoritative Chinese name, kind, and dependsOn in task.catalog. Write each body strictly for that exact catalog name and role (never substitute another topic or swap codes).`
+const V21_CONSISTENCY = `${V20_CONSISTENCY} Verify each dimension against its exact catalog name and role in task.catalog; flag any dimension whose content drifted to an unrelated topic as a conflict or gap.`
+const V21_REPAIR = `${V20_REPAIR} Write each repaired body strictly for its exact catalog name and role in task.catalog.`
+
+it('names every dimension in task.catalog for a version-21 settings draft, consistency review and repair', { timeout: 120_000 }, async () => {
+  const fixture = await useWritingFixture({ intervene(stage, output) {
+    // Only the version-21 consistency review carries the catalog; name g1 as a gap so the repair prompt is exercised.
+    if (stage.task?.batch !== 'consistency' || !stage.prompt.includes('task.catalog')) return output
+    return { issues: [{ dimension: 'g1', kind: 'gap', quote: body }] }
+  } })
+  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, settingsRoots: ['g2'], chapterCount: 1, fromChapter: 1, throughChapter: 1 }))
+  if (outcome.status === 'rejected') throw outcome.reason
+  expect(outcome.value.status).toBe('completed')
+  expect(outcome.value.promptVersion).toBe(21)
+  const stages = settingsStages(fixture)
+  const draft = stages.find(stage => taskOf(stage).batch === 'draft')
+  const consistency = stages.find(stage => taskOf(stage).batch === 'consistency')
+  const repair = stages.find(stage => taskOf(stage).batch === 'repair')
+  if (draft === undefined || consistency === undefined || repair === undefined) throw new Error('The version-21 settings flow did not run all three batch stages')
+
+  expect(taskOf(draft).catalog).toEqual([
+    { code: 'a1', name: '类型 / 题材', kind: 'enum_single', dependsOn: [] },
+    { code: 'a2', name: '流派 / 子类型', kind: 'enum_multi', dependsOn: ['a1'] },
+    { code: 'e1', name: '主角设定', kind: 'llm_free', dependsOn: ['a1', 'a2'] },
+    { code: 'g1', name: '金手指', kind: 'llm_free', dependsOn: ['a1', 'a2'] },
+    { code: 'g2', name: '主线', kind: 'llm_free', dependsOn: ['a1', 'g1', 'e1'] },
+  ])
+  expect(requirementsOf(draft)).toContain(V21_DRAFT)
+
+  expect(taskOf(consistency).codes).toEqual(['a1', 'a2', 'e1', 'g1', 'g2'])
+  expect((taskOf(consistency).catalog as unknown[]).length).toBe(5)
+  expect(requirementsOf(consistency)).toContain(V21_CONSISTENCY)
+
+  expect(taskOf(repair).codes).toEqual(['g1'])
+  expect(taskOf(repair).catalog).toEqual([{ code: 'g1', name: '金手指', kind: 'llm_free', dependsOn: ['a1', 'a2'] }])
+  expect(requirementsOf(repair)).toContain(V21_REPAIR)
+})
+
+it('keeps the version-20 settings batch prompt byte-identical, with no task.catalog', { timeout: 120_000 }, async () => {
+  const fixture = await useWritingFixture()
+  const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, settingsRoots: ['g2'], chapterCount: 1, fromChapter: 1, throughChapter: 1, promptVersion: 20 }))
+  if (outcome.status === 'rejected') throw outcome.reason
+  expect(outcome.value.status).toBe('completed')
+  expect(outcome.value.promptVersion).toBe(20)
+  const stages = settingsStages(fixture)
+  const draft = stages.find(stage => taskOf(stage).batch === 'draft')
+  const consistency = stages.find(stage => taskOf(stage).batch === 'consistency')
+  if (draft === undefined || consistency === undefined) throw new Error('The version-20 settings flow did not run both batch stages')
+  expect(taskOf(draft)).not.toHaveProperty('catalog')
+  expect(taskOf(consistency)).not.toHaveProperty('catalog')
+  expect(requirementsOf(draft)).toContain(V20_DRAFT)
+  expect(requirementsOf(consistency)).toContain(V20_CONSISTENCY)
+  for (const stage of [draft, consistency]) expect(requirementsOf(stage).some(item => item.includes('task.catalog'))).toBe(false)
+})

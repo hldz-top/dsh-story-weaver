@@ -37,10 +37,11 @@ export function parseAttemptId(value: unknown): AttemptId { return attemptIdSche
 const sessionIdSchema = z.string().min(1).transform(brandString<SessionId>)
 const positive = z.number().int().positive().max(Number.MAX_SAFE_INTEGER)
 const limitsSchema = z.strictObject({ maxAttempts: positive, maxOutputBytes: positive })
-const writingModelChoiceSchema = z.union([
-  z.literal('inherit'),
-  z.strictObject({ provider: z.string().min(1), model: z.string().min(1) }).refine(route => route.provider !== 'opencode-go' && route.model !== 'opencode-go', 'OpenCode Go is not a plugin model route'),
-])
+const writingModelRouteSchema = z.strictObject({
+  provider: z.string().refine(value => value.trim().length > 0, 'route provider must be non-blank'),
+  model: z.string().refine(value => value.trim().length > 0, 'route model must be non-blank'),
+})
+const writingModelChoiceSchema = z.union([z.literal('inherit'), writingModelRouteSchema])
 const stageEffortValueSchema = z.string().refine(value => value.trim().length > 0, 'reasoning effort must be a non-blank string')
 const executionLimitsSchema = z.strictObject({
   maxRepairAttempts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), maxParallelStages: positive,
@@ -166,7 +167,7 @@ const runSchema = z.strictObject({
   startedBy: sessionIdSchema, lastResumedBy: sessionIdSchema,
   attempts: z.array(attemptSchema), error: z.string().nullable(),
   // Prompt text version fixed at creation so a resume rebuilds identical prompts; absent on runs created before versioning (= 1).
-  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20)]).optional(),
+  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21)]).optional(),
 })
 /** Detached progress metadata; raw stage outputs are read explicitly. */
 export type WritingRun = Omit<RunRecord, 'attempts'> & { readonly attempts: readonly WritingAttempt[] }

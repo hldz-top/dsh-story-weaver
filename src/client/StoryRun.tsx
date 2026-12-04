@@ -4,9 +4,16 @@ import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/clie
 import type { ToolCallOwnerProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { parseStoryStageDeliveries, type StoryStageDelivery } from '../stage-delivery.ts'
+import {
+  parseStoryStageDeliveries,
+  type StoryRunChapterStatus,
+  type StoryRunPhase,
+  type StoryRunProgress,
+  type StoryRunProgressStatus,
+  type StoryStageDelivery,
+} from '../stage-delivery.ts'
 import { readStoryRunResult } from './run-result.ts'
-import type { NS } from './locales.ts'
+import type { NS, StoryPreviewKey } from './locales.ts'
 
 /** Native Tool identity, Session projection subscription, file opener and localized controls. */
 export type StoryRunProps = ToolCallOwnerProps & PropsLocale<typeof NS> & {
@@ -31,6 +38,50 @@ const heroButtonStyle: CSSProperties = {
   border: '1px solid var(--dsw-alias-link)',
 }
 const groupStyle: CSSProperties = { display: 'grid', gap: 8, margin: 0, padding: 0, listStyle: 'none' }
+
+/** Native DSH surface tokens, with a fallback layer so the panel still reads in either theme. */
+const progressStyle: CSSProperties = {
+  display: 'grid', gap: 8, padding: '10px 12px', borderRadius: 8, minWidth: 0,
+  background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1))',
+  border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))',
+  color: 'var(--dsw-alias-label-primary)',
+}
+const successTone = 'var(--dsw-alias-label-success, var(--dsw-alias-success, #1a7f37))'
+const dangerTone = 'var(--dsw-alias-label-danger, var(--dsw-alias-danger, #b42318))'
+const progressRowStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, minWidth: 0 }
+const chipRowStyle: CSSProperties = { display: 'flex', flexWrap: 'wrap', gap: 6, minWidth: 0 }
+const repairBadgeStyle: CSSProperties = {
+  marginInlineStart: 6, padding: '0 6px', borderRadius: 999, fontSize: 11, fontWeight: 600,
+  color: 'var(--dsw-alias-label-secondary)', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))',
+}
+/** The exact host model a running step names, shown beside its label so a custom route is visible in real time. */
+const modelBadgeStyle: CSSProperties = {
+  marginInlineStart: 6, padding: '0 6px', borderRadius: 4, fontSize: 11,
+  fontFamily: 'var(--dsw-alias-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace)',
+  color: 'var(--dsw-alias-label-secondary)', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))',
+}
+
+/** One milestone the stepper shows. A revision run has no chapter plan, so its first milestone is the revision itself. */
+interface ProgressMilestone { readonly phase: StoryRunPhase; readonly label: StoryPreviewKey }
+const WRITE_MILESTONES: readonly ProgressMilestone[] = [
+  { phase: 'settings', label: 'run.progress.phase.settings' },
+  { phase: 'book-outline', label: 'run.progress.phase.book-outline' },
+  { phase: 'chapter-outline', label: 'run.progress.phase.chapter-outline' },
+  { phase: 'body', label: 'run.progress.phase.body' },
+]
+const REVISE_MILESTONES: readonly ProgressMilestone[] = [
+  { phase: 'chapter-outline', label: 'run.progress.phase.revise' },
+  { phase: 'archive', label: 'run.progress.phase.archive' },
+]
+const PHASE_ICON: Readonly<Record<ProgressPhaseState, string>> = { done: '✓', active: '●', failed: '!', pending: '○' }
+const CHAPTER_ICON: Readonly<Record<StoryRunChapterStatus, string>> = {
+  pending: '○', outline: '◔', body: '◑', continuity: '◕', completed: '✓', failed: '!',
+}
+const STATUS_LABEL: Readonly<Record<StoryRunProgressStatus, StoryPreviewKey>> = {
+  running: 'run.progress.status.running', completed: 'run.progress.status.completed',
+  failed: 'run.progress.status.failed', stopped: 'run.progress.status.stopped',
+}
+type ProgressPhaseState = 'done' | 'active' | 'failed' | 'pending'
 
 type DeliveryCategory = 'settings' | 'book-outline' | 'chapter-outline' | 'body' | 'other'
 const categoryOrder: readonly DeliveryCategory[] = ['settings', 'book-outline', 'chapter-outline', 'body', 'other']
@@ -87,15 +138,133 @@ function latestOf(deliveries: readonly StoryStageDelivery[]): StoryStageDelivery
   return deliveries.reduce<StoryStageDelivery | undefined>((best, item) => best === undefined || item.eventSeq >= best.eventSeq ? item : best, undefined)
 }
 
+/** @param progress - Live host progress. @returns The milestones that operation shows. */
+function milestonesOf(progress: StoryRunProgress): readonly ProgressMilestone[] {
+  return progress.operation === 'revise' ? REVISE_MILESTONES : WRITE_MILESTONES
+}
+
+/**
+ * The milestone the run is working on, derived only from the reported phase.
+ * `continuity` belongs to the body milestone, and `archive`/`completed` sit past the last chapter milestone.
+ */
+function activeMilestone(progress: StoryRunProgress): number {
+  if (progress.operation === 'revise') return progress.phase === 'archive' || progress.phase === 'completed' ? REVISE_MILESTONES.length : 0
+  switch (progress.phase) {
+    case 'settings': return 0
+    case 'book-outline': return 1
+    case 'chapter-outline': return 2
+    case 'body':
+    case 'continuity': return 3
+    case 'archive':
+    case 'completed': return WRITE_MILESTONES.length
+  }
+}
+
+/** @param progress - Live host progress. @param milestone - The milestone to classify. @param index - Its position. @returns Its icon state. */
+function phaseState(progress: StoryRunProgress, milestone: ProgressMilestone, index: number): ProgressPhaseState {
+  if (progress.completedPhases.includes(milestone.phase) || index < activeMilestone(progress)) return 'done'
+  if (index !== activeMilestone(progress)) return 'pending'
+  return progress.status === 'failed' || progress.status === 'stopped' ? 'failed' : 'active'
+}
+
+/** @param status - One chapter state. @returns The sub-stage label the chip shows, or undefined for a resting state. */
+function chapterStageLabel(status: StoryRunChapterStatus): StoryPreviewKey | undefined {
+  if (status === 'outline') return 'run.progress.chapter.outline'
+  if (status === 'body') return 'run.progress.chapter.body'
+  if (status === 'continuity') return 'run.progress.chapter.continuity'
+  return undefined
+}
+
+/** @param status - The run status. @returns The status-pill colour from the native success/danger tones. */
+function statusTone(status: StoryRunProgressStatus): CSSProperties {
+  const base: CSSProperties = { padding: '0 8px', borderRadius: 999, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))' }
+  if (status === 'completed') return { ...base, color: successTone }
+  if (status === 'failed') return { ...base, color: dangerTone }
+  return base
+}
+
+/** @param state - One milestone state. @returns Its chip style. */
+function phaseChipStyle(state: ProgressPhaseState): CSSProperties {
+  const base: CSSProperties = { padding: '2px 8px', borderRadius: 999, fontSize: 12, whiteSpace: 'nowrap', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))', color: 'var(--dsw-alias-label-secondary)' }
+  if (state === 'active') return { ...base, color: 'var(--dsw-alias-label-primary)', fontWeight: 600 }
+  if (state === 'failed') return { ...base, color: dangerTone }
+  return base
+}
+
+/** @param status - One chapter state. @returns Its chip style. */
+function chapterChipStyle(status: StoryRunChapterStatus): CSSProperties {
+  const base: CSSProperties = { padding: '2px 8px', borderRadius: 999, fontSize: 12, whiteSpace: 'nowrap', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))', color: 'var(--dsw-alias-label-secondary)' }
+  if (status === 'failed') return { ...base, color: dangerTone }
+  if (status === 'completed') return { ...base, color: successTone }
+  return base
+}
+
+/**
+ * The live progress panel: actual phase, actual chapter states and the actual running step.
+ * It renders only from the host projection; a stalled run stops moving instead of inventing a percentage.
+ * @param progress - Validated host progress of this exact call.
+ * @param t - Localized copy.
+ * @returns The progress section.
+ */
+function progressSection(progress: StoryRunProgress, t: StoryRunProps['t']): ReactElement {
+  const milestones = milestonesOf(progress)
+  const completedChapters = progress.chapters.filter(chapter => chapter.status === 'completed').length
+  const scope = progress.operation === 'revise'
+    ? t('run.progress.scope.revise')
+    : t('run.progress.scope.write', { from: progress.targetChapters[0] ?? 1, to: progress.targetChapters.at(-1) ?? 1 })
+  const breakpoint = progress.status === 'failed' || progress.status === 'stopped'
+  return <section data-progress="true" style={progressStyle}>
+    <div style={progressRowStyle}>
+      <strong>{scope}</strong>
+      <span style={secondaryStyle}>{t('run.progress.chapters', { completed: completedChapters, total: progress.chapters.length })}</span>
+      <span data-progress-status={progress.status} style={statusTone(progress.status)}>{t(STATUS_LABEL[progress.status])}</span>
+    </div>
+    <div data-progress-phases="true" style={chipRowStyle}>
+      {milestones.map((milestone, index) => {
+        const state = phaseState(progress, milestone, index)
+        return <span key={milestone.phase} data-phase={milestone.phase} data-phase-state={state} style={phaseChipStyle(state)}>
+          {PHASE_ICON[state]} {t(milestone.label)}
+        </span>
+      })}
+    </div>
+    {progress.chapters.length > 0 && <div data-progress-chapters="true" style={chipRowStyle}>
+      {progress.chapters.map(chapter => {
+        const stage = chapterStageLabel(chapter.status)
+        return <span key={chapter.chapterNumber} data-chapter={chapter.chapterNumber} data-chapter-status={chapter.status} style={chapterChipStyle(chapter.status)}>
+          {CHAPTER_ICON[chapter.status]} {t('run.progress.chapter', { chapter: chapter.chapterNumber })}
+          {stage === undefined ? undefined : ` · ${t(stage)}`}
+          {chapter.repairRound === undefined || chapter.repairRound < 1 ? undefined
+            : <b data-repair-round={chapter.repairRound} style={repairBadgeStyle}>{t('run.progress.repair', { round: chapter.repairRound })}</b>}
+        </span>
+      })}
+    </div>}
+    {progress.status === 'running' && progress.activeSteps.length > 0 && <div data-progress-active="true" style={progressRowStyle}>
+      <span style={secondaryStyle}>{t('run.progress.active')}</span>
+      {progress.activeSteps.map((step, index) => <span key={`${index}:${step.label}`} data-active-step={step.label} style={{ ...secondaryStyle, color: 'var(--dsw-alias-label-primary)' }}>
+        {step.label}
+        {step.model !== undefined && <code data-step-model={step.model} style={modelBadgeStyle}>{step.model}</code>}
+        {step.repairRound > 0 && <b data-repair-round={step.repairRound} style={repairBadgeStyle}>{t('run.progress.repair', { round: step.repairRound })}</b>}
+      </span>)}
+    </div>}
+    {breakpoint && <div data-progress-active="true" data-progress-breakpoint={progress.status} style={{ ...secondaryStyle, color: dangerTone }}>
+      {progress.status === 'failed'
+        ? t('run.progress.failed-at', { step: progress.failedStepLabel ?? t('run.progress.unknown-step') })
+        : t('run.progress.stopped-at', { step: progress.failedStepLabel ?? t('run.progress.unknown-step') })}
+    </div>}
+  </section>
+}
+
 /**
  * Subscribe to accumulated host deliveries before the owning Tool settles.
  * @param props - Actual call identity and native Session services; only a click opens a recorded path.
- * @returns Live stage-version actions, preserved on run failure, interruption and stop.
+ * @returns Live stage versions and actual run progress, preserved on failure, interruption and stop.
  */
 export function StoryRun({ callId, toolName, block, useProjection, openFile, inspect, t }: StoryRunProps): ReactElement {
   const value = useProjection('story-stage-deliveries')
   const projection = value === undefined ? undefined : parseStoryStageDeliveries(value)
-  const deliveries = projection?.calls.find(call => call.callId === callId)?.deliveries
+  const call = projection?.calls.find(item => item.callId === callId)
+  const deliveries = call?.deliveries
+  const progress = call?.progress
   const settled = 'kind' in block
   const result = settled && !block.isError ? readStoryRunResult(block.content) : undefined
   const state = !settled ? 'running' : block.isError ? 'failed' : result === undefined ? 'invalid-result' : result.status
@@ -144,6 +313,7 @@ export function StoryRun({ callId, toolName, block, useProjection, openFile, ins
     <div role="status" aria-live="polite" style={secondaryStyle}>
       {t(`run.deliveries.${deliveryState}`, { count: deliveries?.length ?? 0 })}
     </div>
+    {progress !== undefined && progressSection(progress, t)}
     {archive !== undefined && <section data-archive="true" style={heroStyle}>
       <div style={secondaryStyle}>{t('run.archive.kicker')}</div>
       <strong>{title === undefined ? t('run.archive.untitled') : t('run.archive.title', { title })}</strong>

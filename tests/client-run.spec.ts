@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/client'
 import { StoryRun, type StoryRunProps } from '../src/client/StoryRun.tsx'
 import { en, zh } from '../src/client/locales.ts'
-import type { StoryStageDeliveries } from '../src/stage-delivery.ts'
+import type { StoryRunProgress, StoryStageDeliveries } from '../src/stage-delivery.ts'
 
 const runId = 'run_11111111-1111-4111-8111-111111111111'
 const artifactA = 'artifact_22222222-2222-4222-8222-222222222222'
@@ -150,4 +150,116 @@ test('English card status and controls preserve recorded descriptions and need n
   expect(nodes(view).some(node => node.props.children === en['run.state.completed'])).toBe(true)
   expect(nodes(view).some(node => node.props.children === first.description)).toBe(true)
   expect(nodes(view).filter(node => node.type === 'button').map(node => node.props.children)).toEqual([en['card.open']])
+})
+
+type LiveProgress = Omit<StoryRunProgress, 'updatedAtSeq'>
+/** Actual host progress of a running write, shaped exactly as the projection carries it. */
+function progressFixture(overrides: Partial<LiveProgress> = {}): LiveProgress {
+  return {
+    runId, operation: 'write', status: 'running', phase: 'body',
+    completedPhases: ['settings', 'book-outline', 'chapter-outline'], targetChapters: [1, 2, 3],
+    chapters: [
+      { chapterNumber: 1, status: 'completed' },
+      { chapterNumber: 2, status: 'body', stepLabel: '第2章正文', repairRound: 2 },
+      { chapterNumber: 3, status: 'pending' },
+    ],
+    activeSteps: [{ label: '第2章正文', repairRound: 2, chapterNumber: 2 }],
+    ...overrides,
+  }
+}
+/** @param progress - Host progress, or undefined for a projection written before progress existed. */
+function withProgress(progress: LiveProgress | undefined, deliveries = [first]): StoryStageDeliveries {
+  return { version: 1, calls: [{ callId: 'write-call', deliveries, ...(progress === undefined ? {} : { progress: { ...progress, updatedAtSeq: 30 } }) }] }
+}
+/** @param text - A locale template. @param params - Values the card fills in. @returns The rendered sentence. */
+function copy(text: string, params: Record<string, string | number>): string {
+  return text.replace(/\{([^}]+)\}/g, (_: string, name: string) => String(params[name]))
+}
+
+test('a running write shows the real scope, chapter ratio, milestone states, chapter chips and active step', () => {
+  const view = StoryRun(fixture(withProgress(progressFixture())))
+  expect(nodes(view).some(node => node.props['data-progress'] === 'true')).toBe(true)
+  expect(nodes(view).some(node => node.props.children === copy(zh['run.progress.scope.write'], { from: 1, to: 3 }))).toBe(true)
+  expect(nodes(view).some(node => node.props.children === copy(zh['run.progress.chapters'], { completed: 1, total: 3 }))).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.running'])).toBe(true)
+  expect(nodes(view).filter(node => node.props['data-phase'] !== undefined).map(node => [node.props['data-phase'], node.props['data-phase-state']]))
+    .toEqual([['settings', 'done'], ['book-outline', 'done'], ['chapter-outline', 'done'], ['body', 'active']])
+  expect(nodes(view).filter(node => node.props['data-chapter'] !== undefined).map(node => [node.props['data-chapter'], node.props['data-chapter-status']]))
+    .toEqual([[1, 'completed'], [2, 'body'], [3, 'pending']])
+  expect(nodes(view).some(node => node.props['data-repair-round'] === 2 && node.props.children === copy(zh['run.progress.repair'], { round: 2 }))).toBe(true)
+  const active = nodes(view).find(node => node.props['data-progress-active'] === 'true')
+  expect(nodes(active?.props.children).some(node => node.props['data-active-step'] === '第2章正文')).toBe(true)
+  expect(fileButtons(view)).toHaveLength(1)
+})
+
+test('a running step shows the exact host model it names, and no badge when it follows the session', () => {
+  const view = StoryRun(fixture(withProgress(progressFixture({
+    activeSteps: [{ label: '第2章正文', repairRound: 0, chapterNumber: 2, model: 'strong-body' }],
+  }))))
+  const badge = nodes(view).find(node => node.props['data-step-model'] !== undefined)
+  expect(badge?.type).toBe('code')
+  expect(badge?.props['data-step-model']).toBe('strong-body')
+  expect(badge?.props.children).toBe('strong-body')
+  const step = nodes(view).find(node => node.props['data-active-step'] === '第2章正文')
+  expect(nodes(step?.props.children).some(node => node.props['data-step-model'] === 'strong-body')).toBe(true)
+  // A step that inherits the parent Agent names no model, so the card shows no badge and invents none.
+  const inherited = StoryRun(fixture(withProgress(progressFixture())))
+  expect(nodes(inherited).some(node => node.props['data-active-step'] === '第2章正文')).toBe(true)
+  expect(nodes(inherited).filter(node => node.props['data-step-model'] !== undefined)).toHaveLength(0)
+})
+
+test('live progress renders before any stage document exists and invents no file action', () => {
+  const props = fixture(withProgress(progressFixture(), []))
+  const view = StoryRun(props)
+  expect(nodes(view).some(node => node.props['data-progress'] === 'true')).toBe(true)
+  expect(fileButtons(view)).toHaveLength(0)
+  expect(nodes(view).some(node => node.props.children === zh['run.deliveries.empty'].replace('{count}', '0'))).toBe(true)
+  expect(props.openFile).not.toHaveBeenCalled()
+})
+
+test('a failed run keeps its breakpoint step and marks the in-flight chapters failed', () => {
+  const progress = progressFixture({
+    status: 'failed', phase: 'continuity', activeSteps: [],
+    chapters: [{ chapterNumber: 1, status: 'completed' }, { chapterNumber: 2, status: 'failed' }, { chapterNumber: 3, status: 'pending' }],
+    failedStepLabel: '第2章连续性',
+  })
+  const view = StoryRun(fixture(withProgress(progress)))
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.failed'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === copy(zh['run.progress.failed-at'], { step: '第2章连续性' }))).toBe(true)
+  expect(nodes(view).find(node => node.props['data-progress-active'] === 'true')?.props['data-progress-breakpoint']).toBe('failed')
+  expect(nodes(view).filter(node => node.props['data-phase'] !== undefined).map(node => node.props['data-phase-state'])).toEqual(['done', 'done', 'done', 'failed'])
+  expect(nodes(view).some(node => node.props['data-chapter-status'] === 'failed')).toBe(true)
+})
+
+test('a stopped run reports where it stopped and a settle without a step names no invented step', () => {
+  const stopped = StoryRun(fixture(withProgress(progressFixture({ status: 'stopped', activeSteps: [], failedStepLabel: '全书大纲' }))))
+  expect(nodes(stopped).some(node => node.props.children === copy(zh['run.progress.stopped-at'], { step: '全书大纲' }))).toBe(true)
+  expect(nodes(stopped).find(node => node.props['data-progress-active'] === 'true')?.props['data-progress-breakpoint']).toBe('stopped')
+  const unnamed = StoryRun(fixture(withProgress(progressFixture({ status: 'failed', activeSteps: [] }))))
+  expect(nodes(unnamed).some(node => node.props.children === copy(zh['run.progress.failed-at'], { step: zh['run.progress.unknown-step'] }))).toBe(true)
+})
+
+test('a completed revision shows its own two milestones and completed chapters', () => {
+  const progress: LiveProgress = {
+    runId, operation: 'revise', status: 'completed', phase: 'completed',
+    completedPhases: ['chapter-outline', 'archive'], targetChapters: [2],
+    chapters: [{ chapterNumber: 2, status: 'completed' }], activeSteps: [],
+  }
+  const view = StoryRun(fixture(withProgress(progress)))
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.scope.revise'])).toBe(true)
+  expect(nodes(view).filter(node => node.props['data-phase'] !== undefined).map(node => node.props['data-phase']))
+    .toEqual(['chapter-outline', 'archive'])
+  expect(nodes(view).filter(node => node.props['data-phase'] !== undefined).map(node => node.props['data-phase-state']))
+    .toEqual(['done', 'done'])
+  expect(nodes(view).some(node => node.props['data-phase'] === 'settings')).toBe(false)
+})
+
+test('a projection without progress renders exactly the earlier card and English progress copy is complete', () => {
+  const withoutProgress = StoryRun(fixture(withProgress(undefined)))
+  expect(nodes(withoutProgress).some(node => node.props['data-progress'] === 'true')).toBe(false)
+  expect(fileButtons(withoutProgress)).toHaveLength(1)
+  const english = StoryRun({ ...fixture(withProgress(progressFixture({ status: 'completed', phase: 'completed', activeSteps: [] }))), t: translator(en), phase: 'result', block: settled('completed') })
+  expect(nodes(english).some(node => node.props.children === copy(en['run.progress.chapters'], { completed: 1, total: 3 }))).toBe(true)
+  expect(nodes(english).some(node => node.props.children === en['run.progress.status.completed'])).toBe(true)
+  expect(nodes(english).some(node => node.props.children === copy(en['run.progress.scope.write'], { from: 1, to: 3 }))).toBe(true)
 })

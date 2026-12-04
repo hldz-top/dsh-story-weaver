@@ -2,7 +2,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { StagePromptKind } from './stage-prompts.ts'
 
-/** Stages that can name a route. Research execution stays on the parent model. */
+/** Stages that can name a route. External research executes on the planning role. */
 export const writingModelRoles = ['settings', 'planning', 'body', 'review', 'continuity'] as const
 /** One configurable writing-model role. */
 export type WritingModelRole = typeof writingModelRoles[number]
@@ -63,8 +63,8 @@ export function equalWritingModelMaps(left: Partial<WritingModelMap> | undefined
 }
 
 /**
- * Which configured role executes a stage. Research execution stays on the parent route.
- * @param kind - Stage or the local research-planning / citation-repair step.
+ * Which configured role executes a stage. Research planning and external research share the planning role.
+ * @param kind - Stage or the local research-planning / research / citation-repair step.
  * @returns A map role, or `inherit` when the stage has no faster-or-stronger split.
  */
 export function stageWritingRole(kind: StagePromptKind | 'research-planning' | 'research' | 'citation-repair'): WritingModelRole | 'inherit' {
@@ -73,6 +73,8 @@ export function stageWritingRole(kind: StagePromptKind | 'research-planning' | '
   if (kind === 'body') return 'body'
   if (kind === 'review' || kind === 'citation-repair') return 'review'
   if (kind === 'continuity') return 'continuity'
+  // External research executes the same role as research planning: one host route for all planning work.
+  if (kind === 'research') return 'planning'
   return 'inherit'
 }
 
@@ -99,6 +101,5 @@ function choice(value: unknown, role: string): WritingModelChoice {
   if (typeof route.provider !== 'string' || route.provider.trim().length === 0 || typeof route.model !== 'string' || route.model.trim().length === 0) {
     throw new Error(`writingModel.${role} needs a nonblank provider and model`)
   }
-  if (route.provider === 'opencode-go' || route.model === 'opencode-go') throw new Error(OPENCODE)
   return { provider: route.provider, model: route.model }
 }

@@ -170,7 +170,7 @@ export function registerResearchTools(ctx: Context, service: WritingService): vo
   })))
   ctx.effect(() => ctx.tools.register(defineStoryTool({
     name: 'story_complete_research',
-    description: 'Archive findings for every planned question with exact selections {callId,sourceIndex,offset,limit} from recorded source bodies. The host copies literal ranges; do not submit quotes or invent sources. Internal facts and creative choices have empty callIds and selections. External findings need selected usable text supporting the conclusion; HTTP-error, empty, unselected and suspect-encoding material is insufficient. Preserve actual failure and missing evidence. The host derives the outcome and checks the brief again.',
+    description: 'Archive findings for every planned question with exact selections {callId,sourceIndex,offset,limit} from recorded source bodies. The host copies literal ranges; do not submit quotes or invent sources. Internal facts and creative choices have empty callIds and selections. External findings need selected usable text supporting the conclusion; HTTP-error, empty, unselected and suspect-encoding material is insufficient. Preserve actual failure and missing evidence. The host derives the outcome and checks the brief again. Each finding object accepts only questionId, callIds, conclusion, adequate, and selections (do not include kind).',
     parameters: {
       novelId: novelIdParameter, planId: artifactIdParameter, requestId: requestIdParameter,
       findings: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {
