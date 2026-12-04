@@ -1,21 +1,43 @@
-/** The published README is the concise Chinese package page: frontmatter, shipped links, and the common tool names. */
+/** The published README is the concise Chinese package page: frontmatter, shipped links, relative preview images and the common tool names. */
 import { readFile, stat } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 
 const LICENSE_LINK = 'third_party/lieflat-less-ai-tone.LICENSE'
 const UPSTREAM_LINK = 'https://github.com/larashero3-dotcom/lieflat-less-ai-tone'
+const SCREENSHOT_DIR = 'assets/screenshots'
+const SCREENSHOTS = [
+  '01-banner.png',
+  '02-settings.png',
+  '03-archive-graph.png',
+  '04-archive-hero.png',
+  '05-run-progress.png',
+  '06-archive-reader.png',
+  '07-archive-outline.png',
+  '08-archive-light.png',
+] as const
+const SCREENSHOT_LINKS = SCREENSHOTS.map(file => `${SCREENSHOT_DIR}/${file}`)
+const ICON_PATH = 'assets/icon-256.png'
+const MAX_ICON_BYTES = 256 * 1024
 const TOOLS = [
   'story_write', 'story_revise', 'story_update', 'story_resume', 'story_stop',
   'story_get_settings', 'story_get_manuscript', 'story_read_artifact', 'story_preview', 'story_settings_import',
 ] as const
 const HEADINGS = ['# DSH Story Weaver', '## 核心功能', '## 安装与卸载', '## 常用工具', '## 本地开发', '## 致谢与开源许可'] as const
 
-it('README frontmatter, shipped links and common tool names match the concise package page', async () => {
-  const [readme, manifestText] = await Promise.all([
+interface Manifest {
+  readonly files: readonly string[]
+  readonly icon?: string | undefined
+}
+
+async function readManifest(): Promise<Manifest> {
+  return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as Manifest
+}
+
+it('README frontmatter, shipped links, preview images and common tool names match the concise package page', async () => {
+  const [readme, manifest] = await Promise.all([
     readFile(new URL('../README.md', import.meta.url), 'utf8'),
-    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    readManifest(),
   ])
-  const manifest = JSON.parse(manifestText) as { readonly files: readonly string[] }
   const frontmatter = /^---\n([\s\S]*?)\n---\n/.exec(readme)
   expect(frontmatter).not.toBeNull()
   const fields = Object.fromEntries(frontmatter![1]!.split('\n').map(line => {
@@ -34,13 +56,38 @@ it('README frontmatter, shipped links and common tool names match the concise pa
     cursor = at
   }
 
+  // GitHub-only shields badges stay raw HTML: horizontal side by side there, cleanly omitted by DSH `omitHtml`.
+  expect([...readme.matchAll(/<img src="https:\/\/img\.shields\.io\/[^"]+" alt="[^"]*">/g)]).toHaveLength(4)
+
   const targets = [...readme.matchAll(/\]\(([^)\s]+)\)/g)].map(match => match[1]!)
   expect(targets.filter(target => /^(\.\/)?(docs|src|tests)\//.test(target))).toEqual([])
   expect(targets.filter(target => target.startsWith('https://github.com/hldz-top/dsh-story/blob/'))).toEqual([])
-  expect(new Set(targets)).toEqual(new Set([LICENSE_LINK, UPSTREAM_LINK]))
-  expect(manifest.files).toEqual(expect.arrayContaining(['README.md', 'third_party']))
+  expect(new Set(targets)).toEqual(new Set([LICENSE_LINK, UPSTREAM_LINK, ...SCREENSHOT_LINKS]))
+
+  // Every preview must be a standard relative Markdown image, because DSH resolves those through `/detail-file`
+  // while raw HTML `<img>` is stripped by `omitHtml: true`.
+  const imageTargets = [...readme.matchAll(/!\[[^\]]*\]\(([^)\s]+)\)/g)].map(match => match[1]!)
+  expect(new Set(imageTargets)).toEqual(new Set(SCREENSHOT_LINKS))
+  expect(readme).not.toMatch(/<img\b[^>]*assets\/screenshots\//i)
+  expect(readme).not.toContain('raw.githubusercontent.com')
+
+  expect(manifest.files).toEqual(expect.arrayContaining(['README.md', 'third_party', SCREENSHOT_DIR]))
   expect((await stat(new URL(`../${LICENSE_LINK}`, import.meta.url))).isFile()).toBe(true)
 
   const toolsSection = readme.slice(readme.indexOf('## 常用工具'), readme.indexOf('## 本地开发'))
   expect([...toolsSection.matchAll(/`([a-z0-9_]+)`/g)].map(match => match[1]!)).toEqual([...TOOLS])
+})
+
+it('ships every preview screenshot and a package icon inside the npm tarball budget', async () => {
+  const manifest = await readManifest()
+  for (const link of SCREENSHOT_LINKS) {
+    expect((await stat(new URL(`../${link}`, import.meta.url))).isFile(), link).toBe(true)
+  }
+
+  expect(manifest.files).toEqual(expect.arrayContaining([SCREENSHOT_DIR, ICON_PATH]))
+  expect(manifest.icon).toBe(`./${ICON_PATH}`)
+  const icon = await stat(new URL(`../${ICON_PATH}`, import.meta.url))
+  expect(icon.isFile()).toBe(true)
+  expect(icon.size).toBeGreaterThan(0)
+  expect(icon.size).toBeLessThanOrEqual(MAX_ICON_BYTES)
 })

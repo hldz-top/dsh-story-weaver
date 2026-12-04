@@ -11,30 +11,27 @@ kind: "package-bundle"
   <a href="https://www.npmjs.com/package/dsh-story-weaver"><img src="https://img.shields.io/badge/npm-dsh--story--weaver-cb3837?logo=npm" alt="npm package page"></a>
 </p>
 
-<p>
-  <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/01-banner.png" alt="Story Weaver — 长篇小说创作引擎" width="100%">
-</p>
+![Story Weaver — 长篇小说创作引擎](assets/screenshots/01-banner.png)
 
-`dsh-story-weaver` 是运行在 DSH 宿主中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.4` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
+`dsh-story-weaver` 是运行在 DSH 宿主中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.5` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
 
 ## 界面预览
 
 | 原生五环节模型与思考强度设置页 | 实时任务进度面板与当前模型展示 |
 | --- | --- |
-| <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/02-settings.png" alt="Story Weaver 设置页" width="440"> | <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/05-run-progress.png" alt="Story Weaver 实时任务进度面板" width="440"> |
+| ![Story Weaver 设置页](assets/screenshots/02-settings.png) | ![Story Weaver 实时任务进度面板](assets/screenshots/05-run-progress.png) |
 
 | 离线 HTML 阅读档案 · 鲸蓝深潜暗夜 | 离线 HTML 阅读档案 · 日间素雅主题 |
 | --- | --- |
-| <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/04-archive-hero.png" alt="Story Weaver 暗夜阅读档案首页" width="440"> | <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/08-archive-light.png" alt="Story Weaver 日间阅读档案首页" width="440"> |
+| ![Story Weaver 暗夜阅读档案首页](assets/screenshots/04-archive-hero.png) | ![Story Weaver 日间阅读档案首页](assets/screenshots/08-archive-light.png) |
 
 | 多源动态交互人物关系网 | 沉浸正文阅读模式与章节目录 |
 | --- | --- |
-| <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/03-archive-graph.png" alt="Story Weaver 人物关系图" width="440"> | <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/06-archive-reader.png" alt="Story Weaver 沉浸正文阅读模式" width="440"> |
+| ![Story Weaver 人物关系图](assets/screenshots/03-archive-graph.png) | ![Story Weaver 沉浸正文阅读模式](assets/screenshots/06-archive-reader.png) |
 
-<p align="center">
-  <strong>分部大纲与人物弧线视图</strong><br>
-  <img src="https://raw.githubusercontent.com/hldz-top/dsh-story-weaver/main/assets/screenshots/07-archive-outline.png" alt="Story Weaver 分部大纲与人物弧线" width="880">
-</p>
+**分部大纲与人物弧线视图**
+
+![Story Weaver 分部大纲与人物弧线](assets/screenshots/07-archive-outline.png)
 
 ## 一键安装
 
