@@ -64,8 +64,8 @@ it('admits the first child request only after its durable association completes'
   } finally { await handle.close() }
 })
 
-it('labels the native child with a supplied Chinese book-and-step label while still associating it', async () => {
-  const label = '绝对幸运修仙 · 第1章正文'
+it('labels the native child with a supplied Chinese step label while still associating it', async () => {
+  const label = '第1章正文'
   const fixture = await useStageFixture(() => call('structured_output', { prose: 'The labelled chapter.' }))
   let started: SessionId | undefined
   const path = join(fixture.root, 'stage-label.json')

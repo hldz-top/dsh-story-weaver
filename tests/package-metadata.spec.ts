@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 
 const DSH_RANGE = '>=0.2.2-rc.3 <0.3.0-0'
-const REPOSITORY = 'https://github.com/hldz-top/dsh_story_weaver'
+const REPOSITORY = 'https://github.com/hldz-top/dsh-story-weaver'
 
 interface Manifest {
   readonly version: string
@@ -23,9 +23,9 @@ async function manifest(): Promise<Manifest> {
   return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as Manifest
 }
 
-it('keeps 0.8.2 on the public npm registry with the real GitHub links and engine ranges', async () => {
+it('keeps 0.8.3 on the public npm registry with the real GitHub links and engine ranges', async () => {
   const pkg = await manifest()
-  expect(pkg.version).toBe('0.8.2')
+  expect(pkg.version).toBe('0.8.3')
   expect(pkg.publishConfig).toEqual({ access: 'public', registry: 'https://registry.npmjs.org/' })
   expect(pkg.homepage).toBe(`${REPOSITORY}#readme`)
   expect(pkg.bugs.url).toBe(`${REPOSITORY}/issues`)

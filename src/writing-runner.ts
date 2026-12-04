@@ -2207,16 +2207,6 @@ export class WritingRunner {
   }
 
   /**
-   * Novel title for one human-facing stage label. A failed read omits the book prefix instead of failing the stage.
-   * @param inv - The owning invocation.
-   * @returns The applied novel title, or an empty string when it cannot be read.
-   */
-  private stageNovelTitle(inv: Invocation): string {
-    try { return this.service.getNovel(inv.actor, inv.run.novelId).title }
-    catch { return '' }
-  }
-
-  /**
    * Earlier durable attempts of one exact stage key, excluding the attempt this call is executing.
    * @param inv - The owning invocation.
    * @param key - The durable stage key, for example `body/3/candidate/1`.
@@ -2270,7 +2260,7 @@ export class WritingRunner {
             ...(effort === undefined ? {} : { reasoningEffort: effort }),
             ...(route === undefined ? {} : { model: route }) }, async (role, text) => { await this.deliveries.writeGenerationAudit(inv.exec, inv.actor, inv.run.id, attempt.id, role, text) })
           : await executeStage(this.ctx, inv.exec, {
-            attemptId: attempt.id, label: formatStageLabel(this.stageNovelTitle(inv), key, this.earlierAttemptCount(inv, key)),
+            attemptId: attempt.id, label: formatStageLabel(key, this.earlierAttemptCount(inv, key)),
             prompt, outputSchema, ...(authorizeTool === undefined ? {} : { authorizeTool }),
             onStarted: async childSessionId => {
               published = true

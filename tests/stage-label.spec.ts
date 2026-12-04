@@ -1,7 +1,10 @@
 import { expect, it } from 'vitest'
 import { formatStageLabel } from '../src/stage-label.ts'
 
+/** A real novel title. It must never leak into a drawer label: the narrow list would truncate the step instead. */
 const title = '绝对幸运修仙'
+/** The old book-and-step separator. A label that contains it still carries a title prefix. */
+const TITLE_SEPARATOR = ' · '
 
 /**
  * Real key shapes `src/writing-runner.ts` passes to `stage(...)` and `capture(...)`.
@@ -73,61 +76,53 @@ const stages = [
   ['citation', '引用修复'],
 ] as const
 
-/** Only Chinese, digits, the retry/separator dots, spaces and a settings dimension code may appear; never an `attempt_` id. */
+/**
+ * Only Chinese, digits, the retry/separator dots and a settings dimension code may appear; the label keeps no book
+ * title, so it also has no ` · ` separator and no space at all.
+ */
 function expectReadable(label: string): void {
   expect(label).not.toContain('attempt_')
+  expect(label).not.toContain(TITLE_SEPARATOR)
+  expect(label).not.toContain(title)
   expect(label).not.toMatch(/[a-z]{2,}/iu)
-  expect(label.replace(/[a-g][0-9]+/gu, '')).toMatch(/^[\u4e00-\u9fff0-9· ]+$/u)
+  expect(label.replace(/[a-g][0-9]+/gu, '')).toMatch(/^[\u4e00-\u9fff0-9·]+$/u)
   expect(label.trim()).toBe(label)
 }
 
-it.each(stages)('formats %s as %s', (key, expected) => {
-  const label = formatStageLabel(title, key)
-  expect(label).toBe(`${title} · ${expected}`)
+it.each(stages)('formats %s as %s without a book prefix', (key, expected) => {
+  const label = formatStageLabel(key)
+  expect(label).toBe(expected)
   expectReadable(label)
 })
 
-it('keeps the short novel title and omits an empty or blank one', () => {
-  expect(formatStageLabel(' 绝对幸运修仙 ', 'body/1/candidate/0')).toBe('绝对幸运修仙 · 第1章正文')
-  expect(formatStageLabel('', 'body/1/candidate/0')).toBe('第1章正文')
-  expect(formatStageLabel('   ', 'body/1/candidate/0')).toBe('第1章正文')
-  expect(formatStageLabel('\n\t ', 'chapter-outline/1/candidate/0')).toBe('第1章章纲')
-})
-
-it('truncates a long title to eight Unicode characters without adding punctuation', () => {
-  const label = formatStageLabel('绝对幸运修仙之我在异世界开了家书店', 'body/1/candidate/0')
-  expect(label).toBe('绝对幸运修仙之我 · 第1章正文')
-  const [book] = label.split(' · ')
-  expect(book).toBe('绝对幸运修仙之我')
-  expect([...(book ?? '')]).toHaveLength(8)
-  expectReadable(label)
-})
-
-it('normalises whitespace in the title before truncating it', () => {
-  expect(formatStageLabel('  绝对幸运   修仙  ', 'body/1/candidate/0')).toBe('绝对幸运 修仙 · 第1章正文')
-  expect(formatStageLabel('绝对幸运修仙 之我在异界', 'body/1/candidate/0')).toBe('绝对幸运修仙 之 · 第1章正文')
+it('keeps the step name alone, with no title prefix', () => {
+  expect(formatStageLabel('body/1/candidate/0')).toBe('第1章正文')
+  expect(formatStageLabel('chapter-outline/1/candidate/0')).toBe('第1章章纲')
+  expect(formatStageLabel('settings/0/e5/candidate/0')).toBe('设定e5起草')
+  expect(formatStageLabel('book-outline/book/candidate/0')).toBe('全书大纲')
 })
 
 it('adds the retry suffix only for a positive retry index', () => {
-  expect(formatStageLabel(title, 'body/3/candidate/0', 2)).toBe(`${title} · 第3章正文·重试2`)
-  expect(formatStageLabel(title, 'chapter-outline/3/candidate/0/review/1', 1)).toBe(`${title} · 第3章章纲评审·重试1`)
-  expect(formatStageLabel(title, 'body/3/candidate/0', 0)).toBe(`${title} · 第3章正文`)
-  expect(formatStageLabel(title, 'body/3/candidate/0')).toBe(`${title} · 第3章正文`)
-  expect(formatStageLabel('', 'settings/repair/a1', 3)).toBe('设定修补·重试3')
-  expectReadable(formatStageLabel(title, 'body/3/candidate/0', 12))
+  expect(formatStageLabel('body/3/candidate/0', 2)).toBe('第3章正文·重试2')
+  expect(formatStageLabel('chapter-outline/3/candidate/0/review/1', 1)).toBe('第3章章纲评审·重试1')
+  expect(formatStageLabel('body/3/candidate/0', 0)).toBe('第3章正文')
+  expect(formatStageLabel('body/3/candidate/0')).toBe('第3章正文')
+  expect(formatStageLabel('settings/repair/a1', 3)).toBe('设定修补·重试3')
+  expectReadable(formatStageLabel('body/3/candidate/0', 12))
 })
 
 it('never exposes an unforeseen key or an attempt id', () => {
   for (const key of ['mystery/stage/42', 'stage-7f3a2b1c', '', '   ', 'attempt_32fef58a-6599-4c1f-9d33-2f3f0a0e1b2c']) {
-    const label = formatStageLabel(title, key)
-    expect(label).toBe(`${title} · 写作阶段`)
+    const label = formatStageLabel(key)
+    expect(label).toBe('写作阶段')
     expect(label).not.toContain('attempt_')
+    expect(label).not.toContain(TITLE_SEPARATOR)
     expectReadable(label)
   }
-  expect(formatStageLabel(title, 'attempt_32fef58a', 1)).toBe(`${title} · 写作阶段·重试1`)
+  expect(formatStageLabel('attempt_32fef58a', 1)).toBe('写作阶段·重试1')
 })
 
 it('reads a citation repair key without its settings round', () => {
-  expect(formatStageLabel(title, 'settings/0/e5/candidate/0/review/0/citations')).toBe(`${title} · 设定e5引用修复`)
-  expect(formatStageLabel(title, 'settings/collection/0/review/0/citations')).toBe(`${title} · 设定引用修复`)
+  expect(formatStageLabel('settings/0/e5/candidate/0/review/0/citations')).toBe('设定e5引用修复')
+  expect(formatStageLabel('settings/collection/0/review/0/citations')).toBe('设定引用修复')
 })

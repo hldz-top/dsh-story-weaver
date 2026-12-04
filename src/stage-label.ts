@@ -1,13 +1,11 @@
 /**
- * Concise Chinese book-and-step labels for writing-stage child Sessions.
+ * Concise Chinese step labels for writing-stage child Sessions.
  * The DSH subagent drawer shows `startActivation({ label })` verbatim in a narrow (~220px) list, so a durable
- * `attempt_...` id is unreadable there: one glance must say which book and which writing step is running.
+ * `attempt_...` id is unreadable there. The drawer is too narrow for a book title as well: a title prefix pushed the
+ * only informative part — the actual writing step — past the truncation point. These labels therefore show the step
+ * name alone, so one glance says which writing step is running.
  */
 
-/** Unicode characters kept from a novel title. A narrow drawer keeps one line per child. */
-const MAX_TITLE_CHARS = 8
-/** Separator between the book and the step. */
-const TITLE_SEPARATOR = ' · '
 /** Appended to the step for a non-zero same-key retry index. */
 const RETRY_SEPARATOR = '·重试'
 /** Returned for a key shape this module does not recognise. Never the raw key. */
@@ -31,26 +29,14 @@ const ANY_DIMENSION_CODE = new RegExp(DIMENSION_CODE, 'u')
 
 /**
  * Format the label of one writing-stage child Session.
- * @param novelTitle - The owning novel's title. Blank or unreadable titles omit the book prefix.
+ * The label carries the step only: a narrow subagent drawer truncates a book-title prefix and hides the step.
  * @param stageKey - The durable stage key. Recognised key shapes become Chinese; anything else stays `写作阶段`.
  * @param retryIndex - Earlier attempts of the same key, excluding the current one. A positive value adds `·重试N`.
- * @returns `<book ≤8 chars> · <step>`, or just the step when the title is blank.
+ * @returns The Chinese step name, plus `·重试N` for a positive retry index.
  */
-export function formatStageLabel(novelTitle: string, stageKey: string, retryIndex?: number): string {
+export function formatStageLabel(stageKey: string, retryIndex?: number): string {
   const step = stepName(stageKey)
-  const labelled = retryIndex !== undefined && retryIndex > 0 ? `${step}${RETRY_SEPARATOR}${retryIndex}` : step
-  const title = shortTitle(novelTitle)
-  return title.length > 0 ? `${title}${TITLE_SEPARATOR}${labelled}` : labelled
-}
-
-/**
- * @param novelTitle - Any novel title.
- * @returns Its whitespace-normalised first {@link MAX_TITLE_CHARS} Unicode characters, or an empty string.
- */
-function shortTitle(novelTitle: string): string {
-  const characters = [...novelTitle.trim().replace(/\s+/gu, ' ')]
-  if (characters.length === 0) return ''
-  return characters.slice(0, MAX_TITLE_CHARS).join('').trimEnd()
+  return retryIndex !== undefined && retryIndex > 0 ? `${step}${RETRY_SEPARATOR}${retryIndex}` : step
 }
 
 /**

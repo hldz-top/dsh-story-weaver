@@ -1,6 +1,6 @@
 {
   "name": "dsh-story-weaver",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Independent novel-writing tools, versioned artifacts and review workflows for DSH.",
   "license": "MIT",
   "keywords": [
@@ -13,9 +13,9 @@
     "story",
     "dsh-bundle"
   ],
-  "homepage": "https://github.com/hldz-top/dsh_story_weaver#readme",
+  "homepage": "https://github.com/hldz-top/dsh-story-weaver#readme",
   "bugs": {
-    "url": "https://github.com/hldz-top/dsh_story_weaver/issues"
+    "url": "https://github.com/hldz-top/dsh-story-weaver/issues"
   },
   "type": "module",
   "packageManager": "pnpm@11.7.0",
@@ -25,7 +25,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/hldz-top/dsh_story_weaver.git"
+    "url": "git+https://github.com/hldz-top/dsh-story-weaver.git"
   },
   "main": "./lib/index.js",
   "types": "./lib/types/index.d.ts",
