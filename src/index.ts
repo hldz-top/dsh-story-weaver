@@ -23,7 +23,17 @@ export * from './contracts.ts'
 export type { ResearchSelection, ResearchSelectedFinding, ResearchSourcePage, IndexedResearchObservation, SelectedResearchObservation } from './research-selection.ts'
 export type * from './settings.ts'
 export type * from './manuscript.ts'
-export { WritingRunner } from './writing-runner.ts'
+export { WritingRunner, WRITING_GATES_PROMPT_VERSION } from './writing-runner.ts'
+export {
+  CROSS_CHAPTER_MIN_SPAN, CROSS_CHAPTER_OVERLAP_THRESHOLD, CROSS_CHAPTER_SHINGLE_SIZE, CROSS_CHAPTER_WINDOW, MIN_ROSTER_NAME_LENGTH,
+  detectCrossChapterRepetition, detectUncastLeaks, evaluateOutlineCapacity, extractStyleWhitelist, maskStyleWhitelist,
+} from './writing-gates.ts'
+export type {
+  CrossChapterRepetitionOptions, CrossChapterRepetitionReport, OutlineCapacityLimits, OutlineCapacityOutline, OutlineCapacityReport,
+  OutlineCapacityScene, UncastLeakReport,
+} from './writing-gates.ts'
+export { AI_TONE_REPAIR_FLOORS, detectAiTone, gradeAiTone, narrationOf } from './ai-tone.ts'
+export type { AiToneGrade, AiToneMarker, AiToneOptions, AiToneReport, GradedAiToneMarker, GradedAiToneReport } from './ai-tone.ts'
 export { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
 export { openRunStore } from './run-store.ts'
 export type * from './run-store.ts'

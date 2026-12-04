@@ -18,7 +18,8 @@ import { applyCharacterSheetPatch, buildCharacterSheetRepairPrompt, CHARACTER_SH
 import { assertKnownCast, assertSceneCastFields, buildCastInjection, castTaskFields, DEFAULT_MAX_CAST_CARD_CHARS, mergeCharacterSheets, uniformMisreadNote, type CastCard, type MisreadMapEntry } from './scene-cast.ts'
 import { AI_TONE_ISSUE_PREFIX, buildStagePrompt, characterDimensionsForStage, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
 import { bodyFeed, proseView, settingsFactCard } from './prose-view.ts'
-import { aiToneHits, gradeAiTone, selectPoisonRepairHits, type AiToneRepairFloor } from './ai-tone.ts'
+import { aiToneHits, detectAiTone, gradeAiTone, selectPoisonRepairHits, type AiToneRepairFloor, type AiToneReport } from './ai-tone.ts'
+import { CROSS_CHAPTER_OVERLAP_THRESHOLD, CROSS_CHAPTER_WINDOW, detectCrossChapterRepetition, detectUncastLeaks, evaluateOutlineCapacity, extractStyleWhitelist, type CrossChapterRepetitionReport, type OutlineCapacityReport, type UncastLeakReport } from './writing-gates.ts'
 import { buildResearchPrompt, validateResearchStageResult, RESEARCH_STAGE_OUTPUT_SCHEMA, researchStageTools, researchToolAuthorization, type ResearchStageRequest } from './research-stage.ts'
 import { buildResearchPlanningPrompt, researchNecessity, RESEARCH_PLANNING_OUTPUT_SCHEMA, type ResearchNecessity } from './research-planning.ts'
 import { attemptSettingsOfficialRetrieval, isSettingsOutputTarget, officialExcerptsFromPrompt, settingsLocalNecessity, storedResearchTask } from './settings-retrieval.ts'
@@ -114,6 +115,12 @@ export interface WritingRunnerOptions {
    * and never join a failure signature. A missing character check uses the existing review repair budget.
    */
   readonly characterReview?: boolean
+  /**
+   * Extra author-mandated phrases masked out of the body-review AI-tone scan, in addition to the quoted motifs the
+   * creative brief and adopted settings declare under 口头禅/高频梗/保留表达/白名单. Default empty. Not stored on the run.
+   * The gate is read on prompt version 21 and later; earlier versions keep their exact review markers.
+   */
+  readonly styleWhitelist?: readonly string[]
 }
 interface Invocation { readonly actor: Actor; readonly exec: ToolExecution; readonly run: WritingRun; readonly controller: AbortController; /** Live progress of this invocation, installed by {@link WritingRunner.execute}. */ tracker?: RunProgressTracker }
 interface CapturedStage extends StageResult { readonly attempt: WritingAttempt }
@@ -137,6 +144,12 @@ interface OpenChecklistLine {
  * `chapterNumber` names the reviewed chapter, so the book outline is served as that chapter's feed rather than whole.
  */
 interface ReviewContext { readonly chapterNumber?: number }
+/** Deterministic writing-gate reports for one candidate round; a gate that does not apply to the target is null. */
+interface WritingGateReports {
+  readonly outlineCapacity: OutlineCapacityReport | null
+  readonly repetition: CrossChapterRepetitionReport | null
+  readonly leaks: UncastLeakReport | null
+}
 
 /** Stage classes with a fixed deadline and one unknown execution-timeout replacement. Research execution stays on stageTimeoutMs. */
 export type GradedStage = 'planning' | 'candidate' | 'review' | 'body' | 'repair'
@@ -179,6 +192,18 @@ export const MAX_V19_SCENE_ACTION_CHARS = 240
  * 1–18 are never checked.
  */
 export const MAX_V19_OUTLINE_CONSTRAINTS = 5
+
+/**
+ * First prompt version whose runtime task data carries the deterministic writing gates (src/writing-gates.ts).
+ * The gates are host evidence, not a prompt contract: versions 1–20 keep their exact task bytes so a resumed run
+ * rebuilds the same request. The prompt version itself stays 21.
+ */
+export const WRITING_GATES_PROMPT_VERSION = 21
+/**
+ * Share of a body's narration that must repeat earlier chapters before the host returns the chapter for repair.
+ * A shorter copied span, or one long shared sentence, is review evidence and does not reject a chapter on its own.
+ */
+const SEVERE_CROSS_CHAPTER_OVERLAP = CROSS_CHAPTER_OVERLAP_THRESHOLD
 
 const GRADED_STAGE_TIMEOUT_MS: Readonly<Record<GradedStage, number>> = {
   planning: PLANNING_STAGE_TIMEOUT_MS,
@@ -1427,6 +1452,17 @@ export class WritingRunner {
       // Required events are a host hit against the brief. The review is not asked to rediscover them.
       const missingEvents = target.kind === 'body' ? this.missingBodyEvents(inv, context.inputRefs, context.obligations, structured) : []
       const eventInstruction = missingEvents.length === 0 ? null : requiredEventRepairInstruction(missingEvents)
+      // Deterministic writing-gate evidence (src/writing-gates.ts). No model call and no new stage: prompt version 21
+      // and later read the capacity, repetition and uncast reports here, and the review task receives the same reports.
+      const writingGates = promptVersionOf(inv.run) >= WRITING_GATES_PROMPT_VERSION ? this.writingGateReports(inv, target, structured) : null
+      const outlineCapacity = writingGates?.outlineCapacity ?? null
+      const capacityInstruction = outlineCapacity !== null && !outlineCapacity.ok ? outlineCapacity.warning : null
+      // Only extensive cross-chapter copy-paste starts a repair round here. A single recurring sentence or a shared
+      // setting term is evidence for the review, never a rejection of its own.
+      const repetition = writingGates?.repetition ?? null
+      const repetitionBlocked = repetition !== null && repetition.blocked && repetition.overlapRatio >= SEVERE_CROSS_CHAPTER_OVERLAP
+      const repetitionInstruction = repetition !== null && repetitionBlocked ? crossChapterRepetitionInstruction(repetition) : null
+      const leakInstruction = writingGates?.leaks?.warning ?? null
       let reviewed: ManuscriptCandidateView
       try {
         reviewed = await this.reviewManuscript(inv, stageKey, candidate, context.requiredChecks)
@@ -1477,7 +1513,8 @@ export class WritingRunner {
       // Version 18: a scene-cap repair has to merge whole scenes, and an outline patch cannot remove array elements.
       // Drop the patch base so the next attempt returns the complete merged outline instead of an unexpressible patch.
       if (sceneCap !== null) priorOutline = null
-      const reviewBlocked = reviewed.status === 'blocked' && reviewed.review !== null && reviewed.length?.blocking !== true && !incomplete && aiToneSpans.length === 0 && eventInstruction === null && hookInstruction === null && castStrict === null && sceneCap === null && scriptGate === null && dramaGate === null
+      const hostBlocked = repetitionBlocked
+      const reviewBlocked = reviewed.status === 'blocked' && reviewed.review !== null && reviewed.length?.blocking !== true && !incomplete && aiToneSpans.length === 0 && eventInstruction === null && hookInstruction === null && castStrict === null && sceneCap === null && scriptGate === null && dramaGate === null && !hostBlocked
       if (promptVersionOf(inv.run) >= 8 && reviewBlocked && reviewed.review !== null) {
         const fails = blockingIssueCount(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: reviewed.review.id }).text))
         const decision = checklistRepairDecision(heldReview?.fails ?? null, fails, 'does-not-decrease')
@@ -1489,7 +1526,7 @@ export class WritingRunner {
         }
         if (decision === 'continue') heldReview = { candidate: reviewed, fails }
       }
-      const clean = reviewed.status !== 'blocked' && reviewed.review !== null && reviewed.length?.blocking !== true && !incomplete && aiToneSpans.length === 0 && eventInstruction === null && hookInstruction === null && castStrict === null && sceneCap === null && scriptGate === null && dramaGate === null
+      const clean = reviewed.status !== 'blocked' && reviewed.review !== null && reviewed.length?.blocking !== true && !incomplete && aiToneSpans.length === 0 && eventInstruction === null && hookInstruction === null && castStrict === null && sceneCap === null && scriptGate === null && dramaGate === null && !hostBlocked
       if (clean && !styleRepair && openingInstruction !== null && target.kind === 'body') {
         this.openingAdvisories.set(`${inv.run.novelId}:${target.chapterNumber}`, `Advisory openingIn50: ${openingInstruction} The accepted chapter is kept.`)
       }
@@ -1519,11 +1556,12 @@ export class WritingRunner {
         }
       } else pendingDefectNote = null
       const characterMetrics = target.kind === 'body' ? this.characterMetricsOf(inv, structured) : undefined
-      const hostChecks = [openingInstruction, hookInstruction, castStrict, sceneCap, scriptGate, dramaGate]
+      const hostChecks = [openingInstruction, hookInstruction, castStrict, sceneCap, scriptGate, dramaGate, capacityInstruction, repetitionInstruction, leakInstruction]
       const note = (text: string) => appendCharacterMetricWarnings(withHostChecks(text, hostChecks), characterMetrics)
       if (aiToneSpans.length > 0) { validationError = note(withRequiredEvents(`${reviewed.status === 'blocked' ? 'Resolve the blocking issues in the exact supplied review. ' : ''}${aiToneRepairInstruction(aiToneSpans)}`, eventInstruction)); repairMode = 'review' }
       else if (incomplete) { validationError = note(withRequiredEvents(`Every required event for this chapter must be fulfilled by the actual reviewed prose: not fulfilled ${unfulfilled.map(item => `${item.id} (${item.status})`).join(', ')}.`, eventInstruction)); repairMode = 'review' }
       else if (reviewed.length?.blocking) { validationError = note(withRequiredEvents(lengthRepairError(reviewed.wordCount, reviewed.length.status, StageOutputSchemas.body.parse(structured), inv.run.executionLimits, promptVersionOf(inv.run)), eventInstruction)); repairMode = 'length' }
+      else if (repetitionBlocked) { validationError = note(withRequiredEvents(`${reviewed.status === 'blocked' ? 'Resolve the blocking issues in the exact supplied review. ' : ''}${repetitionInstruction ?? ''}`, eventInstruction)); repairMode = 'review' }
       else if ((eventInstruction !== null || hookInstruction !== null || castStrict !== null || sceneCap !== null || scriptGate !== null || dramaGate !== null) && reviewed.status !== 'blocked') { validationError = note(eventInstruction ?? ''); repairMode = 'review' }
       else if (clean && styleRepair && poison !== null) {
         if (promptVersionOf(inv.run) >= 13) cleanPoisonBody = reviewed
@@ -1632,6 +1670,10 @@ export class WritingRunner {
       ? candidate.target.chapterNumber : undefined
     const paragraphs = promptVersion >= 7 ? paragraphsOfStoredCandidate(stored.kind, stored.text) : undefined
     const povHeuristic = promptVersion >= 12 && reviewedKind === 'body' ? this.bodyPovHeuristic(inv, candidate, paragraphs) : undefined
+    const writingGateTask = promptVersion >= WRITING_GATES_PROMPT_VERSION ? this.writingGateReviewTask(inv, reviewedKind, stored.text) : {}
+    const aiToneReport = 'aiTone' in candidate && candidate.aiTone !== null
+      ? promptVersion >= WRITING_GATES_PROMPT_VERSION ? this.whitelistedAiToneReport(inv, candidate) : candidate.aiTone
+      : null
     return this.stage(inv, key, 'review', refs, { reviewed: inputRef(candidate.artifact), requiredChecks, validationError,
       ...(paragraphs === undefined ? {} : { paragraphs }),
       ...(openCode === undefined ? {} : { checklistItems: openChecklistItems(openCode) }),
@@ -1641,8 +1683,10 @@ export class WritingRunner {
       // Version 11 body reviews also get advisory measurements. Versions 1–10 omit them, so their task bytes stay put.
       ...this.reviewMetrics(inv, reviewedKind, stored.text, refs),
       // Version 3 body reviews also get host-detected AI-tone markers in narration (advisory evidence only).
-      ...('aiTone' in candidate && candidate.aiTone !== null && promptVersionOf(inv.run) >= 3 ? { aiToneMarkers: promptVersionOf(inv.run) >= 7 ? gradeAiTone(candidate.aiTone) : candidate.aiTone } : {}),
+      // Version 21 masks author-mandated catchphrases before counting, so an intentional quirk is not a marker.
+      ...(aiToneReport !== null && promptVersionOf(inv.run) >= 3 ? { aiToneMarkers: promptVersionOf(inv.run) >= 7 ? gradeAiTone(aiToneReport) : aiToneReport } : {}),
       ...(povHeuristic === undefined ? {} : { povHeuristic }),
+      ...writingGateTask,
       ...(settingsDimensionKind === undefined ? {} : { dimensionKind: settingsDimensionKind }),
       ...(settingsCollectionKinds === undefined ? {} : { dimensionKinds: settingsCollectionKinds }) },
       [candidate.artifact], settingsDimensionKind, settingsCollectionKinds, reviewedKind, undefined,
@@ -2165,6 +2209,158 @@ export class WritingRunner {
     if (outline.data.cliffhanger === undefined || outline.data.cliffhanger.trim().length === 0) missing.push('cliffhanger')
     if (missing.length === 0) return null
     return `Chapter outline is missing the version-20 dramatic skeleton at ${missing.join(', ')}. Prompt version 20 requires every scene to state a short pressure, turn and valueShift, and the chapter to state one cliffhanger. Fill each listed path with op "set" and one concise sentence: pressure names who or what presses and the unresolved stake; turn names at least one blocked attempt or escalation and never a one-round win; valueShift names the polarity flip from the entering state to the leaving state; cliffhanger is the unresolved threat, interrupted action or turning point the chapter stops on, never a polite wrap-up or next-day plan. Keep every fact already in the plan.`
+  }
+
+  /** The deterministic reports {@link WRITING_GATES_PROMPT_VERSION} attaches to one stage round. */
+  private writingGateReports(inv: Invocation, target: GeneratedManuscriptTarget, structured: unknown): WritingGateReports {
+    if (target.kind === 'chapter-outline') {
+      return { outlineCapacity: this.outlineCapacityReport(inv, structured), repetition: null, leaks: null }
+    }
+    if (target.kind !== 'body') return { outlineCapacity: null, repetition: null, leaks: null }
+    const body = StageOutputSchemas.body.safeParse(structured)
+    if (!body.success) return { outlineCapacity: null, repetition: null, leaks: null }
+    const bodyText = assembleBody(body.data)
+    return { outlineCapacity: null, repetition: this.crossChapterRepetitionReport(inv, target.chapterNumber, bodyText), leaks: this.uncastLeakReport(inv, target.chapterNumber, bodyText) }
+  }
+
+  /**
+   * The review-task evidence for one reviewed candidate. Both reports are pure host functions of the stored text and
+   * the applied chapters, so the reviewer sees exactly what the repair round will repeat back.
+   * @param reviewedKind - The candidate's prompt kind.
+   * @param storedText - The candidate's exact stored text.
+   * @returns Task fields to merge into the review request; empty when the gates find nothing to report.
+   */
+  private writingGateReviewTask(inv: Invocation, reviewedKind: StagePromptKind, storedText: string): {
+    readonly outlineCapacity?: OutlineCapacityReport
+    readonly crossChapterRepetition?: CrossChapterRepetitionReport
+    readonly uncastLeaks?: UncastLeakReport
+  } {
+    if (reviewedKind === 'chapter-outline') {
+      let value: unknown
+      try { value = JSON.parse(storedText) as unknown }
+      catch { return {} }
+      const capacity = this.outlineCapacityReport(inv, value)
+      return capacity !== null && !capacity.ok ? { outlineCapacity: capacity } : {}
+    }
+    if (reviewedKind !== 'body') return {}
+    let value: unknown
+    try { value = JSON.parse(storedText) as unknown }
+    catch { return {} }
+    const body = StageOutputSchemas.body.safeParse(value)
+    if (!body.success) return {}
+    const bodyText = assembleBody(body.data)
+    const repetition = this.crossChapterRepetitionReport(inv, body.data.chapterNumber, bodyText)
+    const leaks = this.uncastLeakReport(inv, body.data.chapterNumber, bodyText)
+    return {
+      ...(repetition === null || (repetition.repeatedShingles.length === 0 && !repetition.blocked) ? {} : { crossChapterRepetition: repetition }),
+      ...(leaks === null || leaks.leakedNames.length === 0 ? {} : { uncastLeaks: leaks }),
+    }
+  }
+
+  /** @returns The capacity report for an admitted chapter outline, or null when the value is not one. */
+  private outlineCapacityReport(inv: Invocation, structured: unknown): OutlineCapacityReport | null {
+    const outline = StageOutputSchemas['chapter-outline'].safeParse(structured)
+    if (!outline.success) return null
+    return evaluateOutlineCapacity(outline.data, {
+      minChapterWords: inv.run.executionLimits.minChapterWords,
+      maxChapterWords: inv.run.executionLimits.maxChapterWords,
+    })
+  }
+
+  /**
+   * @param chapterNumber - The chapter being written.
+   * @param bodyText - Its assembled candidate text.
+   * @returns The repetition report against applied earlier chapters, or null when there is nothing to compare.
+   */
+  private crossChapterRepetitionReport(inv: Invocation, chapterNumber: number, bodyText: string): CrossChapterRepetitionReport | null {
+    const prior = this.priorChapterBodies(inv, chapterNumber)
+    return prior.length === 0 ? null : detectCrossChapterRepetition(bodyText, prior)
+  }
+
+  /**
+   * Bodies of the applied chapters this chapter may have read, in chapter order. Chapters applied after this chapter
+   * started are not in the list, so a parallel sibling is never treated as prior art.
+   * @param chapterNumber - The chapter being written.
+   * @returns The last {@link CROSS_CHAPTER_WINDOW} assembled bodies.
+   */
+  private priorChapterBodies(inv: Invocation, chapterNumber: number): string[] {
+    const applied = this.service.getManuscript(inv.actor, inv.run.novelId).appliedChapters
+      .filter(item => item.chapterNumber < chapterNumber && !item.stale)
+      .sort((left, right) => left.chapterNumber - right.chapterNumber)
+      .slice(-CROSS_CHAPTER_WINDOW)
+    return applied.map(item => {
+      const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: item.body.id }).text
+      const parsed = StageOutputSchemas.body.safeParse(JSON.parse(text) as unknown)
+      if (!parsed.success) throw new WritingError('corrupt-artifact', 'An applied chapter body cannot be read for cross-chapter repetition')
+      return assembleBody(parsed.data)
+    })
+  }
+
+  /**
+   * @param chapterNumber - The chapter being written.
+   * @param bodyText - Its assembled candidate text.
+   * @returns The uncast appearance report, or null when the chapter has no readable outline.
+   */
+  private uncastLeakReport(inv: Invocation, chapterNumber: number, bodyText: string): UncastLeakReport | null {
+    const outline = this.service.getManuscript(inv.actor, inv.run.novelId).heads.find(item => item.target.kind === 'chapter-outline' && item.target.chapterNumber === chapterNumber)
+    if (outline === undefined) return null
+    const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: outline.artifact.id }).text
+    const parsed = StageOutputSchemas['chapter-outline'].safeParse(JSON.parse(text) as unknown)
+    if (!parsed.success) return null
+    const cast = [...new Set(parsed.data.scenes.flatMap(scene => scene.cast ?? []))]
+    return detectUncastLeaks(bodyText, this.knownRosterNames(inv), cast, text)
+  }
+
+  /**
+   * Known characters from the adopted book outline and the e5/e6 character card. A missing source contributes nothing.
+   * @returns Distinct non-blank names in source order.
+   */
+  private knownRosterNames(inv: Invocation): string[] {
+    const names: string[] = []
+    const book = this.service.getManuscript(inv.actor, inv.run.novelId).heads.find(item => item.target.kind === 'book-outline')
+    if (book !== undefined) {
+      const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: book.artifact.id }).text
+      const parsed = StageOutputSchemas['book-outline'].safeParse(JSON.parse(text) as unknown)
+      if (parsed.success) names.push(...parsed.data.characterArcs.map(arc => arc.character))
+    }
+    const sheet = this.characterSheet(inv)
+    if (sheet !== null) names.push(...sheet.core.map(row => row.name))
+    return [...new Set(names.map(name => name.trim()).filter(name => name.length > 0))]
+  }
+
+  /**
+   * Author-mandated phrases from the creative brief and the adopted settings, plus the deployment list.
+   * @returns Distinct exact phrases to mask out of the AI-tone scan; empty for an ordinary brief.
+   */
+  private styleWhitelist(inv: Invocation): string[] {
+    const novelId = inv.run.novelId
+    const brief = this.service.getNovel(inv.actor, novelId).brief
+    if (brief.id !== inv.run.briefArtifactId) throw new WritingError('revision-conflict', 'Creative brief changed during writing')
+    const texts = [this.service.getArtifact(inv.actor, { novelId, artifactId: brief.id }).text]
+    for (const item of this.service.getSettings(inv.actor, novelId).applied) {
+      const stored = this.service.getArtifact(inv.actor, { novelId, artifactId: item.artifact.id })
+      texts.push(proseView(stored.kind, stored.text))
+    }
+    return extractStyleWhitelist(texts, this.options.styleWhitelist ?? [])
+  }
+
+  /**
+   * Body-review AI-tone markers after the author's whitelist is masked. Without a whitelist the already-measured
+   * report is returned unchanged, so an ordinary brief keeps every earlier byte.
+   * @param candidate - The reviewed body candidate.
+   * @returns The report to grade and publish as task.aiToneMarkers.
+   */
+  private whitelistedAiToneReport(inv: Invocation, candidate: ManuscriptCandidateView): AiToneReport | null {
+    if (candidate.aiTone === null || candidate.target.kind !== 'body') return candidate.aiTone
+    const whitelist = this.styleWhitelist(inv)
+    if (whitelist.length === 0) return candidate.aiTone
+    const stored = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: candidate.artifact.id }).text
+    let value: unknown
+    try { value = JSON.parse(stored) as unknown }
+    catch { throw new WritingError('corrupt-artifact', 'Admitted chapter body cannot be scanned for AI tone') }
+    const body = StageOutputSchemas.body.safeParse(value)
+    if (!body.success) throw new WritingError('corrupt-artifact', 'Admitted chapter body cannot be scanned for AI tone')
+    return detectAiTone(assembleBody(body.data), { whitelist })
   }
 
   /**
@@ -2720,6 +2916,17 @@ function chapterAim(limits: Pick<RunExecutionLimits, 'minChapterWords' | 'maxCha
 /** Puts the host hit-check ahead of any other repair text. A null instruction leaves the base unchanged. */
 function withRequiredEvents(base: string, eventInstruction: string | null): string {
   return eventInstruction === null ? base : `${eventInstruction} ${base}`
+}
+
+/**
+ * Body repair guidance for cross-chapter copy-paste. The report is host evidence; the writer rewrites the copied
+ * passages instead of paraphrasing the earlier chapter.
+ * @param report - The blocking repetition report.
+ * @returns The repair sentence.
+ */
+function crossChapterRepetitionInstruction(report: CrossChapterRepetitionReport): string {
+  const examples = report.repeatedShingles.slice(0, 3).map(shingle => `「${shingle}」`).join('、')
+  return `The chapter copies earlier narration verbatim: ${report.summary} Rewrite every copied passage in this chapter's own words and images, keep only the facts its continuity needs, and never reuse an earlier chapter's sentences${examples.length === 0 ? '' : `; repeated shingle examples: ${examples}`}.`
 }
 
 /** Length repair guidance from the host's own measurement: the exact count, the accepted range, the overage, every scene's count from the same Story counter (separators add no words, so they sum to the count) and the aim. Version 18 deepens one or two scenes instead of rescaling every scene. */
