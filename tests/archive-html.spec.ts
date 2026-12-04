@@ -180,8 +180,9 @@ it('styles the empty-reader back button as a pill and scrolls every in-page anch
   expect(html).toContain('<button type="button" class="cta-primary" id="empty-back">返回档案模式</button>')
   expect(html).toContain('#empty-back{margin-top:16px}')
   expect(html).toMatch(/\.cta-primary[^{}]*\{[^}]*border-radius:999px/u)
-  expect(html).toContain('.stage{position:relative;padding-bottom:56px;scroll-margin-top:84px}')
-  expect(html).toContain('#rel-panel,[id^="outline-"]{scroll-margin-top:84px}')
+  expect(html).toContain('.stage{position:relative;padding-bottom:56px}')
+  expect(html).toContain('#settings,#outline,#chapter-outlines,#bodies,#rel-panel,.stage,.chapter,[id^="outline-"]{scroll-margin-top:calc(var(--toolbar-h,58px) + 20px)}')
+  expect(html).not.toContain('scroll-margin-top:84px')
   expect(html).not.toContain('scroll-margin-top:76px')
   const withoutJson = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/u, '')
   const script = /<script>([\s\S]*?)<\/script>/u.exec(withoutJson)?.[1] ?? ''
@@ -205,4 +206,50 @@ it('hides the synthetic batch placeholder fact while keeping real setting facts'
   expect(html).not.toContain('batch-g3')
   expect(html).toContain('<ul class="facts"><li><code>main-line</code>真正的设定事实</li></ul>')
   expect(html.match(/<ul class="facts">/gu)?.length).toBe(1)
+})
+
+it('anchors the reading progress bar to the bottom edge of the toolbar', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
+  const toolbarBlock = /<header class="toolbar">([\s\S]*?)<\/header>/u.exec(html)?.[1] ?? ''
+  expect(toolbarBlock).toContain('<div class="progress" id="progress" hidden><span id="progress-bar"></span></div>')
+  expect(toolbarBlock.indexOf('class="progress"')).toBeGreaterThan(toolbarBlock.indexOf('class="tools"'))
+  expect(html.match(/id="progress"/gu)?.length).toBe(1)
+  expect(html.match(/id="progress-bar"/gu)?.length).toBe(1)
+  expect(html).toContain('.progress{position:absolute;left:0;right:0;bottom:0;height:3px;pointer-events:none;background:transparent}')
+  expect(html).toContain('html[data-mode="read"] .progress{display:block}')
+  expect(html).not.toContain('top:53px')
+  expect(html).not.toContain('.progress{position:fixed')
+})
+
+it('syncs the wrapped toolbar height into --toolbar-h so offsets never clip content', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
+  const withoutJson = html.replace(/<script type="application\/json"[\s\S]*?<\/script>/u, '')
+  const script = /<script>([\s\S]*?)<\/script>/u.exec(withoutJson)?.[1] ?? ''
+  expect(script).toContain("document.querySelector('.toolbar')")
+  expect(script).toContain('getBoundingClientRect().height')
+  expect(script).toContain("root.style.setProperty('--toolbar-h', Math.ceil(height) + 'px')")
+  expect(script).toContain('syncToolbarOffset()')
+  expect(script).toContain("window.addEventListener('resize', syncToolbarOffset")
+  expect(script).toContain('new ResizeObserver(syncToolbarOffset)')
+  expect(html).toContain('padding-top:calc(var(--toolbar-h,58px) + 12px)')
+  expect(html).toContain('@media (max-width:720px){:root{--toolbar-h:144px}')
+  expect(html).not.toContain('padding-top:136px')
+  expect(() => new Function(script)).not.toThrow()
+})
+
+it('reserves bottom clearance so the floating back-to-top button never covers the pager or footer', () => {
+  const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
+  expect(html).toMatch(/\.pager\{[^}]*padding-bottom:64px/u)
+  expect(html).toContain('.wrap{max-width:1120px;margin:0 auto;padding-bottom:76px}')
+  expect(html).toContain('.reader-tools{display:flex;flex-wrap:wrap;gap:6px')
+  expect(html).toContain('.ds-top-btn{height:32px;padding:0 10px;font-size:12px;right:12px;bottom:12px}')
+  const pagerPad = Number(/\.pager\{[^}]*padding-bottom:(\d+)px/u.exec(html)?.[1] ?? '0')
+  const wrapPad = Number(/\.wrap\{[^}]*padding-bottom:(\d+)px/u.exec(html)?.[1] ?? '0')
+  const bodyPad = Number(/body\{[^}]*padding:0 16px (\d+)px/u.exec(html)?.[1] ?? '0')
+  // The floating button occupies the bottom 12px offset plus its 32px height, so every page-ending element reserves more than that.
+  expect(pagerPad + bodyPad).toBeGreaterThanOrEqual(44)
+  expect(wrapPad + bodyPad).toBeGreaterThanOrEqual(44)
+  const pager = /<div class="pager">([\s\S]*?)<\/div>/u.exec(html)?.[1] ?? ''
+  expect(pager).toContain('id="prev-chapter"')
+  expect(pager).toContain('id="next-chapter"')
 })
