@@ -5,7 +5,7 @@ import type { z } from 'zod'
 import type { Domain, DomainFacility } from '@deepseek-ai/dsh-storage-domain'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { researchSelectedConclusions, type ResearchSelection, type ResearchSelectedFinding, type SelectedResearchObservation } from './research-selection.ts'
-import type { Actor, Artifact, ArtifactId, ArtifactKind, ArtifactRef, ArtifactRequest, ArtifactSlice, CreateNovelRequest, NovelId, NovelView, ReadArtifactRequest, RequestId, ResearchCall, ResearchLimits, ResearchObservation, ResearchRequest, ResearchView, SaveBriefRequest, StartResearchRequest, WritingLimits } from './contracts.ts'
+import type { Actor, Artifact, ArtifactId, ArtifactKind, ArtifactRef, ArtifactRequest, ArtifactSlice, CreateNovelRequest, NovelId, NovelView, ReadArtifactRequest, RequestId, ResearchCall, ResearchLimits, ResearchObservation, ResearchQuestion, ResearchRequest, ResearchView, SaveBriefRequest, StartResearchRequest, WritingLimits } from './contracts.ts'
 import { nextArtifactId, nextNovelId, WritingError } from './contracts.ts'
 import { checkModelArtifactBytes } from './stage-rejection.ts'
 import { writingDomain, type NovelRecord, type ResearchRecord, type SettingsRecord } from './records.ts'
@@ -28,6 +28,15 @@ function isRawChecklist(value: unknown): boolean {
 function researchContent<T>(schema: z.ZodType<T>, text: string): T {
   try { return schema.parse(JSON.parse(text)) }
   catch (cause) { throw new WritingError('corrupt-artifact', 'Research artifact JSON does not match its declared fields', { cause }) }
+}
+
+/** Structural host finding shape accepted by the deterministic not-needed publisher. */
+interface HostResearchFinding {
+  readonly questionId: string
+  readonly callIds: readonly string[]
+  readonly selections: readonly ResearchSelection[]
+  readonly conclusion: string
+  readonly adequate: boolean
 }
 
 function reference<K extends ArtifactKind>(artifact: Artifact<K>): ArtifactRef<K> {
@@ -439,9 +448,42 @@ export class WritingService {
    * @returns The completed not-needed plan.
    */
   async recordInputOnlyResearch(actor: Actor, request: { novelId: NovelId; briefArtifactId: ArtifactId; requestId: StartResearchRequest['requestId']; reason: string }): Promise<ResearchView> {
-    actor.signal?.throwIfAborted()
     const questions = researchQuestions([{ id: 'research-skipped', kind: 'creative', question: request.reason, reason: request.reason }], this.researchLimits)
     const findings = [{ questionId: 'research-skipped', callIds: [] as string[], selections: [] as [], conclusion: request.reason, adequate: true }]
+    return this.recordNotNeededResearch(actor, { novelId: request.novelId, briefArtifactId: request.briefArtifactId, requestId: request.requestId, questions, findings })
+  }
+
+  /**
+   * Record the plan and not-needed evidence a frozen input-only planning decision already established.
+   * The host starts no research child: a decision with no external question is answered from the supplied inputs or a
+   * deliberate fictional choice, so the execution stage would make no web call and finish not-needed anyway. Findings
+   * must be adequate and cite no external evidence; anything else is refused instead of being published as a host claim.
+   * @param actor - Owning workspace. The plan is owned by this Session.
+   * @param request - Current brief, idempotency key, the frozen questions and their host conclusions.
+   * @returns The completed not-needed plan.
+   */
+  async recordPlannedInputOnlyResearch(actor: Actor, request: { novelId: NovelId; briefArtifactId: ArtifactId; requestId: StartResearchRequest['requestId']; questions: readonly ResearchQuestion[]; findings: readonly ResearchSelectedFinding[] }): Promise<ResearchView> {
+    const questions = researchQuestions(request.questions, this.researchLimits)
+    const findings = request.findings.map(finding => ({ questionId: finding.questionId, callIds: [...finding.callIds], selections: finding.selections.map(selection => ({ ...selection })), conclusion: finding.conclusion, adequate: finding.adequate }))
+    const classified = researchSelectedConclusions(questions, findings, [], this.researchLimits)
+    if (classified.outcome !== 'not-needed' || classified.findings.some(finding => !finding.adequate)) {
+      throw new WritingError('invalid-input', 'Host input-only research requires an adequate finding with no external evidence for every planned question')
+    }
+    return this.recordNotNeededResearch(actor, { novelId: request.novelId, briefArtifactId: request.briefArtifactId, requestId: request.requestId, questions, findings })
+  }
+
+  /**
+   * Publish one host-decided not-needed plan and its evidence in one durable novel update.
+   * Both request hashes cover exactly the frozen questions and the supplied findings, so a resumed stage replays the same
+   * plan instead of publishing a second one.
+   * @param actor - Owning workspace. The plan is owned by this Session.
+   * @param request - Current brief, idempotency key, validated questions and adequate conclusions.
+   * @returns The completed not-needed plan.
+   */
+  private async recordNotNeededResearch(actor: Actor, request: { novelId: NovelId; briefArtifactId: ArtifactId; requestId: StartResearchRequest['requestId']; questions: readonly ResearchQuestion[]; findings: readonly HostResearchFinding[] }): Promise<ResearchView> {
+    actor.signal?.throwIfAborted()
+    const questions = request.questions.map(question => ({ ...question }))
+    const findings = request.findings
     const startHash = createHash('sha256').update(JSON.stringify([request.briefArtifactId, questions])).digest('hex')
     const completeHash = createHash('sha256').update(JSON.stringify(findings)).digest('hex')
     const current = this.record(actor, request.novelId)

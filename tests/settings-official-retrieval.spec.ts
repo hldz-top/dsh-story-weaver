@@ -98,9 +98,13 @@ it('calls official web_search and web_fetch for settings and passes the text to 
   expect(prompt).toContain('officialRetrieval')
   expect(prompt).toContain('The stone mole shelters the channel.')
   expect([...fixture.stages.values()].some(stage => stage.kind === 'research-planning')).toBe(true)
-  const outline = [...fixture.stages.values()].find(stage => stage.kind === 'research' && stage.data.kind === 'research' && stage.data.purpose.startsWith('Resolve evidence needed for'))
-  const outlineTools = fixture.childRequests.find(request => request.sessionId === outline?.sessionId)?.tools?.map(tool => tool.name) ?? []
-  expect(outlineTools).not.toEqual(expect.arrayContaining(['web_search', 'web_fetch']))
+  // An input-only planning decision is recorded by the host: it starts no research execution child and no web call.
+  expect([...fixture.stages.values()].some(stage => stage.kind === 'research')).toBe(false)
+  expect(run.attempts.some(attempt => attempt.key.endsWith('/research'))).toBe(false)
+  expect(official.every(call => !call.includes('Resolve evidence needed for'))).toBe(true)
+  const outlinePlan = fixture.service.listResearch(fixture.actor, fixture.novel.id).find(plan => plan.questions.some(question => question.id === 'fixture-fiction'))
+  expect(outlinePlan).toMatchObject({ outcome: 'not-needed', reservedCalls: [] })
+  expect(outlinePlan?.result).not.toBeNull()
 })
 
 it.each([

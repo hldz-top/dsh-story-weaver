@@ -28,7 +28,7 @@ it('resumes a pre-stage-routing archive under the default plugin limits without 
   expect(CURRENT_PROMPT_VERSION).toBe(21)
   // The live comparison target is what apply() stores: the inherit map, researchEnabled false and floor 1.
   // The writing fixture's own default opts research in, so this run overrides that and would mismatch an absent archive.
-  const fixture = await useWritingFixture({ executionLimits: { writingModel, researchEnabled: plugin.researchEnabled, researchBudgetFloor: plugin.researchBudgetFloor } })
+  const fixture = await useWritingFixture({ executionLimits: { writingModel, researchEnabled: plugin.researchEnabled, researchBudgetFloor: plugin.researchBudgetFloor }, researchPlanning: 'external-required' })
   expect(fixture.runner.limits.writingModel).toEqual(writingModel)
   expect(fixture.runner.limits.researchEnabled).toBe(false)
   expect(fixture.runner.limits.researchBudgetFloor).toBe(1)

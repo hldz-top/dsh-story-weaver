@@ -178,7 +178,8 @@ it('schedules each graded deadline and leaves research execution on its configur
     return original(handler, timeout, ...args)
   }) as typeof setTimeout)
   try {
-    const fixture = await useWritingFixture({ executionLimits: { stageTimeoutMs: OTHER_STAGE_TIMEOUT_MS } })
+    // An external planning decision keeps one research execution on the configured (ungraded) timeout.
+    const fixture = await useWritingFixture({ executionLimits: { stageTimeoutMs: OTHER_STAGE_TIMEOUT_MS }, researchPlanning: 'external-required' })
     const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
     if (outcome.status === 'rejected') throw outcome.reason
     expect(outcome.value.status).toBe('completed')
@@ -257,6 +258,8 @@ it('keeps a research execution timeout fail-closed with retryAuthorized false', 
   const entered = Promise.withResolvers<void>()
   const fixture = await useWritingFixture({
     executionLimits: { stageTimeoutMs: 5_000 },
+    // An external planning decision keeps the research-execution child the timeout is measured on.
+    researchPlanning: 'external-required',
     pauseChild: stage => {
       if (stage.kind !== 'research') return undefined
       entered.resolve()
