@@ -72,6 +72,13 @@ export interface BodyProseInput {
   readonly uncastNames?: readonly string[]
   /** Marker the host uses when cards were dropped to fit the budget. */
   readonly castCardsOmitted?: string
+  /**
+   * Deterministic per-character voice reminder. Present only when stored settings state a voice rule, so a book
+   * without one keeps this prompt byte for byte.
+   */
+  readonly characterVoiceBrief?: string
+  /** Deterministic knowledge-boundary reminder. Present only when the ledger has a boundary. */
+  readonly cognitionBrief?: string
   /** Host validation failure this attempt must repair. */
   readonly validationError?: string | null
   /** Author revision instructions. */
@@ -201,6 +208,10 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     cast.push(`误读框架：${(input.misreadMap ?? []).map(entry => `${entry.sceneId} ${entry.frame}`).join('；')}`)
   }
   if ((input.uncastNames ?? []).length > 0) cast.push(`未录入人物卡的出场名：${(input.uncastNames ?? []).join('、')}`)
+  const voiceBlock = input.characterVoiceBrief === undefined || input.characterVoiceBrief.trim().length === 0
+    ? [] : ['## 人物声纹（一人一调，严禁串味）', input.characterVoiceBrief.trim()]
+  const cognitionBlock = input.cognitionBrief === undefined || input.cognitionBrief.trim().length === 0
+    ? [] : ['## 认知边界（限知视角：各人只写自己知道的）', input.cognitionBrief.trim()]
   const requirements = compactLines([
     priority.length === 0 ? null : '## 必须优先修正',
     ...priority,
@@ -211,6 +222,8 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     ...(drama ? BODY_DRAMA_V20 : []),
     cast.length === 0 ? null : '## 人物与误读',
     ...cast,
+    ...voiceBlock,
+    ...cognitionBlock,
   ])
   const obligationLines = input.obligations.filter(obligation => obligation.description.trim().length > 0)
     .map(obligation => `- ${obligation.description.trim()}`)
