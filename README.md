@@ -4,9 +4,18 @@ kind: "package-bundle"
 ---
 # DSH Story Weaver
 
+<p>
+  <a href="https://www.npmjs.com/package/dsh-story-weaver"><img src="https://img.shields.io/npm/v/dsh-story-weaver.svg" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/dsh-story-weaver"><img src="https://img.shields.io/npm/l/dsh-story-weaver.svg" alt="License MIT"></a>
+  <a href="https://github.com/hldz-top/dsh_story_weaver"><img src="https://img.shields.io/badge/repository-dsh__story__weaver-181717?logo=github" alt="GitHub repository"></a>
+  <a href="https://www.npmjs.com/package/dsh-story-weaver"><img src="https://img.shields.io/badge/npm-dsh--story--weaver-cb3837?logo=npm" alt="npm package page"></a>
+</p>
+
 `dsh-story-weaver` 是运行在 DSH 宿主中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.8.1` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
 
 ## 一键安装
+
+### DSH Desktop / Web 一键命令
 
 DSH Desktop：
 
@@ -20,23 +29,56 @@ DSH Web：
 dsh plugin --profile web add dsh-story-weaver
 ```
 
+国内 npm 镜像同步存在延迟，如果命令提示找不到 `dsh-story-weaver` 或找不到最新版本，在命令末尾追加 `--registry=https://registry.npmjs.org`，直接走官方源安装：
+
+```sh
+dsh plugin --profile desktop add dsh-story-weaver --registry=https://registry.npmjs.org
+dsh plugin --profile web add dsh-story-weaver --registry=https://registry.npmjs.org
+```
+
+### 标准 npm / pnpm 安装
+
+不使用 DSH 插件命令时，也可以把它当作普通依赖装进使用它的项目：
+
+```sh
+# npm
+npm install dsh-story-weaver
+
+# pnpm
+pnpm add dsh-story-weaver
+```
+
+### 图形化安装
+
 不习惯用终端也没关系，两种等价方式任选其一：
 
 - 在 DSH 对话框中直接输入「安装插件 `dsh-story-weaver`」，由宿主完成安装；
 - 打开「设置 → 插件管理」，搜索 `dsh-story-weaver` 后点击安装。
 
+### 升级与卸载
+
 升级到最新版本：
 
 ```sh
+# DSH 插件
 dsh plugin --profile desktop update dsh-story-weaver
 dsh plugin --profile web update dsh-story-weaver
+
+# npm / pnpm 依赖
+npm update dsh-story-weaver
+pnpm update dsh-story-weaver
 ```
 
 卸载（仅移除插件本身）：
 
 ```sh
+# DSH 插件
 dsh plugin --profile desktop remove dsh-story-weaver
 dsh plugin --profile web remove dsh-story-weaver
+
+# npm / pnpm 依赖
+npm uninstall dsh-story-weaver
+pnpm remove dsh-story-weaver
 ```
 
 安装或升级完成后，在「设置 → Story Weaver」中确认配置页正常打开，即表示插件已生效。
@@ -91,6 +133,10 @@ pnpm run build
 ```sh
 dsh plugin --profile web add file:/absolute/path/to/dsh_story_weaver
 ```
+
+## 自动发布（维护者）
+
+维护者不需要配置 `NPM_TOKEN`。在本地更新版本号后推送 `v*` 形式的版本 tag（例如 `v0.8.2`），GitHub Actions 会先跑完整门禁（类型检查、Lint、构建、测试），再校验 tag 与 `package.json` 中的版本号一致，最后通过 npm Trusted Publisher 的 OIDC 身份自动发布到 npm 公共仓库并生成 Provenance（来源证明）。发布流程也支持在 Actions 页面手动触发，勾选 `dry_run` 即可只做一次试运行，验证打包结果而不真正发版。
 
 ## 致谢与开源许可
 
