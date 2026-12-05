@@ -46,6 +46,8 @@ export type { AiToneGrade, AiToneMarker, AiToneOptions, AiToneReport, GradedAiTo
 export { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
 export { openRunStore } from './run-store.ts'
 export type * from './run-store.ts'
+export { appendPacingAdvisory, chapterPacingAdvisory, diagnoseNovelPacing, pacingGrade } from './platform-diagnostics.ts'
+export type * from './platform-diagnostics.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context { story: WritingService; storyRunner: WritingRunner }
