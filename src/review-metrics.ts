@@ -9,6 +9,7 @@
  */
 import { countHanChars } from './body-text.ts'
 import { CharacterSheetRejection, parseCharacterSheet, type CharacterSheet } from './character-sheet.ts'
+import type { CognitionLeak, VoiceViolation } from './cognition-ledger.ts'
 import { splitParagraphTexts } from './paragraphs.ts'
 import { extractRequiredEvents, missingRequiredEvents } from './required-events.ts'
 import { mergeCharacterSheets } from './scene-cast.ts'
@@ -265,6 +266,58 @@ export function measureCharacterMetrics(input: CharacterMetricsInput): Character
 export function appendCharacterMetricWarnings(instruction: string, metrics: CharacterMetrics | undefined): string {
   if (metrics === undefined || metrics.warnings.length === 0) return instruction
   return `${instruction} Advisory character metrics (not a gate; do not change issue severity): ${metrics.warnings.join(' ')}`
+}
+
+/** Deterministic voice and cognition findings for one assembled body. Both lists may be empty. */
+export interface BodyVoiceFindings {
+  readonly voice: readonly VoiceViolation[]
+  readonly cognition: readonly CognitionLeak[]
+}
+
+/** @returns A JSON-quoted excerpt so the repair text keeps the exact matched characters. */
+function quoted(text: string): string {
+  return JSON.stringify(clipForAdvisory(text))
+}
+
+/** @returns The excerpt, cut to 80 Unicode code points so one advisory sentence stays bounded. */
+function clipForAdvisory(text: string): string {
+  const chars = [...text.trim()]
+  return chars.length <= 80 ? chars.join('') : `${chars.slice(0, 80).join('')}…`
+}
+
+/** @returns One repair sentence per finding, naming the character, the rule and the exact excerpt. */
+function voiceFindingSentences(findings: BodyVoiceFindings): string[] {
+  const sentences: string[] = []
+  for (const violation of findings.voice) {
+    if (violation.kind === 'forbidden') {
+      sentences.push(`${violation.character} says the forbidden phrase ${quoted(violation.phrase)} in dialogue: ${quoted(violation.excerpt)}. Rewrite that line so the character never says it.`)
+      continue
+    }
+    const rule = violation.kind === 'self-reference' ? 'self-reference' : 'address for the protagonist'
+    sentences.push(`${violation.character} breaks the declared ${rule} ${quoted(violation.expected)} by using ${quoted(violation.phrase)}: ${quoted(violation.excerpt)}. Keep the declared form.`)
+  }
+  for (const leak of findings.cognition) {
+    if (leak.kind === 'secret') {
+      sentences.push(`${leak.character ?? 'A character'} states a fact the ledger marks unknown to them: ${quoted(leak.excerpt)}. Remove that knowledge from their speech or make the source of the knowledge explicit.`)
+      continue
+    }
+    sentences.push(`The narrator explains the misunderstanding outside the limited point of view: ${quoted(leak.excerpt)}. Keep the irony in action and dialogue only.`)
+  }
+  return sentences
+}
+
+/**
+ * Append deterministic voice and cognition findings to a body repair instruction. This never changes a review
+ * issue's severity and never blocks a chapter by itself; the existing body-patch budget repairs what it lists.
+ * @param instruction - The repair text already chosen.
+ * @param findings - Host findings for the assembled body, or undefined when there are none.
+ * @returns The instruction, with one bounded advisory paragraph when any finding exists.
+ */
+export function appendVoiceCognitionFindings(instruction: string, findings: BodyVoiceFindings | undefined): string {
+  if (findings === undefined) return instruction
+  const sentences = voiceFindingSentences(findings)
+  if (sentences.length === 0) return instruction
+  return `${instruction} Advisory character voice and cognition (not a gate; do not change issue severity): ${sentences.join(' ')}`
 }
 
 function uniqueCast(scenes: readonly CharacterMetricsScene[]): string[] {

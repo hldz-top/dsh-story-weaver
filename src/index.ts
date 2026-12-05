@@ -20,6 +20,11 @@ import { inheritedWritingModel, normalizeWritingModel } from './writing-model.ts
 
 export { openWritingService, WritingService } from './service.ts'
 export * from './contracts.ts'
+export {
+  buildCognitionLedger, checkCognitionLeaks, checkVoiceViolations, extractVoiceProfiles, formatCognitionBrief, formatVoiceBrief, splitVoiceRules,
+  COGNITION_BRIEF_MAX_HAN, COGNITION_CHECK, MAX_COGNITION_FINDINGS, MAX_VOICE_FINDINGS, VOICE_BRIEF_MAX_HAN, VOICE_CHECK,
+} from './cognition-ledger.ts'
+export type * from './cognition-ledger.ts'
 export type { ResearchSelection, ResearchSelectedFinding, ResearchSourcePage, IndexedResearchObservation, SelectedResearchObservation } from './research-selection.ts'
 export type * from './settings.ts'
 export type * from './manuscript.ts'

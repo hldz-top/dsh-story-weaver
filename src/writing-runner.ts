@@ -34,10 +34,11 @@ import { openingIn50Miss, openingIn50RepairInstruction } from './opening-in-50.t
 import { advisoryPlantHints, attachContinuityPlants, softenPlantField } from './plant-ledger.ts'
 import { settingsCollectionSchema } from './manuscript-records.ts'
 import { assembleBody, countStoryWords } from './body-text.ts'
-import { appendCharacterMetricWarnings, measureChapterMetrics, measureCharacterMetrics, protagonistFreeSceneCount, type CharacterMetrics, type PreviousChapterSnapshot } from './review-metrics.ts'
+import { appendCharacterMetricWarnings, appendVoiceCognitionFindings, measureChapterMetrics, measureCharacterMetrics, protagonistFreeSceneCount, type BodyVoiceFindings, type CharacterMetrics, type PreviousChapterSnapshot } from './review-metrics.ts'
 import { failureSignature, nextFailureRepair, skipFailureRound, type FailureStreak } from './failure-signoff.ts'
 import { extractRequiredEvents, missingRequiredEvents, requiredEventRepairInstruction, type MissingRequiredEvent } from './required-events.ts'
 import { povHeuristicReport, viewpointName, type PovHeuristicReport } from './pov-limited.ts'
+import { buildCognitionLedger, checkCognitionLeaks, checkVoiceViolations, extractVoiceProfiles, formatCognitionBrief, formatVoiceBrief, type CognitionLedger, type VoiceProfile } from './cognition-ledger.ts'
 import { buildCitationRepairPrompt, CITATION_REPAIR_OUTPUT_SCHEMA, mergeCitationRepair } from './citation-repair.ts'
 import { BODY_PROSE_SYSTEM, buildBodyProsePrompt, meaningfulResearchEvidence, normalizeBodyProseText, parseBodyProseOutput } from './body-prose.ts'
 import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, type OutlineRepairKind } from './outline-repair.ts'
@@ -1402,12 +1403,13 @@ export class WritingRunner {
     let pendingDefectNote: string | null = null
     const plantHints = target.kind === 'chapter-outline' ? this.plantHintLines(inv, context.inputRefs, target.chapterNumber) : []
     const castFields = target.kind === 'body' ? this.bodyCastTask(inv, target.chapterNumber) : {}
+    const voiceFields = target.kind === 'body' ? this.bodyVoiceTask(inv, target.chapterNumber, context.inputRefs.map(ref => ref.id)) : {}
     const openingAdvisory = target.kind === 'continuity' ? this.openingAdvisories.get(`${inv.run.novelId}:${target.chapterNumber}`) : undefined
     for (let repair = 0; repair <= repairCap; repair++) {
       const stageKey = `${key}/candidate/${repair}`
       const sameDefectNote = promptVersionOf(inv.run) >= 14 && target.kind === 'body' ? pendingDefectNote ?? undefined : undefined
       aiToneSpans = []
-      const stageTask = { ...target, sceneIds: context.sceneIds, obligations: context.obligations, requiredChecks: context.requiredChecks, revisionInstructions: revision?.instructions, validationError, ...(plantHints.length > 0 ? { plantHints } : {}), ...castFields, ...(openingAdvisory === undefined ? {} : { openingAdvisory }) }
+      const stageTask = { ...target, sceneIds: context.sceneIds, obligations: context.obligations, requiredChecks: context.requiredChecks, revisionInstructions: revision?.instructions, validationError, ...(plantHints.length > 0 ? { plantHints } : {}), ...castFields, ...voiceFields, ...(openingAdvisory === undefined ? {} : { openingAdvisory }) }
       const outlineKind: OutlineRepairKind | null = target.kind === 'book-outline' || target.kind === 'chapter-outline' ? target.kind : null
       const outlinePatching = outlineKind !== null && outlineRepairUsesPatch(promptVersionOf(inv.run), outlineKind, priorOutline !== null)
       const bodyPatching = target.kind === 'body' && bodyRepairUsesPatch(promptVersionOf(inv.run), target.kind, priorBody !== null)
@@ -1556,8 +1558,9 @@ export class WritingRunner {
         }
       } else pendingDefectNote = null
       const characterMetrics = target.kind === 'body' ? this.characterMetricsOf(inv, structured) : undefined
+      const voiceFindings = target.kind === 'body' ? this.bodyVoiceFindings(inv, structured) : undefined
       const hostChecks = [openingInstruction, hookInstruction, castStrict, sceneCap, scriptGate, dramaGate, capacityInstruction, repetitionInstruction, leakInstruction]
-      const note = (text: string) => appendCharacterMetricWarnings(withHostChecks(text, hostChecks), characterMetrics)
+      const note = (text: string) => appendVoiceCognitionFindings(appendCharacterMetricWarnings(withHostChecks(text, hostChecks), characterMetrics), voiceFindings)
       if (aiToneSpans.length > 0) { validationError = note(withRequiredEvents(`${reviewed.status === 'blocked' ? 'Resolve the blocking issues in the exact supplied review. ' : ''}${aiToneRepairInstruction(aiToneSpans)}`, eventInstruction)); repairMode = 'review' }
       else if (incomplete) { validationError = note(withRequiredEvents(`Every required event for this chapter must be fulfilled by the actual reviewed prose: not fulfilled ${unfulfilled.map(item => `${item.id} (${item.status})`).join(', ')}.`, eventInstruction)); repairMode = 'review' }
       else if (reviewed.length?.blocking) { validationError = note(withRequiredEvents(lengthRepairError(reviewed.wordCount, reviewed.length.status, StageOutputSchemas.body.parse(structured), inv.run.executionLimits, promptVersionOf(inv.run)), eventInstruction)); repairMode = 'length' }
@@ -1566,7 +1569,7 @@ export class WritingRunner {
       else if (clean && styleRepair && poison !== null) {
         if (promptVersionOf(inv.run) >= 13) cleanPoisonBody = reviewed
         const poisonText = openingInstruction === null ? aiTonePoisonRepairInstruction(poison.spans) : `${openingInstruction} ${aiTonePoisonRepairInstruction(poison.spans)}`
-        validationError = appendCharacterMetricWarnings(poisonText, characterMetrics)
+        validationError = appendVoiceCognitionFindings(appendCharacterMetricWarnings(poisonText, characterMetrics), voiceFindings)
         repairMode = 'review'
       }
       else { validationError = note(withRequiredEvents('Resolve the blocking issues in the exact supplied review.', eventInstruction)); repairMode = 'review' }
@@ -2434,6 +2437,102 @@ export class WritingRunner {
     return { ...castTaskFields(injection), ...(advisory.length === 0 ? {} : { castAdvisory: advisory }) }
   }
 
+  /**
+   * Deterministic voice and cognition task fields for one body stage. A version before 21, and a book whose stored
+   * text states no voice rule and no knowledge boundary, add no keys, so a minimal fixture task keeps its exact shape
+   * and every earlier prompt version keeps its bytes.
+   * The briefs are host text, not model output: the same settings and snapshots always produce the same bytes.
+   */
+  private bodyVoiceTask(inv: Invocation, chapterNumber: number, refIds: readonly ArtifactId[]): { readonly characterVoiceBrief?: string; readonly cognitionBrief?: string } {
+    if (promptVersionOf(inv.run) < 21) return {}
+    const sources = this.bodyLedgerSources(inv, chapterNumber, refIds)
+    const options = sources.cast.length === 0 ? {} : { cast: sources.cast }
+    const voiceBrief = formatVoiceBrief(sources.profiles, options)
+    const cognitionBrief = formatCognitionBrief(sources.ledger, options)
+    return {
+      ...(voiceBrief.length === 0 ? {} : { characterVoiceBrief: voiceBrief }),
+      ...(cognitionBrief.length === 0 ? {} : { cognitionBrief }),
+    }
+  }
+
+  /**
+   * Deterministic voice and information-asymmetry findings for one admitted body. They only reach a repair
+   * instruction, where the existing body-patch budget handles them; they never reject a chapter by themselves.
+   */
+  private bodyVoiceFindings(inv: Invocation, value: unknown): BodyVoiceFindings | undefined {
+    if (promptVersionOf(inv.run) < 21) return undefined
+    const body = StageOutputSchemas.body.safeParse(value)
+    if (!body.success) return undefined
+    const sources = this.bodyLedgerSources(inv, body.data.chapterNumber, body.data.inputRefs.map(ref => ref.artifactId))
+    if (sources.profiles.length === 0 && sources.ledger.boundaries.length === 0) return undefined
+    const text = assembleBody(body.data)
+    const voice = checkVoiceViolations(text, sources.profiles, { protagonistName: sources.protagonist })
+    const cognition = checkCognitionLeaks(text, sources.ledger, sources.ledger.povCharacter)
+    return voice.length === 0 && cognition.length === 0 ? undefined : { voice, cognition }
+  }
+
+  /** Brief, settings prose, snapshots, cast and viewpoint the voice and cognition ledgers read for one chapter. */
+  private bodyLedgerSources(inv: Invocation, chapterNumber: number, refIds: readonly ArtifactId[]): {
+    readonly profiles: readonly VoiceProfile[]
+    readonly ledger: CognitionLedger
+    readonly cast: readonly string[]
+    readonly protagonist: string | null
+  } {
+    const novelId = inv.run.novelId
+    const briefRef = this.service.getNovel(inv.actor, novelId).brief
+    const briefText = briefRef.id === inv.run.briefArtifactId ? this.service.getArtifact(inv.actor, { novelId, artifactId: briefRef.id }).text : ''
+    const settingsTexts: string[] = []
+    const settingsHead = this.service.getManuscript(inv.actor, novelId).heads.find(item => item.target.kind === 'settings')
+    if (settingsHead !== undefined) {
+      try {
+        const stored = this.service.getArtifact(inv.actor, { novelId, artifactId: settingsHead.artifact.id })
+        const collection = settingsCollectionSchema.safeParse(JSON.parse(stored.text))
+        if (collection.success) {
+          for (const dimension of collection.data.dimensions) {
+            settingsTexts.push([dimension.contentMarkdown, ...dimension.facts.map(fact => fact.statement)].join('\n'))
+          }
+        }
+      } catch { /* a stored settings collection that cannot be read states no voice or knowledge boundary */ }
+    }
+    const snapshots: string[] = []
+    const perspective: string[] = []
+    for (const id of refIds) {
+      let artifact: { readonly kind: string; readonly text: string }
+      try { artifact = this.service.getArtifact(inv.actor, { novelId, artifactId: id }) }
+      catch { continue }
+      if (artifact.kind === 'continuity-snapshot') snapshots.push(artifact.text)
+      if (artifact.kind === 'chapter-outline' || artifact.kind === 'settings' || artifact.kind === 'settings-dimension') perspective.push(artifact.text)
+    }
+    const sheet = this.characterSheet(inv)
+    const cast = this.chapterCast(inv, chapterNumber)
+    const names = [...cast, ...(sheet?.core.map(row => row.name) ?? [])]
+    const ledger = buildCognitionLedger({ briefText, settingsTexts, snapshots, characters: names, povCharacter: viewpointName(perspective) })
+    return { profiles: extractVoiceProfiles([briefText, ...settingsTexts], sheet), ledger, cast, protagonist: this.protagonistNameOf(inv) }
+  }
+
+  /** @returns Cast names of one admitted chapter outline, in first-scene order. */
+  private chapterCast(inv: Invocation, chapterNumber: number): string[] {
+    const outline = this.service.getManuscript(inv.actor, inv.run.novelId).heads.find(item => item.target.kind === 'chapter-outline' && item.target.chapterNumber === chapterNumber)
+    if (outline === undefined) return []
+    try {
+      const parsed = StageOutputSchemas['chapter-outline'].safeParse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: outline.artifact.id }).text))
+      if (!parsed.success) return []
+      const names: string[] = []
+      for (const scene of parsed.data.scenes) for (const name of scene.cast ?? []) if (!names.includes(name)) names.push(name)
+      return names
+    } catch { return [] }
+  }
+
+  /** @returns The first character arc's name from the admitted book outline, or null when it names none. */
+  private protagonistNameOf(inv: Invocation): string | null {
+    const book = this.service.getManuscript(inv.actor, inv.run.novelId).heads.find(item => item.target.kind === 'book-outline')
+    if (book === undefined) return null
+    try {
+      const parsed = StageOutputSchemas['book-outline'].safeParse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: book.artifact.id }).text))
+      return parsed.success ? parsed.data.characterArcs[0]?.character ?? null : null
+    } catch { return null }
+  }
+
   /** Chapter 1 opening miss. Other chapters, and a closed switch, are not a repair. A miss does not fail the chapter. */
   private openingInstruction(inv: Invocation, structured: unknown): string | null {
     if (promptVersionOf(inv.run) < 15 || this.options.openingIn50 === false) return null
@@ -2883,13 +2982,17 @@ function castFieldsOf(task: object): {
   readonly misreadMap?: readonly MisreadMapEntry[]
   readonly uncastNames?: readonly string[]
   readonly castCardsOmitted?: string
+  readonly characterVoiceBrief?: string
+  readonly cognitionBrief?: string
 } {
-  const value = task as { castCards?: unknown; misreadMap?: unknown; uncastNames?: unknown; castCardsOmitted?: unknown }
+  const value = task as { castCards?: unknown; misreadMap?: unknown; uncastNames?: unknown; castCardsOmitted?: unknown; characterVoiceBrief?: unknown; cognitionBrief?: unknown }
   return {
     ...(Array.isArray(value.castCards) ? { castCards: value.castCards as readonly CastCard[] } : {}),
     ...(Array.isArray(value.misreadMap) ? { misreadMap: value.misreadMap as readonly MisreadMapEntry[] } : {}),
     ...(Array.isArray(value.uncastNames) ? { uncastNames: value.uncastNames.filter((name): name is string => typeof name === 'string') } : {}),
     ...(typeof value.castCardsOmitted === 'string' ? { castCardsOmitted: value.castCardsOmitted } : {}),
+    ...(typeof value.characterVoiceBrief === 'string' && value.characterVoiceBrief.length > 0 ? { characterVoiceBrief: value.characterVoiceBrief } : {}),
+    ...(typeof value.cognitionBrief === 'string' && value.cognitionBrief.length > 0 ? { cognitionBrief: value.cognitionBrief } : {}),
   }
 }
 /** @param body - A repaired body. @returns The same body with every scene's prose normalised by the version-19 contract. */
