@@ -48,6 +48,16 @@ const taskSchema = z.object({
   measuredLength: z.object({ status: z.enum(['within-range', 'too-short', 'too-long']), blocking: z.boolean() }).nullable().optional(),
   paragraphs: z.array(z.object({ id: z.string(), sha256: z.string().optional(), text: z.string() })).optional(),
   checklistItems: z.array(z.object({ id: z.string(), statement: z.string() })).optional(),
+  /** Prompt version 21 deterministic writing-gate evidence (src/writing-gates.ts). */
+  outlineCapacity: z.object({
+    ok: z.boolean(), estimatedMinWords: z.number(), estimatedMaxWords: z.number(),
+    thinSceneIds: z.array(z.string()), warning: z.string().nullable(),
+  }).optional(),
+  crossChapterRepetition: z.object({
+    repeatedShingles: z.array(z.string()), overlapRatio: z.number(), matchedChapters: z.array(z.number()),
+    blocked: z.boolean(), summary: z.string(),
+  }).optional(),
+  uncastLeaks: z.object({ leakedNames: z.array(z.string()), warning: z.string().nullable() }).optional(),
 })
 const pageSchema = z.object({
   novelId: novelIdSchema, artifactId: artifactIdSchema, kind: z.enum(artifactKinds), revision: z.number(), sha256: z.string().optional(),

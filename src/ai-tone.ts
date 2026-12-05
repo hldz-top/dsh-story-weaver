@@ -18,11 +18,20 @@
  *
  * Prompt version 7 hands the review {@link gradeAiTone} instead: the same markers plus a density grade. That grade is a
  * hint. It does not decide whether a chapter applies. Dialogue and panels stay out of the scan.
+ *
+ * From prompt version 21 a caller may pass `{ whitelist }` to {@link detectAiTone}: author-mandated catchphrases from
+ * the creative brief or settings are masked first (see src/writing-gates.ts), so an intentional quirk is never counted
+ * as an AI-tone marker. The parameter is optional and an absent or empty whitelist keeps every earlier report
+ * byte-identical, including the frozen fixtures in tests/ai-tone.spec.ts.
  */
+
+import { maskStyleWhitelist } from './writing-gates.ts'
 
 export type AiToneRule = 'reversal' | 'enumeration' | 'dash' | 'opener' | 'nominalization' | 'long-attributive' | 'when-clause' | 'topic-shell' | 'connective' | 'restatement' | 'zero-subject-comment'
 export interface AiToneMarker { readonly rule: AiToneRule; readonly skillRule: string; readonly count: number; readonly perThousandHan: number; readonly examples: readonly string[] }
 export interface AiToneReport { readonly source: 'lieflat-less-ai-tone@27d2923 (MIT)'; readonly narrationHan: number; readonly markers: readonly AiToneMarker[] }
+/** Optional scan inputs. `whitelist` holds author-mandated phrases that are masked before any marker is counted. */
+export interface AiToneOptions { readonly whitelist?: readonly string[] }
 /** Density grade on a version-7 report. Sparse is a hint; it is not a pass/fail gate. */
 export type AiToneGrade = 'hint' | 'notice' | 'heavy'
 export interface GradedAiToneMarker extends AiToneMarker { readonly grade: AiToneGrade }
@@ -87,16 +96,21 @@ function context(narration: string, index: number, length: number): { before: st
     after: [...narration.slice(index + length, lineEnd < 0 ? narration.length : lineEnd)].slice(0, CONTEXT).join('') }
 }
 
-/** @param text - Assembled chapter text. @returns Marker counts per thousand narration Han characters, with exact excerpts. */
-export function detectAiTone(text: string): AiToneReport {
-  const narration = narrationOf(text)
+/**
+ * @param text - Assembled chapter text.
+ * @param options - Optional author-mandated phrases to mask before counting.
+ * @returns Marker counts per thousand narration Han characters, with exact excerpts.
+ */
+export function detectAiTone(text: string, options?: AiToneOptions): AiToneReport {
+  const source = options?.whitelist === undefined || options.whitelist.length === 0 ? text : maskStyleWhitelist(text, options.whitelist)
+  const narration = narrationOf(source)
   const narrationHan = narration.match(HAN)?.length ?? 0
   const markers: AiToneMarker[] = []
   const add = (rule: AiToneRule, skillRule: string, found: readonly string[]) => {
     if (found.length > 0) markers.push({ rule, skillRule, count: found.length, perThousandHan: narrationHan === 0 ? 0 : Math.round(found.length / narrationHan * 10_000) / 10, examples: found.slice(0, MAX_EXAMPLES) })
   }
   for (const { rule, skillRule, pattern } of patterns) add(rule, skillRule, [...narration.matchAll(pattern)].map(match => excerpt(narration, match.index, match[0].length)))
-  const paragraphs = text.split('\n').map(line => line.trim()).filter(line => line.length >= 8 && !/^[「“【]/u.test(line))
+  const paragraphs = source.split('\n').map(line => line.trim()).filter(line => line.length >= 8 && !/^[「“【]/u.test(line))
   add('zero-subject-comment', '11 段首零主语评论', paragraphs.slice(1).filter(paragraph => COMMENT.test(paragraph) && !ANAPHOR.test(paragraph.split(/[，。！？]/u)[0] ?? '')).map(paragraph => paragraph.split(/[，。！？]/u)[0] ?? paragraph))
   return { source: 'lieflat-less-ai-tone@27d2923 (MIT)', narrationHan, markers }
 }
