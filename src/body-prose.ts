@@ -90,6 +90,11 @@ export interface BodyProseInput {
    * version 20 adds {@link BODY_DRAMA_V20}, the per-scene reference length and the de-duplicated obligation material.
    */
   readonly promptVersion?: PromptVersion
+  /**
+   * Host-assembled tiered memory of earlier chapters (prompt version 21 and later). Omitted keeps every earlier byte;
+   * when present it is served as one compact reference material instead of the full snapshot text.
+   */
+  readonly memoryBrief?: string
 }
 
 /** Material section order of the reference block. A kind outside this list joins the last section. */
@@ -235,6 +240,8 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     && input.inputs.some(material => material.kind === 'book-outline' && material.text.trim().length > 0)
     && input.inputs.some(material => material.kind === 'chapter-outline' && dramaticOutlineFeed(material.text))
   const blocks: { readonly section: string; readonly text: string }[] = []
+  const memoryBrief = input.memoryBrief?.trim() ?? ''
+  if (memoryBrief.length > 0) blocks.push({ section: '跨章长期记忆', text: memoryBrief })
   for (const material of input.inputs) {
     let text = material.text.trim()
     if (text.length === 0) continue
@@ -258,7 +265,7 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
   const materials: string[] = []
   // One repeated section is numbered, so two continuity snapshots stay two readable materials instead of one blob.
   const sectionNames: string[] = MATERIAL_SECTIONS.map(item => item[1])
-  sectionNames.push('其他资料')
+  sectionNames.push('其他资料', '跨章长期记忆')
   for (const section of new Set(sectionNames)) {
     const group = blocks.filter(block => block.section === section)
     group.forEach((block, index) => materials.push(`## ${section}${group.length > 1 ? `（${index + 1}）` : ''}`, block.text))

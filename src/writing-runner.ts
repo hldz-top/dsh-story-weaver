@@ -20,7 +20,7 @@ import { AI_TONE_ISSUE_PREFIX, buildStagePrompt, characterDimensionsForStage, ty
 import { bodyFeed, proseView, settingsFactCard } from './prose-view.ts'
 import { aiToneHits, detectAiTone, gradeAiTone, selectPoisonRepairHits, type AiToneRepairFloor, type AiToneReport } from './ai-tone.ts'
 import { CROSS_CHAPTER_OVERLAP_THRESHOLD, CROSS_CHAPTER_WINDOW, detectCrossChapterRepetition, detectUncastLeaks, evaluateOutlineCapacity, extractStyleWhitelist, type CrossChapterRepetitionReport, type OutlineCapacityReport, type UncastLeakReport } from './writing-gates.ts'
-import { buildResearchPrompt, validateResearchStageResult, RESEARCH_STAGE_OUTPUT_SCHEMA, researchStageTools, researchToolAuthorization, type ResearchStageRequest } from './research-stage.ts'
+import { buildResearchPrompt, synthesizeInputOnlyResearch, validateResearchStageResult, RESEARCH_STAGE_OUTPUT_SCHEMA, researchStageTools, researchToolAuthorization, type ResearchStageRequest } from './research-stage.ts'
 import { buildResearchPlanningPrompt, researchNecessity, RESEARCH_PLANNING_OUTPUT_SCHEMA, type ResearchNecessity } from './research-planning.ts'
 import { attemptSettingsOfficialRetrieval, isSettingsOutputTarget, officialExcerptsFromPrompt, settingsLocalNecessity, storedResearchTask } from './settings-retrieval.ts'
 import { batchDimensionKind, dimensionDocument, parseSettingsBatch, parseSettingsConsistency, planSettingsBatches, quoteOfDimension, settingsBatchKind, settingsBatchNativeSchema, settingsConsistencyNativeSchema, type SettingsBatchOutput, type SettingsConsistencyIssue } from './settings-batch.ts'
@@ -29,6 +29,7 @@ import { missingRequiredSettings, planSettings } from './settings-plan.ts'
 import { settingsCatalog, type SettingsDimension, type SettingsDimensionKind } from './settings-catalog.ts'
 import { blockingIssueCount, EvidenceRejection, MAX_SNAPSHOT_NOTE_CHARS, parseContinuitySnapshot, StageOutputSchemas, type BodyOutput, type ContinuityOutput, type ReviewAdmission, type ReviewCategory, type StageInputRef } from './stage-output.ts'
 import { projectContinuitySnapshot } from './continuity-snapshot.ts'
+import { assembleTieredMemory } from './memory-budget.ts'
 import { attachContinuityHook, repeatedHookInstruction } from './hook-type.ts'
 import { openingIn50Miss, openingIn50RepairInstruction } from './opening-in-50.ts'
 import { advisoryPlantHints, attachContinuityPlants, softenPlantField } from './plant-ledger.ts'
@@ -44,7 +45,7 @@ import { BODY_PROSE_SYSTEM, buildBodyProsePrompt, meaningfulResearchEvidence, no
 import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, type OutlineRepairKind } from './outline-repair.ts'
 import { applyBodyPatch, BODY_PATCH_OUTPUT_SCHEMA, bodyPatchSchemaError, bodyRepairAfterRejectedPatch, bodyRepairUsesPatch, buildBodyRepairPrompt } from './body-repair.ts'
 import { collectQuoteRepairs, evidenceQuoteOccurs } from './evidence-quote.ts'
-import type { AppliedChapterView, GeneratedManuscriptTarget, ManuscriptCandidateView, ManuscriptTarget } from './manuscript.ts'
+import type { AppliedChapterView, GeneratedManuscriptTarget, ManuscriptCandidateView, ManuscriptContext, ManuscriptTarget } from './manuscript.ts'
 import type { ImportSettingsRequest, SettingsCandidateView } from './settings.ts'
 import { writingActor } from './tools.ts'
 import type { StageDeliveries } from './stage-deliveries.ts'
@@ -1405,11 +1406,14 @@ export class WritingRunner {
     const castFields = target.kind === 'body' ? this.bodyCastTask(inv, target.chapterNumber) : {}
     const voiceFields = target.kind === 'body' ? this.bodyVoiceTask(inv, target.chapterNumber, context.inputRefs.map(ref => ref.id)) : {}
     const openingAdvisory = target.kind === 'continuity' ? this.openingAdvisories.get(`${inv.run.novelId}:${target.chapterNumber}`) : undefined
+    // Tiered memory compresses the earlier snapshots this stage already declares; it never replaces a declared input.
+    const memoryCast = castFields.castCards?.map(card => card.name)
+    const memoryBrief = this.continuityMemoryBrief(inv, target, context, memoryCast)
     for (let repair = 0; repair <= repairCap; repair++) {
       const stageKey = `${key}/candidate/${repair}`
       const sameDefectNote = promptVersionOf(inv.run) >= 14 && target.kind === 'body' ? pendingDefectNote ?? undefined : undefined
       aiToneSpans = []
-      const stageTask = { ...target, sceneIds: context.sceneIds, obligations: context.obligations, requiredChecks: context.requiredChecks, revisionInstructions: revision?.instructions, validationError, ...(plantHints.length > 0 ? { plantHints } : {}), ...castFields, ...voiceFields, ...(openingAdvisory === undefined ? {} : { openingAdvisory }) }
+      const stageTask = { ...target, sceneIds: context.sceneIds, obligations: context.obligations, requiredChecks: context.requiredChecks, revisionInstructions: revision?.instructions, validationError, ...(plantHints.length > 0 ? { plantHints } : {}), ...castFields, ...voiceFields, ...(openingAdvisory === undefined ? {} : { openingAdvisory }), ...(memoryBrief === null ? {} : { memoryBrief }) }
       const outlineKind: OutlineRepairKind | null = target.kind === 'book-outline' || target.kind === 'chapter-outline' ? target.kind : null
       const outlinePatching = outlineKind !== null && outlineRepairUsesPatch(promptVersionOf(inv.run), outlineKind, priorOutline !== null)
       const bodyPatching = target.kind === 'body' && bodyRepairUsesPatch(promptVersionOf(inv.run), target.kind, priorBody !== null)
@@ -1776,6 +1780,21 @@ export class WritingRunner {
     const settings = isSettingsOutputTarget(outputTarget)
     const necessity: ResearchNecessity | undefined = legacy ? undefined : await this.admitted(inv, 'Research planning', repair => repair === 0 ? `${key}/planning` : `${key}/planning/${repair}`,
       async (stageKey, validationError) => researchNecessity((await this.capture(inv, stageKey, buildResearchPlanningPrompt({ ...request, outputTarget }, limits, validationError), refs, RESEARCH_PLANNING_OUTPUT_SCHEMA, [], undefined, 'stored', undefined, stageWritingRole('research-planning'), true)).structured, limits))
+    // A frozen input-only decision needs no retrieval: the execution child would start a plan, make no web call and end
+    // not-needed. Record that same plan and evidence here instead. A research attempt already started under this key (a
+    // retained or resumed run) keeps the original path, so its saved result and child stay authoritative.
+    const researchStarted = attempts.some(attempt => attempt.key === key || attempt.key.startsWith(`${key}/repair/`))
+    if (necessity !== undefined && necessity.mode === 'input-only' && !researchStarted) {
+      const synthesis = synthesizeInputOnlyResearch({ questions: necessity.questions }, necessity, limits)
+      // A settings dimension still asks the host for official text even when it planned no external question.
+      const official = settings ? await attemptSettingsOfficialRetrieval(this.ctx, inv.exec, purpose) : undefined
+      if (official?.kind === 'failed') throw official.error
+      const recorded = await this.service.recordPlannedInputOnlyResearch(inv.actor, {
+        novelId: inv.run.novelId, briefArtifactId: inv.run.briefArtifactId, requestId: requestId(inv.run, key),
+        questions: synthesis.questions, findings: synthesis.findings,
+      })
+      return { planId: recorded.planId, officialExcerpts: official?.kind === 'used' ? official.excerpts : ([] as readonly string[]) }
+    }
     return this.admitted(inv, 'Research stage', repair => repair === 0 ? key : `${key}/repair/${repair}`, async (stageKey, validationError) => {
       const stored = settings ? this.runs.storedPrompt(inv.actor, inv.run.id, stageKey) : undefined
       if (stored !== undefined) {
@@ -1949,6 +1968,7 @@ export class WritingRunner {
       const chapterNumber = chapterNumberOf(task) ?? 1
       const validationError = (task as { validationError?: unknown }).validationError
       const revisionInstructions = (task as { revisionInstructions?: unknown }).revisionInstructions
+      const memoryBrief = (task as { memoryBrief?: unknown }).memoryBrief
       const schema = publishedSchema ?? nativeStageOutputSchema(kind, promptVersion, { plantLedger: this.options.plantLedger !== false, hookRotation: this.options.hookRotation !== false, sceneCast: this.options.sceneCast !== false, characterReview: this.options.characterReview !== false, legacyReferenceDigest: uniqueRefs([...refs, ...feedback]).every(ref => ref.sha256 !== undefined) })
       const prosePrompt = buildBodyProsePrompt({
         chapterNumber, sceneIds: sceneIdsOf(task), obligations: obligationsOf(task),
@@ -1958,6 +1978,7 @@ export class WritingRunner {
         ...(typeof validationError === 'string' ? { validationError } : {}),
         ...(typeof revisionInstructions === 'string' ? { revisionInstructions } : {}),
         ...(sameDefectNote === undefined ? {} : { sameDefectNote }),
+        ...(typeof memoryBrief === 'string' && memoryBrief.trim().length > 0 ? { memoryBrief } : {}),
         promptVersion,
       })
       return this.capture(inv, key, prosePrompt, servedRefs, schema, [], undefined, 'stored', undefined, stageWritingRole('body'), true, undefined, undefined, this.bodyProseChannel(task, refs))
@@ -2374,6 +2395,27 @@ export class WritingRunner {
    * @param chapterNumber - The chapter being written, for the outline feeds.
    * @returns One material per input that carries something the writer can use.
    */
+  /**
+   * Assemble compact tiered memory for a chapter outline or body stage from the exact reviewed snapshots that stage
+   * already declares. The declared snapshot references are unchanged; the brief only compresses what they repeat
+   * verbatim, so a late chapter keeps permanent contracts, the recent window and a bounded distant archive.
+   * @param inv - Run invocation, for the recorded prompt version.
+   * @param target - Requested manuscript target.
+   * @param context - Admitted manuscript context with its in-scope snapshots and chapter obligations.
+   * @param cast - Present-character names of this chapter, used to rank the distant archive. Omitted derives them.
+   * @returns The rendered memory brief, or null when this stage has no earlier snapshot or predates tiering.
+   */
+  private continuityMemoryBrief(inv: Invocation, target: GeneratedManuscriptTarget, context: ManuscriptContext, cast: readonly string[] | undefined): string | null {
+    if (promptVersionOf(inv.run) < 21) return null
+    if (target.kind !== 'chapter-outline' && target.kind !== 'body') return null
+    const refs = context.continuitySnapshots
+    if (refs.length === 0) return null
+    const snapshots = refs.map(ref => StageOutputSchemas['continuity-snapshot'].parse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: ref.id }).text)))
+    const keywords = context.obligations.map(obligation => obligation.description)
+    const memory = assembleTieredMemory(snapshots, { keywords, ...(cast === undefined || cast.length === 0 ? {} : { cast }) })
+    return memory.renderedBrief.trim().length === 0 ? null : memory.renderedBrief
+  }
+
   private bodyProseMaterials(inv: Invocation, refs: readonly ArtifactRef[], chapterNumber: number): { readonly kind: string; readonly text: string }[] {
     return refs.flatMap((ref): { readonly kind: string; readonly text: string }[] => {
       const artifact = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: ref.id })

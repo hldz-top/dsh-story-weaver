@@ -85,7 +85,8 @@ const perRoleModels = {
 } as const
 
 it('sends every sub-stage to its own configured model, including the settings consistency review and external research', { timeout: 120_000 }, async () => {
-  const fixture = await useWritingFixture({ executionLimits: { writingModel: normalizeWritingModel(perRoleModels) } })
+  // One external question keeps the real research-execution child, so its configured route is observable.
+  const fixture = await useWritingFixture({ executionLimits: { writingModel: normalizeWritingModel(perRoleModels) }, researchPlanning: 'external-required' })
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.status).toBe('completed')

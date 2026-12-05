@@ -63,7 +63,8 @@ function readVersion(fixture: Awaited<ReturnType<typeof useWritingFixture>>, art
 
 it.each(['a1', 'book-outline', 'chapter-outline'] as const)('revises %s without downstream writing, then applies an explicit chapter update', { timeout: 180_000 }, async target => {
   const stagePrompts: string[] = []
-  const fixture = await useWritingFixture({ intervene: reviseFiction, onChildRequest(_stage, request) {
+  // An external planning decision keeps one research-execution child per revised target in the live stage plan.
+  const fixture = await useWritingFixture({ researchPlanning: 'external-required', intervene: reviseFiction, onChildRequest(_stage, request) {
     const text = request.messages.flatMap(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : [])).join('\n')
     if (text.includes('You perform one novel-writing stage')) stagePrompts.push(text)
   } })

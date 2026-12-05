@@ -120,6 +120,12 @@ export interface WritingFixtureOptions {
   readonly maxOutputBytes?: number
   /** Creative brief stored on the fixture novel. Default is the fog-harbor premise, which states no numbered required events. */
   readonly brief?: string
+  /**
+   * Planning decision this fixture returns for every research-planning capture. `external-required` adds one external
+   * question, so the run keeps its real research-execution child: the child performs one native web_search and cites
+   * the recorded snippet. Default `input-only`, which takes the host fast-path and starts no research child.
+   */
+  readonly researchPlanning?: 'input-only' | 'external-required'
 }
 interface ChildState extends WritingFixtureStage {
   nativeRejections: number
@@ -131,6 +137,8 @@ interface ChildState extends WritingFixtureStage {
   text: string
   researchPhase: number
   planId: ArtifactId | null
+  /** Exact usable range the external research child selected from its recorded story_research_results index. */
+  researchSelection: { readonly callId: string; readonly sourceIndex: number; readonly offset: number; readonly limit: number } | null
   pending: { readonly callId: string; readonly name: string } | null
 }
 
@@ -235,6 +243,55 @@ function pendingResult(request: GenerateOptions, callId: string): unknown {
   return JSON.parse(result.content[0].text) as unknown
 }
 
+/** @param state - Research child. @returns The frozen question list its task carries; a legacy run without a planning capture keeps the fixture question. */
+function frozenQuestions(state: ChildState): readonly { readonly id: string; readonly kind: 'internal' | 'creative' | 'external'; readonly question: string; readonly reason: string }[] {
+  if (state.data.kind !== 'research') return []
+  return state.data.necessity?.questions ?? [{ id: 'fixture-fiction', kind: 'creative', question: state.data.purpose, reason: 'This fixture is wholly fictional; its supplied story rules are authorial choices.' }]
+}
+
+/** @param state - Research child. @returns Whether its frozen plan includes an external question. */
+function isExternalResearch(state: ChildState): boolean {
+  return state.data.kind === 'research' && frozenQuestions(state).some(question => question.kind === 'external')
+}
+
+/** @param purpose - Research purpose of this planning capture. @param planning - Selected fixture decision. @returns The planning decision the run admits. */
+function planningDecision(purpose: string, planning: 'input-only' | 'external-required'): object {
+  const creative = { id: 'fixture-fiction', kind: 'creative', question: purpose, reason: 'This fixture is wholly fictional; its supplied story rules are authorial choices.' }
+  if (planning === 'input-only') return { mode: 'input-only', reason: 'The supplied premise defines this fictional output.', questions: [creative], externalRequirements: [] }
+  const external = { id: 'fixture-external', kind: 'external', question: 'What does the recorded fixture page state about the harbor light?', reason: 'The fixture grounds one real-world detail through its native retrieval tools.' }
+  return { mode: 'external-required', reason: 'The fixture requires one real-world fact that the supplied inputs do not establish.', questions: [external, creative],
+    externalRequirements: [{ questionId: external.id, outputDecision: 'Ground the harbor-light detail in a real reference.', missingFact: 'The recorded fixture page statement.' }] }
+}
+
+/** @param value - story_research_results output. @returns The first usable recorded range, or null when nothing is usable. */
+function researchSelection(value: unknown): ChildState['researchSelection'] {
+  const observations = z.array(z.object({
+    callId: z.string(), status: z.enum(['succeeded', 'failed']),
+    sources: z.array(z.object({ sourceIndex: z.number().int().nonnegative(), eligibility: z.enum(['usable', 'http-error', 'empty', 'suspect-encoding']),
+      bodyStart: z.number().int().nonnegative(), bodyEnd: z.number().int().nonnegative() })),
+  })).parse(value)
+  for (const observation of observations) {
+    if (observation.status !== 'succeeded') continue
+    for (const source of observation.sources) {
+      if (source.eligibility !== 'usable' || source.bodyEnd <= source.bodyStart) continue
+      return { callId: observation.callId, sourceIndex: source.sourceIndex, offset: source.bodyStart, limit: source.bodyEnd - source.bodyStart }
+    }
+  }
+  return null
+}
+
+/** @param state - Research child that read its inputs. @returns One adequate finding per frozen question, citing recorded evidence only for an external one. */
+function researchFindings(state: ChildState): object[] {
+  if (state.data.kind !== 'research') throw new Error('Research findings require the research stage task')
+  const data = state.data
+  return frozenQuestions(state).map(question => {
+    if (question.kind !== 'external') return { questionId: question.id, callIds: [], selections: [], conclusion: `Preserve the fictional premise: ${source(state, data.briefArtifactId).text}`, adequate: true }
+    const selection = state.researchSelection
+    if (selection === null) throw new Error('Fixture external research found no usable recorded source')
+    return { questionId: question.id, callIds: [selection.callId], selections: [selection], conclusion: 'The recorded fixture page establishes the harbor light detail.', adequate: true }
+  })
+}
+
 function inputs(state: ChildState) {
   return (state.data.kind === 'research' || state.data.kind === 'research-planning')
     ? state.data.inputs.map(ref => ({ artifactId: ref.id, kind: ref.kind, chars: ref.chars, revision: ref.revision, view: undefined as 'prose' | undefined }))
@@ -248,6 +305,18 @@ function consume(state: ChildState, request: GenerateOptions, correctNativeRejec
     const result = request.messages.findLast(message => message.role === 'tool' && message.toolCallId === state.pending?.callId)
     if (result?.role !== 'tool' || result.isError !== true) throw new Error('Structured output continued without a native rejection')
     state.nativeRejections += 1
+    state.pending = null
+    return
+  }
+  if (state.pending.name === 'web_search' || state.pending.name === 'web_fetch') {
+    // Native web tools render formatted text, not JSON. Only their successful recorded identity matters here: the plan's
+    // source index is read back later through story_research_results.
+    const result = request.messages.findLast(message => message.role === 'tool' && message.toolCallId === state.pending?.callId)
+    if (result?.role !== 'tool' || result.isError !== false) {
+      const reason = result?.role === 'tool' ? result.content.filter(block => block.type === 'text').map(block => block.text).join('\n') : 'Missing logged result'
+      throw new Error(`Native writing fixture web call ${state.pending.callId} failed: ${reason}`)
+    }
+    state.researchPhase = 2
     state.pending = null
     return
   }
@@ -275,15 +344,15 @@ function consume(state: ChildState, request: GenerateOptions, correctNativeRejec
     state.planId = z.object({ planId: artifactIdSchema }).parse(value).planId
     state.researchPhase = 1
   } else if (state.pending.name === 'story_research_results') {
-    z.array(z.unknown()).length(0).parse(value)
-    state.researchPhase = 2
+    state.researchSelection = researchSelection(value)
+    state.researchPhase = isExternalResearch(state) ? 3 : 2
   } else if (state.pending.name === 'story_complete_research') {
-    z.object({ outcome: z.literal('not-needed'), result: artifactRef }).parse(value)
-    state.researchPhase = 3
+    z.object({ outcome: z.enum(['not-needed', 'succeeded']), result: artifactRef }).parse(value)
+    state.researchPhase = isExternalResearch(state) ? 4 : 3
   } else if (state.pending.name === 'story_get_research') {
-    const plan = z.object({ planId: artifactIdSchema, outcome: z.literal('not-needed'), stale: z.literal(false), result: artifactRef }).parse(value)
+    const plan = z.object({ planId: artifactIdSchema, outcome: z.enum(['not-needed', 'succeeded']), stale: z.literal(false), result: artifactRef }).parse(value)
     if (plan.planId !== state.planId) throw new Error('Research readback selected a different plan')
-    state.researchPhase = 4
+    state.researchPhase = isExternalResearch(state) ? 5 : 4
   }
   state.pending = null
 }
@@ -424,7 +493,7 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
         const data: z.infer<typeof promptData> = { kind: 'body', novelId: novelIdSchema.parse('novel_00000000-0000-4000-8000-000000000000'), inputs: [], task: JSON.stringify(task), requirements: [] }
         const state: ChildState = {
           sessionId, data, kind: 'body', prompt: plain, task, sources: proseSources(plain),
-          requestCount: 1, readPages: 0, inputIndex: 0, offset: 0, text: '', researchPhase: 0, planId: null, pending: null, nativeRejections: 0,
+          requestCount: 1, readPages: 0, inputIndex: 0, offset: 0, text: '', researchPhase: 0, planId: null, researchSelection: null, pending: null, nativeRejections: 0,
         }
         stages.set(sessionId, state)
         options.onChildRequest?.(state, request)
@@ -452,7 +521,7 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
       const state: ChildState = {
         sessionId, data, kind: data.kind, prompt,
         task: data.kind === 'research' || data.kind === 'research-planning' || data.kind === 'review-citation-repair' ? null : taskSchema.parse(JSON.parse(data.task)),
-        sources: new Map(), requestCount: 1, readPages: 0, inputIndex: hosted.length, offset: 0, text: '', researchPhase: 0, planId: null, pending: null, nativeRejections: 0,
+        sources: new Map(), requestCount: 1, readPages: 0, inputIndex: hosted.length, offset: 0, text: '', researchPhase: 0, planId: null, researchSelection: null, pending: null, nativeRejections: 0,
       }
       for (const input of hosted) {
         state.sources.set(input.artifactId, { artifactId: input.artifactId, kind: input.kind, text: input.text, view: input.view, ...(input.view === 'prose' ? { stored: required(storedText, 'stored text lookup')(input.artifactId) } : {}) })
@@ -464,7 +533,7 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
       if (injected !== undefined) return [{ type: 'finish' as const, reason: injected }]
       let output: object
       if (state.data.kind === 'research-planning') {
-        output = { mode: 'input-only', reason: 'The supplied premise defines this fictional output.', questions: [{ id: 'fixture-fiction', kind: 'creative', question: state.data.purpose, reason: 'This fixture is wholly fictional; its supplied story rules are authorial choices.' }], externalRequirements: [] }
+        output = planningDecision(state.data.purpose, options.researchPlanning ?? 'input-only')
       } else if (state.data.kind === 'research' || state.data.kind === 'review-citation-repair') {
         throw new Error('A tool stage cannot use the direct model path')
       } else output = generate(state)
@@ -482,7 +551,7 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
     let state = stages.get(sessionId)
     if (state === undefined) {
       const data = readTask(request)
-      state = { sessionId, data, kind: data.kind, task: data.kind === 'research' || data.kind === 'research-planning' || data.kind === 'review-citation-repair' ? null : taskSchema.parse(JSON.parse(data.task)), sources: new Map(), requestCount: 0, readPages: 0, inputIndex: 0, offset: 0, text: '', researchPhase: 0, planId: null, pending: null, nativeRejections: 0, prompt: promptText(request) }
+      state = { sessionId, data, kind: data.kind, task: data.kind === 'research' || data.kind === 'research-planning' || data.kind === 'review-citation-repair' ? null : taskSchema.parse(JSON.parse(data.task)), sources: new Map(), requestCount: 0, readPages: 0, inputIndex: 0, offset: 0, text: '', researchPhase: 0, planId: null, researchSelection: null, pending: null, nativeRejections: 0, prompt: promptText(request) }
       stages.set(sessionId, state)
     }
     state.requestCount += 1
@@ -497,16 +566,19 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
     const ref = inputs(state)[state.inputIndex]
     if (ref !== undefined) return emit('story_read_artifact', { novelId: state.data.novelId, artifactId: ref.artifactId, offset: state.offset, limit: maxReadChars })
     if (state.data.kind === 'research-planning') {
-      const output = { mode: 'input-only', reason: 'The supplied premise defines this fictional output.', questions: [{ id: 'fixture-fiction', kind: 'creative', question: state.data.purpose, reason: 'This fixture is wholly fictional; its supplied story rules are authorial choices.' }], externalRequirements: [] }
+      const output = planningDecision(state.data.purpose, options.researchPlanning ?? 'input-only')
       return emit('structured_output', options.intervene === undefined || state.nativeRejections > 0 ? output : options.intervene(state, output))
     }
     if (state.data.kind === 'research') {
       const data = state.data
-      if (state.researchPhase === 0) return emit('story_start_research', { novelId: data.novelId, briefArtifactId: data.briefArtifactId, requestId: data.requestId, questions: data.necessity?.questions ?? [{ id: 'fixture-fiction', kind: 'creative', question: data.purpose, reason: 'This fixture is wholly fictional; its supplied story rules are authorial choices.' }] })
+      const external = isExternalResearch(state)
+      if (state.researchPhase === 0) return emit('story_start_research', { novelId: data.novelId, briefArtifactId: data.briefArtifactId, requestId: data.requestId, questions: frozenQuestions(state) })
       if (state.planId === null) throw new Error('Research stage has no actual native plan')
-      if (state.researchPhase === 1) return emit('story_research_results', { novelId: data.novelId, planId: state.planId })
-      if (state.researchPhase === 2) return emit('story_complete_research', { novelId: data.novelId, planId: state.planId, requestId: data.requestId, findings: [{ questionId: 'fixture-fiction', callIds: [], selections: [], conclusion: `Preserve the fictional premise: ${source(state, data.briefArtifactId).text}`, adequate: true }] })
-      if (state.researchPhase === 3) return emit('story_get_research', { novelId: data.novelId, planId: state.planId })
+      // An external plan performs one real native web_search before reading its recorded source index.
+      if (external && state.researchPhase === 1) return emit('web_search', { queries: ['offline fixture harbor light'] })
+      if (state.researchPhase === (external ? 2 : 1)) return emit('story_research_results', { novelId: data.novelId, planId: state.planId })
+      if (state.researchPhase === (external ? 3 : 2)) return emit('story_complete_research', { novelId: data.novelId, planId: state.planId, requestId: data.requestId, findings: researchFindings(state) })
+      if (state.researchPhase === (external ? 4 : 3)) return emit('story_get_research', { novelId: data.novelId, planId: state.planId })
       const output = { planId: state.planId }
       return emit('structured_output', options.intervene === undefined || state.nativeRejections > 0 ? output : options.intervene(state, output))
     }
@@ -529,14 +601,19 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
   await fixture.ctx.plugin(LocalFileSystem, { cwd: fixture.root })
   if (options.registerWebTools !== false) {
     await fixture.ctx.plugin(WebRuntime, { searchProvider: 'writing-fixture-search', fetchProvider: 'writing-fixture-fetch' })
-    fixture.ctx.effect(() => fixture.ctx.web.registerSearchProvider({ id: 'writing-fixture-search', available: () => true, search: options.webSearch ?? (async () => ({ sources: [], truncated: false })) }))
+    const defaultSearch: WebSearchProvider['search'] = async () => options.researchPlanning === 'external-required'
+      ? { content: 'The fixture harbor light marks the channel entrance.', sources: [{ url: 'https://example.test/fixture-harbor', title: 'Fixture harbor', snippet: 'The fixture harbor light marks the channel entrance.' }], truncated: false }
+      : { sources: [], truncated: false }
+    fixture.ctx.effect(() => fixture.ctx.web.registerSearchProvider({ id: 'writing-fixture-search', available: () => true, search: options.webSearch ?? defaultSearch }))
     fixture.ctx.effect(() => fixture.ctx.web.registerFetchProvider({ id: 'writing-fixture-fetch', available: () => true, fetch: options.webFetch ?? (async request => ({ url: request.url, statusCode: 200, body: { kind: 'text', content: 'Offline fixture reference.' }, truncated: false })) }))
     await fixture.ctx.plugin(ToolWeb, { searchMaxQueries: 4, searchMaxResults: 8, searchTimeoutMs: 5000, fetchTimeoutMs: 5000, fetchMaxOutputChars: 10000, fetch: options.registerWebFetchTool !== false })
   }
   await fixture.ctx.plugin(Present, new Present.Config())
   await registerStageDeliveryProjection(fixture.ctx)
   const executionLimits: RunExecutionLimits = { stageProvider: 'stage-spawn', maxDelegationDepth: 2, maxStageRequests: 100, stageTimeoutMs: 10_000, maxParallelStages: 2, settingsCandidateCount: 1, maxRepairAttempts: 1, minChapterWords: 3000, maxChapterWords: 5000, researchEnabled: true, researchBudgetFloor: 1, ...options.executionLimits }
-  const service = await openWritingService(fixture.ctx.storageDomain, { maxArtifactBytes: 262_144, maxReadChars }, { maxResearchQuestions: 12, maxResearchCalls: 4, maxResearchSources: 8, maxEvidenceChars: 8192, maxResearchLogEvents: 2048 }, executionLimits)
+  // The external planning decision spends one native web call per research child, so it keeps a budget for a full run.
+  // The default decision is input-only and spends none, which keeps the call-floor cases meaningful.
+  const service = await openWritingService(fixture.ctx.storageDomain, { maxArtifactBytes: 262_144, maxReadChars }, { maxResearchQuestions: 12, maxResearchCalls: options.researchPlanning === 'external-required' ? 96 : 4, maxResearchSources: 8, maxEvidenceChars: 8192, maxResearchLogEvents: 2048 }, executionLimits)
   fixture.ctx.effect(() => () => service.close())
   const runs = await openRunStore(fixture.ctx.storageDomain, { maxAttempts: 256, maxOutputBytes: options.maxOutputBytes ?? 262_144 })
   fixture.ctx.effect(() => () => runs.close())

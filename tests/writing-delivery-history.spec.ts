@@ -38,7 +38,7 @@ it('replays a completed request into its new card and rebuilds missing retained 
 it('retains saved research after failed native capture and reuses its history without presenting it on retry', async () => {
   let breakResearch = true
   let observeRetry: (() => void) | undefined
-  const fixture = await useWritingFixture({ maxReadChars: 8192,
+  const fixture = await useWritingFixture({ maxReadChars: 8192, researchPlanning: 'external-required',
     intervene(stage, output) { return stage.kind === 'research' && breakResearch ? { planId: 0 } : output },
     onChildRequest() { const observe = observeRetry; observeRetry = undefined; observe?.() },
   })
@@ -113,7 +113,7 @@ it('completes research without requesting presentation permission for its intern
 
 it('keeps cancellation authoritative when the stopped research child already saved evidence', async () => {
   let cancel = () => {}
-  const fixture = await useWritingFixture({ maxReadChars: 8192, intervene(stage, output) { if (stage.kind === 'research') cancel(); return output } })
+  const fixture = await useWritingFixture({ maxReadChars: 8192, researchPlanning: 'external-required', intervene(stage, output) { if (stage.kind === 'research') cancel(); return output } })
   cancel = () => { fixture.parent.cancel({ kind: 'user' }) }
   const stopped = fulfilled(await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 })))
   expect(stopped.status).toBe('stopped')
