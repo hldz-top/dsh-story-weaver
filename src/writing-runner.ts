@@ -35,6 +35,7 @@ import { advisoryPlantHints, attachContinuityPlants, softenPlantField } from './
 import { settingsCollectionSchema } from './manuscript-records.ts'
 import { assembleBody, countStoryWords } from './body-text.ts'
 import { appendCharacterMetricWarnings, measureChapterMetrics, measureCharacterMetrics, protagonistFreeSceneCount, type CharacterMetrics, type PreviousChapterSnapshot } from './review-metrics.ts'
+import { appendPacingAdvisory, chapterPacingAdvisory } from './platform-diagnostics.ts'
 import { failureSignature, nextFailureRepair, skipFailureRound, type FailureStreak } from './failure-signoff.ts'
 import { extractRequiredEvents, missingRequiredEvents, requiredEventRepairInstruction, type MissingRequiredEvent } from './required-events.ts'
 import { povHeuristicReport, viewpointName, type PovHeuristicReport } from './pov-limited.ts'
@@ -1523,8 +1524,12 @@ export class WritingRunner {
         }
       } else pendingDefectNote = null
       const characterMetrics = target.kind === 'body' ? this.characterMetricsOf(inv, structured) : undefined
+      // Version 21: pacing notes ride on the repair instruction for this body only. They are advisory text and never
+      // join `clean`, a failure signature or a repair count, so a good-enough chapter still applies unchanged.
+      // Earlier versions keep their exact repair bytes.
+      const pacingAdvisory = target.kind === 'body' && promptVersionOf(inv.run) >= 21 ? this.pacingAdvisoryOf(structured) : []
       const hostChecks = [openingInstruction, hookInstruction, castStrict, sceneCap, scriptGate, dramaGate]
-      const note = (text: string) => appendCharacterMetricWarnings(withHostChecks(text, hostChecks), characterMetrics)
+      const note = (text: string) => appendPacingAdvisory(appendCharacterMetricWarnings(withHostChecks(text, hostChecks), characterMetrics), pacingAdvisory)
       if (aiToneSpans.length > 0) { validationError = note(withRequiredEvents(`${reviewed.status === 'blocked' ? 'Resolve the blocking issues in the exact supplied review. ' : ''}${aiToneRepairInstruction(aiToneSpans)}`, eventInstruction)); repairMode = 'review' }
       else if (incomplete) { validationError = note(withRequiredEvents(`Every required event for this chapter must be fulfilled by the actual reviewed prose: not fulfilled ${unfulfilled.map(item => `${item.id} (${item.status})`).join(', ')}.`, eventInstruction)); repairMode = 'review' }
       else if (reviewed.length?.blocking) { validationError = note(withRequiredEvents(lengthRepairError(reviewed.wordCount, reviewed.length.status, StageOutputSchemas.body.parse(structured), inv.run.executionLimits, promptVersionOf(inv.run)), eventInstruction)); repairMode = 'length' }
@@ -1532,7 +1537,7 @@ export class WritingRunner {
       else if (clean && styleRepair && poison !== null) {
         if (promptVersionOf(inv.run) >= 13) cleanPoisonBody = reviewed
         const poisonText = openingInstruction === null ? aiTonePoisonRepairInstruction(poison.spans) : `${openingInstruction} ${aiTonePoisonRepairInstruction(poison.spans)}`
-        validationError = appendCharacterMetricWarnings(poisonText, characterMetrics)
+        validationError = appendPacingAdvisory(appendCharacterMetricWarnings(poisonText, characterMetrics), pacingAdvisory)
         repairMode = 'review'
       }
       else { validationError = note(withRequiredEvents('Resolve the blocking issues in the exact supplied review.', eventInstruction)); repairMode = 'review' }
@@ -1658,8 +1663,9 @@ export class WritingRunner {
   /**
    * Advisory body measurements for a version-11 review. Older runs and every other review omit the fields.
    * `metricsBlocking` is the recorded flag. Metric rows, including a missed eventHits keyword, do not change admission.
+   * Version 21 also passes two zero-token pacing notes. They stay advisory: no caller reads them for admission.
    */
-  private reviewMetrics(inv: Invocation, reviewedKind: StagePromptKind, storedText: string, sources: readonly { readonly id: string; readonly kind: string; readonly text: string }[]): { readonly metrics: ReturnType<typeof measureChapterMetrics> & { readonly character?: CharacterMetrics }; readonly metricsBlocking: boolean } | Record<string, never> {
+  private reviewMetrics(inv: Invocation, reviewedKind: StagePromptKind, storedText: string, sources: readonly { readonly id: string; readonly kind: string; readonly text: string }[]): { readonly metrics: ReturnType<typeof measureChapterMetrics> & { readonly character?: CharacterMetrics }; readonly metricsBlocking: boolean; readonly pacingAdvisory?: readonly string[] } | Record<string, never> {
     if (promptVersionOf(inv.run) < 11 || reviewedKind !== 'body') return {}
     let output: BodyOutput
     try { output = StageOutputSchemas.body.parse(JSON.parse(storedText)) }
@@ -1673,7 +1679,20 @@ export class WritingRunner {
       settingsTexts: sources.filter(source => source.kind === 'settings' || source.kind === 'settings-dimension').map(source => proseView(source.kind, source.text)),
     })
     const character = promptVersionOf(inv.run) >= 15 && this.options.characterReview !== false ? this.characterMetricsOf(inv, output) : undefined
-    return { metrics: character === undefined ? measured : { ...measured, character }, metricsBlocking: metricsBlockingOf(inv.run) }
+    const pacingAdvisory = promptVersionOf(inv.run) >= 21 ? chapterPacingAdvisory({ chapterNumber: output.chapterNumber, text: assembleBody(output) }) : []
+    return {
+      metrics: character === undefined ? measured : { ...measured, character },
+      metricsBlocking: metricsBlockingOf(inv.run),
+      // Version 21 review context only. The notes are report-only and never gate a chapter.
+      ...(pacingAdvisory.length === 0 ? {} : { pacingAdvisory }),
+    }
+  }
+
+  /** Zero-token pacing notes for the admitted body currently under review or repair. Never a gate. */
+  private pacingAdvisoryOf(value: unknown): readonly string[] {
+    const body = StageOutputSchemas.body.safeParse(value)
+    if (!body.success) return []
+    return chapterPacingAdvisory({ chapterNumber: body.data.chapterNumber, text: assembleBody(body.data) })
   }
 
   /** Character metrics for an admitted body. A missing card omits them and does not fail the chapter. */

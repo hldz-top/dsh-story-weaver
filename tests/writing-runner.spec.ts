@@ -21,6 +21,18 @@ function rangeLines(min: number, max: number) {
 }
 const reviewRepairLine = 'Repair the defects documented in the supplied prior candidate and review. Preserve unaffected facts and passages and return the entire candidate.'
 const lengthRepairLine = 'Condense or expand across all scenes to reach the aim; preserve required events, established facts and scene identities rather than passage wording.'
+/** Version 21 appends zero-token pacing notes to a body repair message. They are advisory only and never reword the host's own text. */
+const pacingAdvisorySuffix = ' 节奏提示（仅供参考，不参与评审与采用判定）：'
+
+/** The host-authored repair message with the version-21 advisory suffix removed, so the host's own wording is still compared exactly. */
+function hostRepairMessage(message: unknown): string {
+  if (typeof message !== 'string') throw new Error(`Expected a repair message, received ${String(message)}`)
+  const index = message.indexOf(pacingAdvisorySuffix)
+  if (index < 0) return message
+  // The suffix is only appended together with its notes, so it never appears dangling at the tail.
+  expect(message.slice(index + pacingAdvisorySuffix.length).trim().length).toBeGreaterThan(0)
+  return message.slice(0, index)
+}
 
 async function loggedPrompt(fixture: Awaited<ReturnType<typeof useWritingFixture>>, sessionId: SessionId): Promise<string> {
   const stage = fixture.stages.get(sessionId)
@@ -687,7 +699,7 @@ it.each([
   const repairInstruction = direction === 'over'
     ? `Tighten redundant explanation and repeated passages, keeping the chapter’s core dramatic push and pull, every sceneId and every required event. Return the complete chapter at about ${aim} words.`
     : `Deepen only the weakest or most dramatically charged one or two scenes with concrete action, pauses, interior push and pull and natural dialogue; do not stretch every scene proportionally. Keep every sceneId and every required event, and return the complete chapter at about ${aim} words.`
-  expect(repair.task?.validationError).toBe(`The host counted ${total} Story-counted words (accepted ${min}–${max}): ${gap}. Scene counts: chapter-1-scene-1 ${sceneCounts[0]}, chapter-1-scene-2 ${sceneCounts[1]}, chapter-1-scene-3 ${sceneCounts[2]}. ${repairInstruction}`)
+  expect(hostRepairMessage(repair.task?.validationError)).toBe(`The host counted ${total} Story-counted words (accepted ${min}–${max}): ${gap}. Scene counts: chapter-1-scene-1 ${sceneCounts[0]}, chapter-1-scene-2 ${sceneCounts[1]}, chapter-1-scene-3 ${sceneCounts[2]}. ${repairInstruction}`)
   expect(repair.task?.validationError).not.toContain('by condensing every scene proportionally')
   expect(repair.task?.validationError).not.toContain('by expanding every scene proportionally')
   const repairRequirements = loggedRequirements(await loggedPrompt(fixture, repairId))
@@ -717,7 +729,7 @@ it.each([
   expect(requirements).toContain(line)
   expect(requirements).not.toContain(lengthRepairLine)
   if (kind === 'book-outline' || kind === 'body') expect(requirements).not.toContain(reviewRepairLine)
-  expect(repair.task?.validationError).toBe('Resolve the blocking issues in the exact supplied review.')
+  expect(hostRepairMessage(repair.task?.validationError)).toBe('Resolve the blocking issues in the exact supplied review.')
 })
 
 it('keeps the unmet-obligation message and the review repair line for a continuity repair', async () => {
