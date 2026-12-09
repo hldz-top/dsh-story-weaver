@@ -256,16 +256,10 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
           <span style={columnHead}>{t('settings.model.label')}</span>
           <span style={columnHead}>{t('settings.effort.label')}</span>
         </div>
-        {SETTINGS_STAGE_ROLES.flatMap(role => {
-          const row = <RoleRow key={role} role={role} draft={draft} catalog={catalog} locked={locked} dimmed={role === 'polish' && !draft.polishEnabled}
+        {SETTINGS_STAGE_ROLES.map(role => (
+          <RoleRow key={role} role={role} draft={draft} catalog={catalog} locked={locked} dimmed={role === 'polish' && !draft.polishEnabled}
             onModel={key => changeModel(role, key)} onEffort={effort => update({ efforts: { ...draft.efforts, [role]: effort } })} t={t} />
-          // A polish role that follows the session gets one subtle, inline recommendation: a dedicated model is what makes
-          // this stage worth running. It is informational only and never blocks a save.
-          const tip = role === 'polish' && draft.polishEnabled && draft.models.polish === 'inherit'
-            ? [<p key={`${role}-tip`} data-polish-tip="true" style={polishTipStyle}>{t('settings.polish.tip')}</p>]
-            : []
-          return [row, ...tip]
-        })}
+        ))}
       </div>
     </section>
 
@@ -481,10 +475,6 @@ function effortLabel(option: string, availability: EffortAvailability, t: StoryS
 }
 
 const columnHead: CSSProperties = { fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }
-/** Inline recommendation under the polish row: informational, secondary tone, never a warning. */
-const polishTipStyle: CSSProperties = {
-  gridColumn: '1 / -1', margin: '-2px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px',
-}
 /** Compact `off` marker beside a disabled optional stage's title. */
 const offBadgeStyle: CSSProperties = {
   flex: '0 0 auto', padding: '0 6px', borderRadius: 999, fontSize: 11, lineHeight: '16px',
