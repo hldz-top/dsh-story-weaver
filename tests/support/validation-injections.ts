@@ -80,8 +80,8 @@ export const injections: readonly Injection[] = [
     mutate: output => ({ ...output, questions: output.questions.map((question: Output) => ({ ...question, reason: '   ' })) }), replacement: planningNext,
     message: /Research planning decision does not match its output schema: questions\.0\.reason: / },
   { id: 'planning-scope', stage: 'research planning', violation: 'cross-reference (mode vs external questions)', chapter: 0, match: stage => isPlanning(stage, 'continuity'),
-    mutate: output => ({ ...output, mode: 'external-required' }), replacement: planningNext,
-    message: /Research scope must identify one required output decision and missing fact for every external question: mode is external-required but there are 0 external questions/ },
+    mutate: output => ({ ...output, mode: output.mode === 'external-required' ? 'input-only' : 'external-required' }), replacement: planningNext,
+    message: /Research scope must identify one required output decision and missing fact for every external question: mode is (input-only|external-required) but there (is|are) \d+ external question/ },
   { id: 'planning-duplicate-id', stage: 'research planning', violation: 'duplicate question id', chapter: 0, match: stage => isPlanning(stage, 'book-outline'),
     mutate: output => ({ ...output, questions: [creative('dup'), creative('dup')] }), replacement: planningNext,
     message: /Research question ids must be unique: "dup" appears more than once/ },
@@ -188,6 +188,8 @@ export async function pipeline(maxRepairAttempts: number, selected: readonly Inj
     maxReadChars: 2048,
     correctNativeRejections: true,
     executionLimits: { maxRepairAttempts },
+    // External planning keeps the research-execution child the research injections are aimed at.
+    researchPlanning: 'external-required',
     injectFinish(stage) {
       const injection = pick(stage)
       if (injection?.finish === undefined) return undefined

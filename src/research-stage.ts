@@ -5,11 +5,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { artifactIdSchema, novelIdSchema, requestIdSchema, WritingError, type ArtifactId, type ArtifactRef, type NovelId, type RequestId, type ResearchView } from './contracts.ts'
+import { artifactIdSchema, novelIdSchema, requestIdSchema, WritingError, type ArtifactId, type ArtifactRef, type NovelId, type RequestId, type ResearchLimits, type ResearchQuestion, type ResearchView } from './contracts.ts'
 import { writingActor } from './tools.ts'
 import { parseModelOutput, StageValidationRejection } from './stage-rejection.ts'
-import { researchSelectedConclusions } from './research-selection.ts'
-import { admitParsed, researchConclusions, researchEvidenceContentSchema, researchQuestionIdMessage, researchQuestionSchema } from './research.ts'
+import { researchSelectedConclusions, type ResearchSelectedFinding } from './research-selection.ts'
+import { admitParsed, researchConclusions, researchEvidenceContentSchema, researchQuestionIdMessage, researchQuestionSchema, researchQuestions } from './research.ts'
 import type { WritingService } from './service.ts'
 import type { StageResult } from './stage-executor.ts'
 import type { ResearchNecessity } from './research-planning.ts'
@@ -181,4 +181,59 @@ export function researchToolAuthorization(ctx: Context, service: WritingService,
       if (active === undefined || !isDeepStrictEqual(active.questions, request.necessity.questions)) throw new WritingError('research-incomplete', 'Web research requires the exact active frozen plan')
     }
   }
+}
+
+/** The frozen question scope an input-only decision already fixed. */
+export interface InputOnlyResearchPlan {
+  readonly questions: readonly ResearchQuestion[]
+}
+
+/** Plan questions and not-needed evidence recorded directly for a decision that needs no retrieval. */
+export interface InputOnlyResearchSynthesis {
+  readonly questions: readonly ResearchQuestion[]
+  readonly findings: readonly ResearchSelectedFinding[]
+  readonly outcome: 'not-needed'
+}
+
+/**
+ * Synthesize the plan and evidence of an input-only decision without a child.
+ *
+ * The planner already decided that every required question is answered by the supplied inputs or by a deliberate
+ * fictional choice, so a research execution child would start a plan, make no web call and finish `not-needed`. The
+ * host records that same outcome deterministically instead. Each finding is adequate and cites no external call: the
+ * frozen reason states why the question needs no retrieval, and every conclusion is clipped so the findings fit the
+ * existing evidence-text limit. Findings that would not classify as `not-needed` are refused rather than published as a
+ * host success claim.
+ * @param plan - The frozen question scope this research would have recorded.
+ * @param necessity - The admitted planning decision; it must be input-only with no external question.
+ * @param limits - Existing per-plan question and evidence-text bounds.
+ * @returns A validated plan scope and one adequate not-needed finding per question, in plan order.
+ */
+export function synthesizeInputOnlyResearch(plan: InputOnlyResearchPlan, necessity: ResearchNecessity, limits: ResearchLimits): InputOnlyResearchSynthesis {
+  if (!isDeepStrictEqual(plan.questions, necessity.questions)) throw new WritingError('invalid-input', 'Input-only research must record the exact frozen planning questions')
+  if (necessity.mode !== 'input-only' || necessity.questions.some(question => question.kind === 'external')) {
+    throw new WritingError('invalid-input', 'Input-only research requires a planning decision with no external question')
+  }
+  const questions = researchQuestions(necessity.questions, limits)
+  const metadataChars = questions.reduce((sum, question) => sum + [...question.id].length, 0)
+  const conclusionBudget = limits.maxEvidenceChars - metadataChars
+  if (conclusionBudget < questions.length) {
+    throw new WritingError('research-budget', `Input-only research has no room for ${questions.length} conclusions inside the configured ${limits.maxEvidenceChars}-character evidence limit`)
+  }
+  const perConclusion = Math.floor(conclusionBudget / questions.length)
+  const findings = questions.map(question => ({
+    questionId: question.id, callIds: [] as const, selections: [] as const, conclusion: hostConclusion(question, perConclusion), adequate: true as const,
+  }))
+  const classified = researchSelectedConclusions(questions, findings, [], limits)
+  if (classified.outcome !== 'not-needed' || classified.findings.some(finding => !finding.adequate)) {
+    throw new WritingError('invalid-input', 'Input-only research must classify as an adequate not-needed plan')
+  }
+  return { questions, findings, outcome: 'not-needed' }
+}
+
+/** @param question - Frozen question. @param limit - Unicode code-point room for this conclusion. @returns The frozen reason clipped into a nonblank conclusion. */
+function hostConclusion(question: ResearchQuestion, limit: number): string {
+  const text = [...question.reason.trim()].slice(0, limit).join('').trim()
+  if (text.length === 0) throw new WritingError('research-budget', `Input-only research has no room for the conclusion of question ${JSON.stringify(question.id)}`)
+  return text
 }

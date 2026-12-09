@@ -43,7 +43,7 @@ it('rejects incompatible chapter bounds without changing the stopped run or occu
 it('rejects incompatible research admission limits before changing saved progress or retry authorization', async () => {
   const entered = Promise.withResolvers<void>()
   let observing = true
-  const fixture = await useWritingFixture({ maxReadChars: 8192, onChildRequest(stage) {
+  const fixture = await useWritingFixture({ maxReadChars: 8192, researchPlanning: 'external-required', onChildRequest(stage) {
     if (observing && stage.kind === 'book-outline') entered.resolve()
   } })
   const outcome = await fixture.run(async exec => {
