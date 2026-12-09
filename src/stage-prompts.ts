@@ -69,6 +69,9 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * sentences per chapter, while structural vocabulary and tracking identities stay in the structured JSON fields. Its
  * review gains one advisory note for a document that skips the plain story or hides it behind structural jargon; that
  * note never blocks. Versions 1–21 keep their prompt bytes and published schemas.
+ * The optional body-polish stage (`polish`) is a brand-new stage kind, not a revision of an existing one, so it needs no
+ * version bump: versions 1–22 rebuild byte-identical prompts for every stage kind that already existed, and only a run
+ * with polish enabled records `polish` attempts.
  */
 export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22
 /** Every prompt version this build can rebuild, in ascending order. */
@@ -77,7 +80,7 @@ export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8
 export const CURRENT_PROMPT_VERSION: PromptVersion = 22
 
 /** Business purpose of one independently executed stage. */
-export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'continuity' | 'continuity-snapshot'
+export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'polish' | 'continuity' | 'continuity-snapshot'
 /** Bounded reader metadata for one exact immutable input version. */
 export interface StagePromptInput { readonly artifactId: ArtifactId; readonly kind: string; readonly chars: number; readonly view?: 'prose' | 'feed'; /** Legacy fixtures and frozen replays only. */ readonly sha256?: string }
 /** Host-selected stage and quoted task data; the native child publishes its output schema. */
@@ -180,6 +183,17 @@ const stageInstructions: Record<StagePromptKind, readonly string[]> = {
   body: [
     'Write the complete assigned chapter as ordered scene prose, preserving scene identities and required events from its chapter outline. Make the protagonist’s goal, conflict, decisive action, cost and resulting change legible through concrete action. Honor established character knowledge, ability costs, perspective, timeline and prior applied facts. End on the chapter’s actual outcome rather than a narrator’s thesis or promise about a future chapter.',
     'The host counts the assembled chapter after generation and every repair, excluding titles and reports. Meet the configured chapter-total range in TASK_DATA.requirements; there is no per-scene ceiling. Do not invent a successful word count or pad the story with repeated explanations. Preserve unaffected passages when the task requests a targeted repair, then return the complete required candidate for another review.',
+  ],
+  /**
+   * The optional sixth stage: rewrite the approved draft's voice, never its story. It runs after system review (and
+   * hard repair) and before continuity extraction, so the polished prose is what continuity, application and the
+   * reading archive all read. The rules below are craft guidance plus the hard preservation contract the host
+   * independently verifies in src/body-polish.ts.
+   */
+  polish: [
+    'This is the body-polish stage. The task draft passed system review and is approved; rewrite it to elevate the literary and comedic voice while strictly preserving every plot event, character action, foreshadowing plant and established fact. Change wording, rhythm and timing only — never story.',
+    'Craft guidance: sharpen character dialogue so every speaker has a distinct mouth and subtext, with hesitation, evasion and half-swallowed lines instead of ping-pong question and answer; ground internal monologue in concrete numbers, objects and actions instead of abstract explanation; remove stiff outline-summary phrasing, textbook explanation, narrator translation of a joke and AI-tone clichés; tighten pacing, comedic timing and the closing hook punch so the last line lands harder than in the draft.',
+    'Hard preservation rules: (1) keep the exact chapterNumber, the exact sceneId list in the given order, and any title the draft already carries — never invent a new one; (2) never change plot outcomes, drop or add characters, invent new settings or abilities, contradict established numbers, timeline or injuries, or omit any required event or foreshadowing plant from the draft; (3) keep the total word count within ±15% of the approved draft AND strictly inside the accepted range stated in TASK_DATA.requirements. Return the complete chapter, every scene included.',
   ],
   continuity: [
     'Use only the previous applied final continuity as the state base. For the first chapter, use the host-supplied initial state. Derive the complete next state and each delta from the actual reviewed body, retaining exact quoted prose evidence. Planned chapter events are not facts and must not be merged first or counted twice.',
@@ -561,6 +575,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
     }
     case 'continuity':
       return (request.promptVersion ?? 1) >= 15 && request.plantLedger !== false ? [CONTINUITY_MOTIVE, CONTINUITY_PLANTS] : [CONTINUITY_MOTIVE]
+    // Polish carries its whole craft brief in stageInstructions.polish; no version-6 sentence applies to it.
+    case 'polish':
     case 'continuity-snapshot':
       return []
     case 'review': {

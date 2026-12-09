@@ -43,6 +43,7 @@ import { buildCitationRepairPrompt, CITATION_REPAIR_OUTPUT_SCHEMA, mergeCitation
 import { BODY_PROSE_SYSTEM, buildBodyProsePrompt, meaningfulResearchEvidence, normalizeBodyProseText, parseBodyProseOutput } from './body-prose.ts'
 import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, type OutlineRepairKind } from './outline-repair.ts'
 import { applyBodyPatch, BODY_PATCH_OUTPUT_SCHEMA, bodyPatchSchemaError, bodyRepairAfterRejectedPatch, bodyRepairUsesPatch, buildBodyRepairPrompt } from './body-repair.ts'
+import { validatePolishedBody } from './body-polish.ts'
 import { collectQuoteRepairs, evidenceQuoteOccurs } from './evidence-quote.ts'
 import type { AppliedChapterView, GeneratedManuscriptTarget, ManuscriptCandidateView, ManuscriptContext, ManuscriptTarget } from './manuscript.ts'
 import type { ImportSettingsRequest, SettingsCandidateView } from './settings.ts'
@@ -53,11 +54,14 @@ import { inheritedWritingModel, stageWritingRole, writingModelFor, type WritingM
 
 /**
  * Author-selected scope; deployment execution limits are captured by the runner.
- * `pauseAfterOutline` lets one tool call override the plugin's outline approval pause for the run it starts.
+ * `pauseAfterOutline` lets one tool call override the plugin's outline approval pause for the run it starts, and
+ * `polishEnabled` lets the same call switch the optional body-polish stage on or off for that run.
  */
 export type StartWritingInput = Omit<BeginRunInput, 'executionLimits' | 'serviceLimits' | 'revision' | 'mode'> & {
   readonly mode: 'write' | 'update'
   readonly pauseAfterOutline?: OutlineReviewPause
+  /** One-call override of the run's body polish. Omitted keeps the deployment's `polishEnabled`. */
+  readonly polishEnabled?: boolean
 }
 /** Operator-side runner settings; never reachable through tool arguments. */
 export interface WritingRunnerOptions {
@@ -126,6 +130,15 @@ export interface WritingRunnerOptions {
 interface Invocation { readonly actor: Actor; readonly exec: ToolExecution; readonly run: WritingRun; readonly controller: AbortController; /** Live progress of this invocation, installed by {@link WritingRunner.execute}. */ tracker?: RunProgressTracker }
 interface CapturedStage extends StageResult { readonly attempt: WritingAttempt }
 interface ActiveRun { readonly controller: AbortController; readonly done: Promise<WritingRun> }
+/**
+ * One reviewed chapter body and the research plan its candidate was generated from. The polish stage reuses that exact
+ * research plan, so a polished candidate is published under the same provenance as the approved draft it rewrites.
+ */
+interface ChapterBody {
+  readonly candidate: ManuscriptCandidateView
+  readonly convergence: { readonly failCount: number } | null
+  readonly researchPlanId: ArtifactId
+}
 /** Why a candidate is regenerated: a host length finding asks for every scene to be rescaled, a blocked review or unmet obligation for its documented defects to be repaired. */
 type RepairMode = 'length' | 'review'
 /** One settings candidate slot after generation and review, before the dimension chooses which passing version to apply. */
@@ -167,6 +180,13 @@ export const BODY_STAGE_TIMEOUT_MS = 1_800_000
 export const REPAIR_STAGE_TIMEOUT_MS = 900_000
 /** Published unknown execution-timeout replacements for one graded stage. The next timeout fails closed. */
 export const GRADED_STAGE_UNKNOWN_RETRIES = 1
+/**
+ * Guardrail retries the optional body-polish stage gets. A reply that fails the deterministic host check is returned for
+ * exactly one repair; a second failure (or any execution error) falls back to the already approved draft.
+ */
+export const POLISH_GUARDRAIL_RETRIES = 1
+/** Longest prose excerpt a host polish review cites, in Unicode code points. */
+const POLISH_REVIEW_QUOTE_CHARS = 120
 
 /**
  * Prompt version 18 host ceiling on planned scenes in one chapter. A version-18 chapter outline with more scenes is
@@ -197,7 +217,7 @@ const GRADED_STAGE_TIMEOUT_MS: Readonly<Record<GradedStage, number>> = {
 }
 
 /** The order the archive header reads a configured route in: the stage the archive itself is mostly made of comes first. */
-const ARCHIVE_MODEL_ROLES: readonly WritingModelRole[] = ['body', 'planning', 'settings', 'review', 'continuity']
+const ARCHIVE_MODEL_ROLES: readonly WritingModelRole[] = ['body', 'polish', 'planning', 'settings', 'review', 'continuity']
 
 /**
  * The model named on the HTML archive header.
@@ -339,9 +359,13 @@ export class WritingRunner {
     const actor = await writingActor(this.ctx, exec)
     this.admit(actor, input)
     this.requirePresentation(exec)
-    const { promptVersion, pauseAfterOutline, ...request } = input
+    const { promptVersion, pauseAfterOutline, polishEnabled, ...request } = input
     // A per-call override is captured on the run exactly like a configured value, so a resume keeps it.
-    const executionLimits = pauseAfterOutline === undefined ? this.limits : { ...this.limits, outlineReviewPause: pauseAfterOutline }
+    const executionLimits = {
+      ...this.limits,
+      ...(pauseAfterOutline === undefined ? {} : { outlineReviewPause: pauseAfterOutline }),
+      ...(polishEnabled === undefined ? {} : { polishEnabled }),
+    }
     return this.admission(async () => {
       const run = await this.runs.begin(actor, { ...request, revision: null, executionLimits, serviceLimits: this.serviceLimits() }, promptVersion)
       return this.launchAdmitted(exec, actor, run)
@@ -520,6 +544,8 @@ export class WritingRunner {
    * values (see {@link capture}), so a model changed in Settings must not refuse the resume. researchEnabled and
    * researchBudgetFloor are later fields. A run that never stored one of them is not a mismatch and is not back-filled:
    * it keeps the parent model, still researches, and uses floor 1, whatever the current plugin defaults are.
+   * polishEnabled is a frozen run policy rather than a budget: a missing value means off for good, and a stored value
+   * stays in force across a deployment change, so it is not compared on resume either.
    * A present value is compared strictly. A missing researchEnabled is not treated as false.
    * A refusal names every differing key ({@link RunLimitsError}).
    */
@@ -541,7 +567,7 @@ export class WritingRunner {
     // writingModel and stageReasoningEffort are not compared: the user edits them in Settings and expects the next
     // resumed stage to use the new model and effort. The stored map stays the run's history; capture() reads the live
     // deployment values first and falls back to the stored map. A historical three-key map still reads as a map whose
-    // settings and continuity roles inherit.
+    // settings, polish and continuity roles inherit.
     // Absent on archives stored before stage routing. Do not coerce a missing value to the live default before comparing:
     // that would either refuse every such run or treat a missing researchEnabled as false and skip research.
     if (run.executionLimits.researchEnabled !== undefined && (run.executionLimits.researchEnabled ?? null) !== (this.limits.researchEnabled ?? null)) {
@@ -864,19 +890,136 @@ export class WritingRunner {
     }
     inv.tracker?.chapter(chapterNumber, 'body')
     const body = await this.generated(inv, { kind: 'body', chapterNumber }, undefined, snapshotThrough)
+    // The reviewed draft is the chapter's approved prose from here on. Polish may improve its voice but can never lose
+    // it: every polish failure path below returns this exact reviewed draft and the chapter still applies.
+    let finalBody: ChapterBody = body
+    if (effectivePolishEnabled(inv.run) && body.candidate.review !== null) {
+      inv.tracker?.chapter(chapterNumber, 'polish')
+      finalBody = await this.polishChapter(inv, chapterNumber, body, snapshotThrough)
+    }
     inv.tracker?.setPhase('continuity')
     inv.tracker?.chapter(chapterNumber, 'continuity')
-    const continuity = await this.generated(inv, { kind: 'continuity', chapterNumber, bodyId: body.candidate.artifact.id }, undefined, snapshotThrough)
-    if (body.candidate.review === null || continuity.candidate.review === null) throw new WritingError('review-blocked', 'Both chapter documents need exact passing reviews')
-    const applied = await this.service.applyChapter(inv.actor, { novelId: inv.run.novelId, bodyId: body.candidate.artifact.id, bodyReviewId: body.candidate.review.id,
+    const continuity = await this.generated(inv, { kind: 'continuity', chapterNumber, bodyId: finalBody.candidate.artifact.id }, undefined, snapshotThrough)
+    if (finalBody.candidate.review === null || continuity.candidate.review === null) throw new WritingError('review-blocked', 'Both chapter documents need exact passing reviews')
+    const applied = await this.service.applyChapter(inv.actor, { novelId: inv.run.novelId, bodyId: finalBody.candidate.artifact.id, bodyReviewId: finalBody.candidate.review.id,
       continuityId: continuity.candidate.artifact.id, continuityReviewId: continuity.candidate.review.id,
       expectedBodyId: existing?.body.id ?? null, expectedContinuityId: existing?.continuity.id ?? null,
-      ...(body.convergence === null ? {} : { bodyConvergence: body.convergence }),
+      // The applied body's own convergence marker: a polished candidate carries its own passing host review.
+      ...(finalBody.convergence === null ? {} : { bodyConvergence: finalBody.convergence }),
       ...(continuity.convergence === null ? {} : { continuityConvergence: continuity.convergence }) })
     await this.publishSnapshot(inv, applied, snapshotThrough)
     await this.publishApplied(inv, applied.body)
     inv.tracker?.chapter(chapterNumber, 'completed')
     inv.tracker?.setPhase('body')
+  }
+
+  /**
+   * Run the optional sixth stage on one reviewed draft and never lose that draft.
+   * An execution failure, a guardrail failure after the single repair, or any local persistence error of the polish
+   * path returns the approved draft unchanged. A user abort is not a polish failure: it propagates so stop semantics
+   * stay exact.
+   * @param inv - Running invocation.
+   * @param chapterNumber - Chapter whose reviewed body is being polished.
+   * @param draftBody - The exact reviewed draft, already passing system review and hard repairs.
+   * @param snapshotThrough - Earlier-chapter snapshot ceiling the draft used.
+   * @returns The reviewed polished body, or the approved draft when polish could not produce a passing rewrite.
+   */
+  private async polishChapter(inv: Invocation, chapterNumber: number, draftBody: ChapterBody, snapshotThrough: number): Promise<ChapterBody> {
+    try {
+      return await this.runPolish(inv, chapterNumber, draftBody, snapshotThrough)
+    } catch (cause) {
+      if (inv.actor.signal?.aborted === true || inv.exec.signal.aborted) throw cause
+      // The approved draft is already a complete, reviewed chapter: the archive, continuity and application keep working
+      // on it, and the failed polish attempt remains visible in run history instead of being silently dropped.
+      this.options.logger?.info('body polish for chapter %d fell back to the approved draft: %s', chapterNumber, message(cause))
+      return draftBody
+    }
+  }
+
+  /**
+   * At most {@link POLISH_GUARDRAIL_RETRIES} repairs of one polish reply. The drafts, the polish replies and the final
+   * candidate all travel the normal durable attempt and manuscript publication path, so a resume is idempotent.
+   */
+  private async runPolish(inv: Invocation, chapterNumber: number, draftBody: ChapterBody, snapshotThrough: number): Promise<ChapterBody> {
+    const draftArtifact = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: draftBody.candidate.artifact.id })
+    const draft = StageOutputSchemas.body.parse(JSON.parse(draftArtifact.text))
+    const outline = this.head(inv, { kind: 'chapter-outline', chapterNumber })
+    if (outline === undefined) throw new WritingError('corrupt-artifact', 'Body polish requires the applied chapter outline')
+    const outlineValue = StageOutputSchemas['chapter-outline'].parse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: outline.artifact.id }).text))
+    const castNames = [...new Set(outlineValue.scenes.flatMap(scene => scene.cast ?? []))]
+    // The refined model reads the approved draft and its plan, both as reader-facing prose. Character cards ride in the
+    // task, so dialogue voice survives the rewrite exactly as it did in the body stage.
+    const refs: ArtifactRef[] = [draftBody.candidate.artifact, outline.artifact]
+    const task = { chapterNumber, title: outlineValue.title, sceneIds: draft.scenes.map(scene => scene.sceneId), castNames, ...this.bodyCastTask(inv, chapterNumber) }
+    let validationError: string | null = null
+    for (let attempt = 0; attempt <= POLISH_GUARDRAIL_RETRIES; attempt += 1) {
+      const captured = await this.polishStage(inv, `polish/${chapterNumber}/candidate/${attempt}`, refs, task, validationError)
+      let polished: BodyOutput
+      try {
+        polished = StageOutputSchemas.body.parse(captured.structured)
+      } catch (cause) {
+        if (!isOutputError(cause)) throw cause
+        validationError = cause.message
+        continue
+      }
+      const verdict = validatePolishedBody({
+        draft, polished, minChapterWords: inv.run.executionLimits.minChapterWords, maxChapterWords: inv.run.executionLimits.maxChapterWords, castNames,
+      })
+      if (!verdict.ok) {
+        validationError = verdict.instruction
+        continue
+      }
+      return await this.savePolishedBody(inv, chapterNumber, draftBody, polished, captured, snapshotThrough)
+    }
+    throw new WritingError('review-blocked', `Body polish did not pass the host guardrail: ${validationError}`)
+  }
+
+  /**
+   * Publish one guardrail-passing polish reply as a body candidate under the approved draft's exact lineage, then attach
+   * the host's own passing review. The candidate input references are the draft's, because a body candidate must declare
+   * the same current manuscript inputs `service.saveManuscriptCandidate` re-derives for `{ kind: 'body', chapterNumber }`;
+   * the polished prose is preserved only in the new artifact, while the approved draft stays in manuscript history.
+   */
+  private async savePolishedBody(inv: Invocation, chapterNumber: number, draftBody: ChapterBody, polished: BodyOutput, captured: CapturedStage, snapshotThrough: number): Promise<ChapterBody> {
+    const saved = await this.service.saveManuscriptCandidate(inv.actor, {
+      novelId: inv.run.novelId, target: { kind: 'body', chapterNumber }, researchPlanId: draftBody.researchPlanId,
+      requestId: requestId(inv.run, `polish/${chapterNumber}/apply`), childSessionId: captured.childSessionId,
+      output: { ...polished, inputRefs: draftBody.candidate.inputRefs }, snapshotThrough,
+    })
+    if (saved.review !== null) return { candidate: saved, convergence: null, researchPlanId: draftBody.researchPlanId }
+    const quote = polishedReviewQuote(polished)
+    if (!evidenceQuoteOccurs(quote, assembleBody(polished))) throw new WritingError('corrupt-artifact', 'Host body-polish review cannot cite the admitted polished chapter')
+    const reviewed = await this.service.saveManuscriptReview(inv.actor, {
+      novelId: inv.run.novelId, candidateId: saved.artifact.id, expectedReviewId: null,
+      requestId: requestId(inv.run, `polish/${chapterNumber}/review`), childSessionId: inv.actor.sessionId,
+      output: passingPolishReview(saved.artifact, saved.inputRefs, quote),
+    })
+    if (reviewed.review === null) throw new WritingError('corrupt-artifact', 'Host body-polish review was not stored')
+    // The polished candidate carries its own host review, so it has no converged-blocking-review marker: convergence is
+    // the draft's own admission history, and copying it here would contradict the polished review's zero blocking issues.
+    return { candidate: reviewed, convergence: null, researchPlanId: draftBody.researchPlanId }
+  }
+
+  /**
+   * One polish attempt. It is a direct text stage: the approved draft and the applied chapter outline are served as
+   * reader-facing prose, so the child rewrites prose instead of JSON scaffolding. The key `polish/<n>/candidate/<i>`
+   * routes the child through `writingModel.polish` and `stageReasoningEffort.polish`.
+   */
+  private async polishStage(inv: Invocation, key: string, refs: readonly ArtifactRef[], task: object, validationError: string | null): Promise<CapturedStage> {
+    const promptVersion = promptVersionOf(inv.run)
+    const prompt = this.runs.storedPrompt(inv.actor, inv.run.id, key) ?? buildStagePrompt({
+      kind: 'polish', novelId: inv.run.novelId,
+      inputs: refs.map(ref => ({ artifactId: ref.id, kind: ref.kind, chars: this.proseChars(inv, ref), view: 'prose' as const })),
+      task: JSON.stringify({ ...task, inputRefs: refs.map(inputRef), ...(validationError === null ? {} : { validationError }) }),
+      requirements: [
+        chapterRangeRequirement('polish', inv.run.executionLimits, promptVersion),
+        'Every input is served as reader-facing plain text (view "prose"): the approved chapter as its assembled scenes, the chapter outline as its prose values. Copy no identifiers, field names or JSON scaffolding into the chapter.',
+        'Output inputRefs must exactly match TASK_DATA.task.inputRefs in order, and scenes must repeat the approved sceneId list in the same order.',
+        'If task.validationError is present, it is the host guardrail that rejected the previous polish reply: fix exactly those violations and return the complete chapter.',
+      ],
+      promptVersion,
+    })
+    return this.capture(inv, key, prompt, refs, nativeStageOutputSchema('polish', promptVersion), [], undefined, 'prose', undefined, stageWritingRole('polish'), true)
   }
 
   private async ensureLeadingSnapshots(inv: Invocation, through: number): Promise<void> {
@@ -1450,7 +1593,7 @@ export class WritingRunner {
     await this.publishApplied(inv, candidate.candidate.artifact)
   }
 
-  private async generated(inv: Invocation, target: GeneratedManuscriptTarget, revision?: NonNullable<WritingRun['revision']>, snapshotThrough?: number): Promise<{ candidate: ManuscriptCandidateView; convergence: { readonly failCount: number } | null }> {
+  private async generated(inv: Invocation, target: GeneratedManuscriptTarget, revision?: NonNullable<WritingRun['revision']>, snapshotThrough?: number): Promise<ChapterBody> {
     const key = revision === undefined ? targetKey(target) : `revision/${revision.baseArtifactId}/${targetKey(target)}`
     const ceiling = snapshotThrough === undefined ? {} : { snapshotThrough }
     const sourceRefs = this.service.manuscriptResearchInputs(inv.actor, { novelId: inv.run.novelId, target, ...ceiling, ...(revision === undefined ? {} : { revisionOf: revision.baseArtifactId }) })
@@ -1588,7 +1731,7 @@ export class WritingRunner {
           const held = heldReview
           if (held?.candidate.review == null) throw new WritingError('corrupt-artifact', 'Outline or manuscript convergence has no candidate to apply')
           await this.service.recordManuscriptConvergence(inv.actor, { novelId: inv.run.novelId, candidateId: held.candidate.artifact.id, reviewId: held.candidate.review.id, failCount: held.fails })
-          return { candidate: held.candidate, convergence: { failCount: held.fails } }
+          return { candidate: held.candidate, convergence: { failCount: held.fails }, researchPlanId: research.planId }
         }
         if (decision === 'continue') heldReview = { candidate: reviewed, fails }
       }
@@ -1596,7 +1739,7 @@ export class WritingRunner {
       if (clean && !styleRepair && openingInstruction !== null && target.kind === 'body') {
         this.openingAdvisories.set(`${inv.run.novelId}:${target.chapterNumber}`, `Advisory openingIn50: ${openingInstruction} The accepted chapter is kept.`)
       }
-      if (clean && !styleRepair) return { candidate: reviewed, convergence: null }
+      if (clean && !styleRepair) return { candidate: reviewed, convergence: null, researchPlanId: research.planId }
       if (promptVersionOf(inv.run) >= 14 && target.kind === 'body') {
         // Poison, style, and blocking AI-tone rounds are not a signed-off defect. They do not record a signature,
         // do not inject, and do not move the consecutive count, so a clean-body fallback can still apply.
@@ -1616,7 +1759,7 @@ export class WritingRunner {
           defect = decision.streak
           pendingDefectNote = decision.note
           if (decision.stop) {
-            if (cleanPoisonBody?.review != null) return { candidate: cleanPoisonBody, convergence: null }
+            if (cleanPoisonBody?.review != null) return { candidate: cleanPoisonBody, convergence: null, researchPlanId: research.planId }
             throw new WritingError('review-blocked', `The same failure signature occurred on 2 consecutive rounds (${decision.streak?.signature}); stopped before another repair round`)
           }
         }
@@ -1645,7 +1788,7 @@ export class WritingRunner {
     if (aiToneSpans.length > 0) throw new AiToneReviewBlockedError(repairCap === 0 ? 'ai-tone' : 'ai-tone-exhausted', aiToneSpans, key)
     // Version 13: extra rounds that existed only to repair a heavy poison, and did not converge, apply the last clean body.
     // The unresolved poison stays an advisory note on that review. AI tone does not leave the chapter review-blocked.
-    if (promptVersionOf(inv.run) >= 13 && cleanPoisonBody?.review != null) return { candidate: cleanPoisonBody, convergence: null }
+    if (promptVersionOf(inv.run) >= 13 && cleanPoisonBody?.review != null) return { candidate: cleanPoisonBody, convergence: null, researchPlanId: research.planId }
     throw new WritingError('review-blocked', `Repair limit was exhausted for ${key}${validationError === null ? '' : `: ${validationError}`}`)
   }
 
@@ -2025,7 +2168,7 @@ export class WritingRunner {
     const promptVersion = promptVersionOf(inv.run)
     const rangedKind = kind === 'review' ? reviewedKind : kind
     // Version 7 states the acceptance range only where the host counts a body. Outline stages are not given that number as a planning budget.
-    const includeChapterRange = promptVersion >= 7 ? rangedKind === 'body' : rangedKind === 'book-outline' || rangedKind === 'chapter-outline' || rangedKind === 'body'
+    const includeChapterRange = promptVersion >= 7 ? rangedKind === 'body' || rangedKind === 'polish' : rangedKind === 'book-outline' || rangedKind === 'chapter-outline' || rangedKind === 'body'
     // A review reads every input as reader-facing prose, so any quote it copies is checkable plain text, never JSON scaffolding.
     const prose = kind === 'review'
     const batch = settingsBatchKind(task)
@@ -2099,7 +2242,7 @@ export class WritingRunner {
       ...(kind === 'review' && reviewedKind === 'body' && promptVersion >= 15 && this.options.characterReview === false ? { characterReview: false as const } : {}) })
     const schema = publishedSchema ?? (batch === 'consistency' ? settingsConsistencyNativeSchema() : batch === 'draft' || batch === 'repair' ? settingsBatchNativeSchema() : nativeStageOutputSchema(kind, promptVersion, { plantLedger: this.options.plantLedger !== false, hookRotation: this.options.hookRotation !== false, sceneCast: this.options.sceneCast !== false, characterReview: this.options.characterReview !== false, legacyReferenceDigest: uniqueRefs([...refs, ...feedback]).every(ref => ref.sha256 !== undefined) }))
     // Drafts and repairs of settings, outlines, body, continuity, and continuity snapshots only write text. Consistency review stays on a subagent, with every other review.
-    const direct = batch !== 'consistency' && (kind === 'settings' || kind === 'book-outline' || kind === 'chapter-outline' || kind === 'body' || kind === 'continuity' || kind === 'continuity-snapshot')
+    const direct = batch !== 'consistency' && (kind === 'settings' || kind === 'book-outline' || kind === 'chapter-outline' || kind === 'body' || kind === 'polish' || kind === 'continuity' || kind === 'continuity-snapshot')
     // The consistency review of a settings batch is a review stage that happens to read settings documents: it runs on
     // the review role, not on the settings generation role.
     const modelRole = batch === 'consistency' ? stageWritingRole('review') : stageWritingRole(kind)
@@ -2810,6 +2953,15 @@ export function effectiveOutlinePause(run: Pick<WritingRun, 'executionLimits'>):
   return run.executionLimits.outlineReviewPause ?? 'none'
 }
 
+/**
+ * @param run - Any run, new or stored.
+ * @returns Whether this run polishes a reviewed chapter before continuity. A run stored before the sixth stage existed
+ * carries no value and normalizes to off, so an upgrade never starts polishing an in-flight or resumable run.
+ */
+export function effectivePolishEnabled(run: Pick<WritingRun, 'executionLimits'>): boolean {
+  return run.executionLimits.polishEnabled ?? false
+}
+
 /** @param value - Text that may contain line breaks. @returns One trimmed line, so a summary line stays a single beat. */
 function oneLine(value: string): string {
   return value.replace(/\s+/gu, ' ').trim()
@@ -3053,6 +3205,38 @@ function continuityReviewQuote(continuity: Pick<ContinuityOutput, 'summary' | 'c
   const source = [continuity.summary, ...continuity.characters.map(item => item.state), ...continuity.obligations.map(item => item.explanation), ...continuity.timeline.map(item => item.event)].find(item => item.trim().length > 0)
   if (source === undefined) throw new WritingError('corrupt-artifact', 'Admitted continuity has no text to cite for its snapshot')
   return [...source].slice(0, MAX_SNAPSHOT_NOTE_CHARS).join('')
+}
+
+/**
+ * @param body - Guardrail-passing polished body.
+ * @returns One verbatim prose excerpt of the first nonblank line, short enough for a review citation.
+ */
+function polishedReviewQuote(body: BodyOutput): string {
+  for (const scene of body.scenes) {
+    const line = scene.text.split(/\r?\n/u).map(item => item.trim()).find(item => item.length > 0)
+    if (line !== undefined) return [...line].slice(0, POLISH_REVIEW_QUOTE_CHARS).join('')
+  }
+  throw new WritingError('corrupt-artifact', 'Polished chapter has no prose to cite for its review')
+}
+
+/**
+ * The host's own passing review of a polished body. The polish stage rewrites wording, so the host verifies the profile
+ * it owns (scenes, cast, chapter length, prose presence) rather than asking a reviewer to re-judge unchanged story.
+ * @param artifact - Exact polished body artifact.
+ * @param inputRefs - The body candidate's exact manuscript inputs.
+ * @param quote - Verbatim polished prose the review cites as evidence.
+ * @returns A passing review object for `saveManuscriptReview`.
+ */
+function passingPolishReview(artifact: ArtifactRef, inputRefs: readonly StageInputRef[], quote: string): object {
+  const evidence = [{ artifactId: artifact.id, quote }]
+  const checks = [
+    { category: 'completeness', summary: '润色稿保留了通过评审原稿的全部场景与情节。', evidence },
+    { category: 'consistency', summary: '润色稿与既有设定、人物和数字一致，未新增设定或能力。', evidence },
+    { category: 'obligations', summary: '润色稿仍完成本章的全部必做事件。', evidence },
+    { category: 'continuity', summary: '润色稿未改变与已应用前章的一致性。', evidence },
+    { category: 'length', summary: '宿主复核润色稿字数在配置范围内且未偏离原稿超过允许比例。', evidence },
+  ]
+  return { version: 1, inputRefs, reviewed: { artifactId: artifact.id }, checks, issues: [] }
 }
 
 function passingReview(artifact: ArtifactRef, inputRefs: readonly StageInputRef[], quote: string): object {

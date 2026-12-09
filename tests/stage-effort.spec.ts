@@ -7,6 +7,9 @@ describe('stage reasoning effort', () => {
     expect(reasoningEffortFor(undefined, 'planning')).toBeUndefined()
     expect(reasoningEffortFor(undefined, 'settings')).toBeUndefined()
     expect(reasoningEffortFor(undefined, 'continuity')).toBeUndefined()
+    // Body polish has no code default: it follows the model default unless the deployment names an effort.
+    expect(reasoningEffortFor(undefined, 'polish')).toBeUndefined()
+    expect(reasoningEffortFor({}, 'polish')).toBeUndefined()
     expect(reasoningEffortFor(undefined, undefined)).toBeUndefined()
     expect(STAGE_REASONING_EFFORT_VALUES).toEqual(['low', 'medium', 'high', 'max'])
   })
@@ -28,6 +31,9 @@ describe('stage reasoning effort', () => {
     expect(reasoningEffortFor({ planning: 'high' }, 'body')).toBeUndefined()
     expect(reasoningEffortFor({ settings: 'xhigh', continuity: 'minimal' }, 'settings')).toBe('xhigh')
     expect(reasoningEffortFor({ settings: 'xhigh', continuity: 'minimal' }, 'continuity')).toBe('minimal')
+    expect(reasoningEffortFor({ polish: 'medium' }, 'polish')).toBe('medium')
+    expect(reasoningEffortFor({ polish: 'medium' }, 'body')).toBeUndefined()
+    expect(reasoningEffortFor({ polish: 'inherit' }, 'polish')).toBeUndefined()
   })
 
   it('lets a review explicitly inherit and cancel the default low effort', () => {
@@ -44,5 +50,8 @@ describe('stage reasoning effort', () => {
     // A body or planning deadline keeps its effort: the deadline is the budget, not the reasoning.
     expect(replacementEffort('high', 'body')).toBe('high')
     expect(replacementEffort(undefined, 'planning')).toBeUndefined()
+    // A polish replacement is never silently downgraded to a review's low default.
+    expect(replacementEffort(undefined, 'polish')).toBeUndefined()
+    expect(replacementEffort('medium', 'polish')).toBe('medium')
   })
 })

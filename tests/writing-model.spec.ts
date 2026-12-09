@@ -10,17 +10,17 @@ import { useWritingFixture } from './support/writing-fixture.ts'
 it('admits any host provider and model route while a plain string shorthand stays invalid', () => {
   // OpenCode Go is a host subscription: a route selected from the host catalog is the host's decision, not this plugin's.
   expect(normalizeWritingModel({ review: { provider: 'opencode-go', model: 'fast' } })).toEqual({
-    settings: 'inherit', planning: 'inherit', body: 'inherit', review: { provider: 'opencode-go', model: 'fast' }, continuity: 'inherit',
+    settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: { provider: 'opencode-go', model: 'fast' }, continuity: 'inherit',
   })
   expect(() => normalizeWritingModel('opencode-go')).toThrow(/opencode-go is not provided by this plugin/)
   expect(() => normalizeWritingModel({ body: 'opencode-go' })).toThrow(/opencode-go is not provided by this plugin/)
   expect(() => normalizeWritingModel('pi-ai')).toThrow(/must be inherit/)
   expect(() => normalizeWritingModel({ body: 'pi-ai' })).toThrow(/writingModel.body must be inherit or \{ provider, model \}/)
   expect(normalizeWritingModel('inherit')).toEqual({
-    settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit',
+    settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit',
   })
   expect(normalizeWritingModel({ body: { provider: 'stage-fixture', model: 'strong-body' } })).toEqual({
-    settings: 'inherit', planning: 'inherit', body: { provider: 'stage-fixture', model: 'strong-body' }, review: 'inherit', continuity: 'inherit',
+    settings: 'inherit', planning: 'inherit', body: { provider: 'stage-fixture', model: 'strong-body' }, polish: 'inherit', review: 'inherit', continuity: 'inherit',
   })
   expect(normalizeWritingModel({ settings: { provider: 'stage-fixture', model: 'settings-model' }, continuity: 'inherit' })).toMatchObject({
     settings: { provider: 'stage-fixture', model: 'settings-model' }, continuity: 'inherit',
@@ -30,13 +30,20 @@ it('admits any host provider and model route while a plain string shorthand stay
   expect(() => normalizeWritingModel({ body: { provider: 'stage-fixture', model: 'strong', extra: true } })).toThrow(/only accepts provider and model/)
 })
 
-it('treats a historical three-key inherit map as the same route as a five-key inherit deployment', () => {
+it('treats historical three-key and five-key maps as the same route as an explicit six-key deployment', () => {
   const historical = { planning: 'inherit' as const, review: 'inherit' as const, body: { provider: 'stage-fixture', model: 'strong-body' } }
-  const current = normalizeWritingModel({ ...historical, settings: 'inherit', continuity: 'inherit' })
+  const current = normalizeWritingModel({ ...historical, settings: 'inherit', polish: 'inherit', continuity: 'inherit' })
   expect(equalWritingModelMaps(historical, current)).toBe(true)
   expect(equalWritingModelMaps(historical, { ...current, settings: { provider: 'stage-fixture', model: 'other' } })).toBe(false)
-  expect(equalWritingModelMaps(undefined, { settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit' })).toBe(true)
+  // A five-key map written before the sixth role existed matches an explicit polish: 'inherit'.
+  const fiveKey = { settings: 'inherit' as const, planning: 'inherit' as const, body: 'inherit' as const, review: 'inherit' as const, continuity: 'inherit' as const }
+  expect(equalWritingModelMaps(fiveKey, { ...fiveKey, polish: 'inherit' })).toBe(true)
+  // A configured polish route is a real choice: it must not compare equal to the inherited role.
+  expect(equalWritingModelMaps(fiveKey, { ...fiveKey, polish: { provider: 'stage-fixture', model: 'polish-model' } })).toBe(false)
+  expect(equalWritingModelMaps(undefined, { settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit' })).toBe(true)
   expect(stageWritingRole('settings')).toBe('settings')
+  // Body polish is its own role, not the body or review route.
+  expect(stageWritingRole('polish')).toBe('polish')
   expect(stageWritingRole('continuity')).toBe('continuity')
   // Research planning and external research are the same planning role.
   expect(stageWritingRole('research')).toBe('planning')
@@ -75,11 +82,12 @@ function stageOf(request: { readonly messages: readonly { readonly content: read
   return { kind: parsed.kind, ...(typeof task?.batch === 'string' ? { batch: task.batch } : {}) }
 }
 
-/** The five distinct routes a deployment can select, one per stage role. */
+/** The six distinct routes a deployment can select, one per stage role. */
 const perRoleModels = {
   settings: { provider: 'stage-fixture', model: 'settings-model' },
   planning: { provider: 'stage-fixture', model: 'planning-model' },
   body: { provider: 'stage-fixture', model: 'body-model' },
+  polish: { provider: 'stage-fixture', model: 'polish-model' },
   review: { provider: 'stage-fixture', model: 'review-model' },
   continuity: { provider: 'stage-fixture', model: 'continuity-model' },
 } as const
@@ -104,6 +112,8 @@ it('sends every sub-stage to its own configured model, including the settings co
   // External research children run on the planning role, not on the parent model.
   for (const model of modelOf(stage => stage.kind === 'research', 'external research')) expect(model).toBe(perRoleModels.planning.model)
   for (const model of modelOf(stage => stage.kind === 'body', 'a body stage')) expect(model).toBe(perRoleModels.body.model)
+  // This fixture keeps the sixth stage off, so a configured polish route is never used by a run that did not opt in.
+  expect(requests.some(item => item.stage?.kind === 'polish')).toBe(false)
   for (const model of modelOf(stage => stage.kind === 'review', 'a review stage')) expect(model).toBe(perRoleModels.review.model)
   for (const model of modelOf(stage => stage.kind === 'continuity', 'a continuity stage')) expect(model).toBe(perRoleModels.continuity.model)
   // Every request, including a repair, names a configured route: no stage falls back to the parent model.

@@ -75,7 +75,7 @@ const REVISE_MILESTONES: readonly ProgressMilestone[] = [
 ]
 const PHASE_ICON: Readonly<Record<ProgressPhaseState, string>> = { done: '✓', active: '●', failed: '!', pending: '○' }
 const CHAPTER_ICON: Readonly<Record<StoryRunChapterStatus, string>> = {
-  pending: '○', outline: '◔', body: '◑', continuity: '◕', completed: '✓', failed: '!',
+  pending: '○', outline: '◔', body: '◑', polish: '◐', continuity: '◕', completed: '✓', failed: '!',
 }
 const STATUS_LABEL: Readonly<Record<StoryRunProgressStatus, StoryPreviewKey>> = {
   running: 'run.progress.status.running', awaiting_approval: 'run.progress.status.awaiting_approval',
@@ -171,6 +171,7 @@ function phaseState(progress: StoryRunProgress, milestone: ProgressMilestone, in
 function chapterStageLabel(status: StoryRunChapterStatus): StoryPreviewKey | undefined {
   if (status === 'outline') return 'run.progress.chapter.outline'
   if (status === 'body') return 'run.progress.chapter.body'
+  if (status === 'polish') return 'run.progress.chapter.polish'
   if (status === 'continuity') return 'run.progress.chapter.continuity'
   return undefined
 }

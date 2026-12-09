@@ -22,8 +22,8 @@ export type StoryRunPhase = 'settings' | 'book-outline' | 'chapter-outline' | 'b
 export type StoryRunOperation = 'write' | 'update' | 'revise'
 /** Lifecycle of the run itself. `awaiting_approval` is a clean pause after an outline review, not a failure. */
 export type StoryRunProgressStatus = 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'stopped'
-/** How far one requested chapter has been adopted. */
-export type StoryRunChapterStatus = 'pending' | 'outline' | 'body' | 'continuity' | 'completed' | 'failed'
+/** How far one requested chapter has been adopted. `polish` is the optional body-polish stage between body and continuity. */
+export type StoryRunChapterStatus = 'pending' | 'outline' | 'body' | 'polish' | 'continuity' | 'completed' | 'failed'
 
 /** One requested chapter and the last adopted step of its pipeline. */
 export interface StoryRunChapterProgress {
@@ -137,7 +137,7 @@ function delivery(value: unknown): value is StoryStageDelivery {
 const PHASES: readonly StoryRunPhase[] = ['settings', 'book-outline', 'chapter-outline', 'body', 'continuity', 'archive', 'completed']
 const OPERATIONS: readonly StoryRunOperation[] = ['write', 'update', 'revise']
 const STATUSES: readonly StoryRunProgressStatus[] = ['running', 'awaiting_approval', 'completed', 'failed', 'stopped']
-const CHAPTER_STATUSES: readonly StoryRunChapterStatus[] = ['pending', 'outline', 'body', 'continuity', 'completed', 'failed']
+const CHAPTER_STATUSES: readonly StoryRunChapterStatus[] = ['pending', 'outline', 'body', 'polish', 'continuity', 'completed', 'failed']
 
 /** @param value - Untrusted phase list. @returns Each supported phase once, or undefined for a malformed list. */
 function phases(value: unknown): readonly StoryRunPhase[] | undefined {

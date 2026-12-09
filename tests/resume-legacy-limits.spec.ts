@@ -22,7 +22,7 @@ it('resumes a pre-stage-routing archive under the default plugin limits without 
   const plugin = new Story.Config()
   const writingModel = normalizeWritingModel(plugin.writingModel)
   expect(plugin.writingModel).toBe('inherit')
-  expect(writingModel).toEqual({ settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit' })
+  expect(writingModel).toEqual({ settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit' })
   expect(plugin.researchEnabled).toBe(false)
   expect(plugin.researchBudgetFloor).toBe(1)
   expect(CURRENT_PROMPT_VERSION).toBe(22)

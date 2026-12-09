@@ -214,6 +214,21 @@ describe.each(['json', 'sqlite'] as const)('%s durable writing runs', backend =>
     expect(h.store.get(owner, run.id).status).toBe('running')
   })
 
+  it('keeps a failed optional polish attempt in history while the approved chapter lets the run complete and reload', async () => {
+    const h = await useRunStorage(backend, limits)
+    const run = await h.store.begin(owner, input)
+    const polish = await h.store.prepareAttempt(owner, run.id, { ...stage, key: 'polish/1/candidate/0', prompt: 'Polish the approved chapter.' })
+    await h.store.associateChild(owner, run.id, polish.id, childId)
+    await h.store.failAttempt(owner, run.id, polish.id, { outcome: 'failed', message: 'Provider refused the polish request.' })
+    // The failure is recorded, never hidden; the already reviewed draft is what the chapter keeps, so polish cannot
+    // block completion. Every other stage keeps the strict invariant below.
+    const finished = await h.store.finish(owner, run.id, 'completed')
+    expect(finished.status).toBe('completed')
+    expect(finished.attempts).toMatchObject([{ key: 'polish/1/candidate/0', status: 'failed', error: 'Provider refused the polish request.' }])
+    await h.restart()
+    expect(h.store.get(owner, run.id)).toMatchObject({ status: 'completed', attempts: [{ key: 'polish/1/candidate/0', status: 'failed' }] })
+  })
+
   it('recovers output written before its pointer by exact attempt ID after an aborted save', async () => {
     const h = await useRunStorage(backend, limits)
     const run = await h.store.begin(owner, input)

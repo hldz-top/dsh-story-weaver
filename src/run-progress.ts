@@ -56,7 +56,7 @@ export function keyRepairRound(key: string): number {
  * @returns That chapter number, or undefined for a run-wide stage.
  */
 export function chapterNumberOfStageKey(key: string): number | undefined {
-  const matched = /(?:^|\/)(?:body|chapter-outline|continuity|continuity-snapshot)\/([0-9]+)(?:\/|$)/u.exec(key)
+  const matched = /(?:^|\/)(?:body|polish|chapter-outline|continuity|continuity-snapshot)\/([0-9]+)(?:\/|$)/u.exec(key)
   if (matched === null) return undefined
   const chapter = Number(matched[1])
   return Number.isSafeInteger(chapter) && chapter > 0 ? chapter : undefined
@@ -190,7 +190,7 @@ export class RunProgressTracker {
     this.status = status
     if (status === 'completed') for (const chapterNumber of this.chapters.keys()) this.chapters.set(chapterNumber, { status: 'completed' })
     else if (status !== 'awaiting_approval') for (const [chapterNumber, chapter] of this.chapters) {
-      if (chapter.status === 'outline' || chapter.status === 'body' || chapter.status === 'continuity') this.chapters.set(chapterNumber, { status: 'failed' })
+      if (chapter.status === 'outline' || chapter.status === 'body' || chapter.status === 'polish' || chapter.status === 'continuity') this.chapters.set(chapterNumber, { status: 'failed' })
     }
     this.activeSteps.clear()
     this.emit(this.snapshot())

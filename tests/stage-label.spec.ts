@@ -8,7 +8,7 @@ const TITLE_SEPARATOR = ' · '
 
 /**
  * Real key shapes `src/writing-runner.ts` passes to `stage(...)` and `capture(...)`.
- * The chapter prefixes are `chapter-outline/`, `body/`, `continuity/` and `continuity-snapshot/`; the runner has no
+ * The chapter prefixes are `chapter-outline/`, `body/`, `polish/`, `continuity/` and `continuity-snapshot/`; the runner has no
  * `chapter/` or `chapters/` prefix, and a repair of an applied artifact adds `revision/<artifactId>/` in front.
  */
 const stages = [
@@ -59,6 +59,11 @@ const stages = [
   ['body/7/candidate/0/review/2/citations', '第7章引用修复'],
   ['body/7/research/planning', '第7章研究规划'],
   ['body/7/research', '第7章外部研究'],
+  // Optional body polish: first attempt, its single guardrail repair, and the evidence repair of its review.
+  ['polish/7/candidate/0', '第7章正文润色'],
+  ['polish/7/candidate/1', '第7章润色返修1'],
+  ['polish/7/repair/1', '第7章润色返修1'],
+  ['polish/7/candidate/0/review/0/citations', '第7章引用修复'],
   // Chapter continuity and the host-copied snapshot.
   ['continuity/7/candidate/0', '第7章连续性'],
   ['continuity/7/candidate/1', '第7章连续性返修1'],
@@ -104,6 +109,8 @@ it('keeps the step name alone, with no title prefix', () => {
 
 it('adds the retry suffix only for a positive retry index', () => {
   expect(formatStageLabel('body/3/candidate/0', 2)).toBe('第3章正文·重试2')
+  expect(formatStageLabel('polish/3/candidate/0', 2)).toBe('第3章正文润色·重试2')
+  expect(formatStageLabel('polish/3/candidate/1')).toBe('第3章润色返修1')
   expect(formatStageLabel('chapter-outline/3/candidate/0/review/1', 1)).toBe('第3章章纲评审·重试1')
   expect(formatStageLabel('body/3/candidate/0', 0)).toBe('第3章正文')
   expect(formatStageLabel('body/3/candidate/0')).toBe('第3章正文')

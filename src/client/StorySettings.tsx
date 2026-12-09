@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSPro
 import type { ConfigForm, SettingsSectionIconOwnerProps, SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { NS } from './locales.ts'
+import type { NS, StoryPreviewKey } from './locales.ts'
 import type { OutlineReviewPause } from '../outline-pause.ts'
 import {
   SETTINGS_STAGE_ROLES, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig,
@@ -56,10 +56,11 @@ const fieldLabel: CSSProperties = { display: 'grid', gap: 2, minWidth: 0 }
 const fieldName: CSSProperties = { fontSize: 13, lineHeight: '20px' }
 const fieldHint: CSSProperties = { color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '16px' }
 
-const ROLE_COPY: Record<SettingsStageRole, { title: 'settings.role.settings'; hint: 'settings.role.settings.hint' } | { title: 'settings.role.planning'; hint: 'settings.role.planning.hint' } | { title: 'settings.role.body'; hint: 'settings.role.body.hint' } | { title: 'settings.role.review'; hint: 'settings.role.review.hint' } | { title: 'settings.role.continuity'; hint: 'settings.role.continuity.hint' }> = {
+const ROLE_COPY: Record<SettingsStageRole, { readonly title: StoryPreviewKey; readonly hint: StoryPreviewKey }> = {
   settings: { title: 'settings.role.settings', hint: 'settings.role.settings.hint' },
   planning: { title: 'settings.role.planning', hint: 'settings.role.planning.hint' },
   body: { title: 'settings.role.body', hint: 'settings.role.body.hint' },
+  polish: { title: 'settings.role.polish', hint: 'settings.role.polish.hint' },
   review: { title: 'settings.role.review', hint: 'settings.role.review.hint' },
   continuity: { title: 'settings.role.continuity', hint: 'settings.role.continuity.hint' },
 }
@@ -255,8 +256,16 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
           <span style={columnHead}>{t('settings.model.label')}</span>
           <span style={columnHead}>{t('settings.effort.label')}</span>
         </div>
-        {SETTINGS_STAGE_ROLES.map(role => <RoleRow key={role} role={role} draft={draft} catalog={catalog} locked={locked}
-          onModel={key => changeModel(role, key)} onEffort={effort => update({ efforts: { ...draft.efforts, [role]: effort } })} t={t} />)}
+        {SETTINGS_STAGE_ROLES.flatMap(role => {
+          const row = <RoleRow key={role} role={role} draft={draft} catalog={catalog} locked={locked} dimmed={role === 'polish' && !draft.polishEnabled}
+            onModel={key => changeModel(role, key)} onEffort={effort => update({ efforts: { ...draft.efforts, [role]: effort } })} t={t} />
+          // A polish role that follows the session gets one subtle, inline recommendation: a dedicated model is what makes
+          // this stage worth running. It is informational only and never blocks a save.
+          const tip = role === 'polish' && draft.polishEnabled && draft.models.polish === 'inherit'
+            ? [<p key={`${role}-tip`} data-polish-tip="true" style={polishTipStyle}>{t('settings.polish.tip')}</p>]
+            : []
+          return [row, ...tip]
+        })}
       </div>
     </section>
 
@@ -289,6 +298,11 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
           </SelectControl>
           <span style={fieldHint}>{t('settings.limits.outlineReviewPause.hint')}</span>
         </label>
+        <div data-polish-toggle="true" style={{ display: 'grid', gap: 2, paddingTop: 10, borderTop: '0.5px solid var(--dsw-alias-border-l4)' }}>
+          <SwitchRow label={t('settings.limits.polishEnabled')} checked={draft.polishEnabled} disabled={locked}
+            onChange={checked => update({ polishEnabled: checked })} />
+          <span style={fieldHint}>{t('settings.limits.polishEnabled.hint')}</span>
+        </div>
       </div>
     </section>
 
@@ -353,11 +367,13 @@ export function StorySettingsIcon({ size, active }: SettingsSectionIconOwnerProp
   </svg>
 }
 
-function RoleRow({ role, draft, catalog, locked, onModel, onEffort, t }: {
+function RoleRow({ role, draft, catalog, locked, dimmed = false, onModel, onEffort, t }: {
   readonly role: SettingsStageRole
   readonly draft: StorySettingsDraft
   readonly catalog: StoryModelCatalog | undefined
   readonly locked: boolean
+  /** The optional stage is switched off: the row stays editable but is visibly inactive. */
+  readonly dimmed?: boolean
   readonly onModel: (key: string) => void
   readonly onEffort: (effort: string) => void
   readonly t: StorySettingsProps['t']
@@ -376,9 +392,12 @@ function RoleRow({ role, draft, catalog, locked, onModel, onEffort, t }: {
   const disabledTitle = availability.reason === 'unsupported' ? t('settings.effort.unsupported')
     : availability.reason === 'unavailable' ? t('settings.effort.catalog-unavailable')
       : t('settings.effort.select-model-first')
-  return <div style={roleGridStyle(true)}>
+  return <div style={{ ...roleGridStyle(true), ...(dimmed ? { opacity: 0.55 } : {}) }}>
     <div style={fieldLabel}>
-      <span style={fieldName}>{t(copy.title)}</span>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        <span style={fieldName}>{t(copy.title)}</span>
+        {dimmed && <span data-role-off="true" style={offBadgeStyle}>{t('settings.role.polish.off')}</span>}
+      </span>
       <span style={fieldHint}>{t(copy.hint)}</span>
     </div>
     <SelectControl disabled={locked} value={modelKey} ariaLabel={`${t(copy.title)} ${t('settings.model.label')}`}
@@ -462,6 +481,15 @@ function effortLabel(option: string, availability: EffortAvailability, t: StoryS
 }
 
 const columnHead: CSSProperties = { fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }
+/** Inline recommendation under the polish row: informational, secondary tone, never a warning. */
+const polishTipStyle: CSSProperties = {
+  gridColumn: '1 / -1', margin: '-2px 0 0', color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '18px',
+}
+/** Compact `off` marker beside a disabled optional stage's title. */
+const offBadgeStyle: CSSProperties = {
+  flex: '0 0 auto', padding: '0 6px', borderRadius: 999, fontSize: 11, lineHeight: '16px',
+  color: 'var(--dsw-alias-label-tertiary)', border: '0.5px solid var(--dsw-alias-border-l4)',
+}
 
 function roleGridStyle(divided: boolean): CSSProperties {
   return {

@@ -84,7 +84,7 @@ const executionLimitsSchema = z.strictObject({
    */
   stageReasoningEffort: z.union([stageEffortValueSchema, z.strictObject({
     settings: stageEffortValueSchema.exactOptional(), planning: stageEffortValueSchema.exactOptional(), body: stageEffortValueSchema.exactOptional(),
-    review: stageEffortValueSchema.exactOptional(), continuity: stageEffortValueSchema.exactOptional(),
+    polish: stageEffortValueSchema.exactOptional(), review: stageEffortValueSchema.exactOptional(), continuity: stageEffortValueSchema.exactOptional(),
   })]).exactOptional(),
   // Prompt version 5 and later only: whether AI-tone findings in a body review block. Recorded on every such run (begin fills
   // the default, on); absent on runs created before version 5, which keep advisory AI tone whatever the current config says.
@@ -102,16 +102,23 @@ const executionLimitsSchema = z.strictObject({
   aiToneRepairFloor: z.enum(AI_TONE_REPAIR_FLOORS).exactOptional(),
   /**
    * Per-stage route captured for the run. Absent on runs stored before stage routing; those keep the parent model.
-   * `settings` and `continuity` are optional so a historical three-key run still reads. New runs store all five.
+   * `settings`, `polish` and `continuity` are optional so a historical three-key or five-key run still reads. New runs
+   * store all six.
    */
   writingModel: z.strictObject({
     planning: writingModelChoiceSchema, review: writingModelChoiceSchema, body: writingModelChoiceSchema,
-    settings: writingModelChoiceSchema.exactOptional(), continuity: writingModelChoiceSchema.exactOptional(),
+    settings: writingModelChoiceSchema.exactOptional(), polish: writingModelChoiceSchema.exactOptional(), continuity: writingModelChoiceSchema.exactOptional(),
   }).exactOptional(),
   /** Absent on runs stored before the switch. Those runs researched. A present false skips research. */
   researchEnabled: z.boolean().exactOptional(),
   /** Skip external research when remaining native web calls are below this floor. Absent means 1. */
   researchBudgetFloor: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).exactOptional(),
+  /**
+   * Optional body-polish stage captured for the run. Absent on every run stored before the sixth stage existed; those
+   * runs normalize to off, so a stored run never starts polishing its chapters on upgrade. A present value is frozen
+   * for the run's whole life, and a resume compares nothing here because it is a user choice, not an execution budget.
+   */
+  polishEnabled: z.boolean().exactOptional(),
 }).refine(value => value.minChapterWords <= value.maxChapterWords, 'Invalid chapter word range')
 /** Native execution and writing limits captured before a run; model selection stays with DSH. */
 export type RunExecutionLimits = z.infer<typeof executionLimitsSchema>
@@ -445,7 +452,7 @@ export class RunStore {
         if (status !== run.status || (message ?? null) !== run.error) fail('run-state', 'Terminal run results require explicit resume before changing')
         return run
       }
-      if (status === 'completed' && latestAttempts(run).some(attempt => attempt.status !== 'succeeded')) fail('attempt-state', 'Unfinished stages cannot complete a run')
+      if (status === 'completed' && latestAttempts(run).some(attempt => attempt.status !== 'succeeded' && !optionalStageAttempt(attempt))) fail('attempt-state', 'Unfinished stages cannot complete a run')
       // A settled run is never still waiting for an outline approval; approved checkpoints stay on the record.
       const { awaitingApproval: _settled, ...settled } = run
       return { ...settled, status, error: message ?? null, attempts: run.attempts.map(attempt => attempt.status === 'prepared' || attempt.status === 'running' ? unknownAttempt(attempt) : attempt) }
@@ -627,6 +634,15 @@ function replaceAttempt(run: RunRecord, id: AttemptId, transform: (attempt: Atte
   return { ...run, attempts: run.attempts.map(attempt => attempt.id === id ? transform(attempt) : attempt) }
 }
 function latestAttempts(run: RunRecord): AttemptRecord[] { return [...new Map(run.attempts.map(attempt => [attempt.request.key, attempt])).values()] }
+/**
+ * A stage whose failure falls back to already-approved output rather than failing its chapter: the optional body
+ * polish. The failed attempt stays in run history, because a failure is never hidden, but it cannot keep a run from
+ * completing: the chapter was applied from the exact reviewed draft polish was asked to improve.
+ */
+const OPTIONAL_STAGE_KEY = /^polish\/[1-9][0-9]*\/(?:candidate|repair)\/[0-9]+(?:\/|$)/u
+function optionalStageAttempt(attempt: AttemptRecord): boolean {
+  return (attempt.status === 'failed' || attempt.status === 'unknown') && OPTIONAL_STAGE_KEY.test(attempt.request.key)
+}
 function unknownAttempt(attempt: AttemptRecord): AttemptRecord {
   return { ...attempt, status: 'unknown', retryAuthorized: false, error: 'Stage outcome was not durably recorded' }
 }
@@ -648,7 +664,7 @@ function admitDomain(domain: Domain<typeof runDomain>): void {
       requests.add(run.requestId)
       if (run.attempts.length > run.limits.maxAttempts) fail('corrupt-run', 'Persisted attempts exceed the run budget')
       const latest = latestAttempts(run)
-      if (run.status === 'completed' && latest.some(attempt => attempt.status !== 'succeeded')) fail('corrupt-run', 'Completed run has unfinished stage work')
+      if (run.status === 'completed' && latest.some(attempt => attempt.status !== 'succeeded' && !optionalStageAttempt(attempt))) fail('corrupt-run', 'Completed run has unfinished stage work')
       // The approval request exists exactly while the run waits on it; resume and finish both clear it.
       if ((run.awaitingApproval !== undefined) !== (run.status === 'awaiting_approval')) fail('corrupt-run', 'Paused run and its outline approval request disagree')
       if (run.awaitingApproval !== undefined && run.attempts.some(attempt => attempt.status === 'prepared' || attempt.status === 'running')) fail('corrupt-run', 'Paused run still owns an active stage attempt')

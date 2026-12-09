@@ -8,7 +8,9 @@ const brief = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-00
 const candidate = { artifactId: parseArtifactId('artifact_00000000-0000-4000-8000-000000000002') }
 
 it('exposes every stage schema as strict model JSON without executing output transforms', () => {
-  expect(Object.keys(StageOutputSchemas)).toEqual(['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot'])
+  expect(Object.keys(StageOutputSchemas)).toEqual(['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'polish', 'continuity', 'continuity-snapshot'])
+  // The sixth stage rewrites approved prose, so it publishes the exact body value shape under its own key.
+  expect(StageOutputSchemas.polish).toBe(StageOutputSchemas.body)
   for (const schema of Object.values(StageOutputSchemas)) {
     expect(z.toJSONSchema(schema, { io: 'input' })).toMatchObject({
       type: 'object', additionalProperties: false, required: expect.arrayContaining(['version', 'inputRefs']),

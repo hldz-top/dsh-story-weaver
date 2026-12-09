@@ -2,8 +2,8 @@
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause } from '../outline-pause.ts'
 
-/** Writing stages the settings page can route independently. */
-export const SETTINGS_STAGE_ROLES = ['settings', 'planning', 'body', 'review', 'continuity'] as const
+/** Writing stages the settings page can route independently, including the optional body-polish stage. */
+export const SETTINGS_STAGE_ROLES = ['settings', 'planning', 'body', 'polish', 'review', 'continuity'] as const
 /** One settings-page stage. */
 export type SettingsStageRole = typeof SETTINGS_STAGE_ROLES[number]
 /** Follow the current session, or name both halves of a host route. */
@@ -19,6 +19,8 @@ export interface StorySettingsDraft {
   readonly maxParallelStages: number
   /** Where a new run pauses for the author after an outline passed review. Default `book-outline`. */
   readonly outlineReviewPause: OutlineReviewPause
+  /** Run the optional sixth stage on new runs. Default true. */
+  readonly polishEnabled: boolean
   readonly aiToneRepairFloor: 'hint' | 'notice' | 'heavy'
   readonly aiToneBlocking: boolean
   readonly researchEnabled: boolean
@@ -59,17 +61,17 @@ const MODEL_KEY_SEPARATOR = '\u0000'
 const REPAIR_FLOORS = ['hint', 'notice', 'heavy'] as const
 const MANAGED_FIELDS = [
   'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-  'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+  'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
   'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
   'characterReview', 'bodyPatchFallback', 'previewDirectory',
 ] as const
 
 function inheritedModels(): StorySettingsDraft['models'] {
-  return { settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit' }
+  return { settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit' }
 }
 
 function defaultEfforts(): StorySettingsDraft['efforts'] {
-  return { settings: 'default', planning: 'default', body: 'default', review: 'default', continuity: 'default' }
+  return { settings: 'default', planning: 'default', body: 'default', polish: 'default', review: 'default', continuity: 'default' }
 }
 
 /** Plugin defaults. Effort `default` is not written; review then keeps its code default of low. */
@@ -82,6 +84,7 @@ export const DEFAULT_STORY_SETTINGS: StorySettingsDraft = {
   maxRepairAttempts: 2,
   maxParallelStages: 3,
   outlineReviewPause: 'book-outline',
+  polishEnabled: true,
   aiToneRepairFloor: 'heavy',
   aiToneBlocking: true,
   researchEnabled: false,
@@ -113,6 +116,7 @@ export function draftFromConfig(raw: unknown): StorySettingsDraft {
     maxRepairAttempts: finiteOr(record.maxRepairAttempts, DEFAULT_STORY_SETTINGS.maxRepairAttempts),
     maxParallelStages: finiteOr(record.maxParallelStages, DEFAULT_STORY_SETTINGS.maxParallelStages),
     outlineReviewPause: outlineReviewPauseOf(record.outlineReviewPause),
+    polishEnabled: booleanOr(record.polishEnabled, true),
     aiToneRepairFloor: REPAIR_FLOORS.includes(record.aiToneRepairFloor as typeof REPAIR_FLOORS[number]) ? record.aiToneRepairFloor as StorySettingsDraft['aiToneRepairFloor'] : 'heavy',
     aiToneBlocking: booleanOr(record.aiToneBlocking, true),
     researchEnabled: booleanOr(record.researchEnabled, false),
@@ -220,6 +224,7 @@ export function buildSettingsMutationOps(draft: StorySettingsDraft, base: StoryS
     ['maxRepairAttempts', 'maxRepairAttempts', draft.maxRepairAttempts],
     ['maxParallelStages', 'maxParallelStages', draft.maxParallelStages],
     ['outlineReviewPause', 'outlineReviewPause', draft.outlineReviewPause],
+    ['polishEnabled', 'polishEnabled', draft.polishEnabled],
     ['aiToneRepairFloor', 'aiToneRepairFloor', draft.aiToneRepairFloor],
     ['aiToneBlocking', 'aiToneBlocking', draft.aiToneBlocking],
     ['researchEnabled', 'researchEnabled', draft.researchEnabled],
@@ -260,7 +265,7 @@ function modelsFrom(value: unknown): StorySettingsDraft['models'] {
 
 function effortsFrom(value: unknown): StorySettingsDraft['efforts'] {
   if (typeof value === 'string' && value.trim().length > 0) {
-    return { settings: value, planning: value, body: value, review: value, continuity: value }
+    return { settings: value, planning: value, body: value, polish: value, review: value, continuity: value }
   }
   const efforts = defaultEfforts()
   if (!isRecord(value)) return efforts

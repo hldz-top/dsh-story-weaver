@@ -56,6 +56,14 @@ it('reads live progress on a delivery call and leaves a progress-free call uncha
     .toEqual({ version: 1, calls: [{ callId: 'writing-call', deliveries: [], progress: { ...progress, failedStepLabel: '中断的一步' } }] })
 })
 
+it('reads body polish as a real chapter state on the wire', () => {
+  const polishing = { ...progress, chapters: [{ chapterNumber: 1, status: 'completed' }, { chapterNumber: 2, status: 'polish', stepLabel: '第2章正文润色' }] }
+  const value = { version: 1, calls: [{ callId: 'writing-call', deliveries: [delivery], progress: polishing }] }
+  expect(parseStoryStageDeliveries(value)).toEqual(value)
+  // An unknown chapter state is still refused as a whole value.
+  expect(parseStoryStageDeliveries({ version: 1, calls: [{ callId: 'writing-call', deliveries: [delivery], progress: { ...progress, chapters: [{ chapterNumber: 2, status: 'polishing' }] } }] })).toBeUndefined()
+})
+
 it('accepts a clean paused run as awaiting approval', () => {
   const paused = { ...progress, status: 'awaiting_approval', phase: 'book-outline', completedPhases: ['settings'], activeSteps: [] }
   const wirePaused = { version: 1, calls: [{ callId: 'writing-call', deliveries: [delivery], progress: paused }] }

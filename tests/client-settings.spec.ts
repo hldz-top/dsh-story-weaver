@@ -22,7 +22,7 @@ const catalog = {
 }
 
 test('draftFromConfig accepts inherit, a historical three-key map and a single effort string', () => {
-  expect(draftFromConfig(undefined).models).toEqual({ settings: 'inherit', planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit' })
+  expect(draftFromConfig(undefined).models).toEqual({ settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit' })
   expect(draftFromConfig({ writingModel: 'inherit' }).models.continuity).toBe('inherit')
   const historical = draftFromConfig({
     writingModel: { planning: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, body: 'inherit' },
@@ -30,14 +30,36 @@ test('draftFromConfig accepts inherit, a historical three-key map and a single e
     stageTimeoutMs: 120_000,
   })
   expect(historical.models).toEqual({
-    settings: 'inherit', planning: 'inherit', body: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
+    settings: 'inherit', planning: 'inherit', body: 'inherit', polish: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
   })
-  expect(historical.efforts).toEqual({ settings: 'max', planning: 'max', body: 'max', review: 'max', continuity: 'max' })
+  expect(historical.efforts).toEqual({ settings: 'max', planning: 'max', body: 'max', polish: 'max', review: 'max', continuity: 'max' })
   expect(historical.stageTimeoutMinutes).toBe(2)
   expect(draftFromConfig({ stageReasoningEffort: { review: 'inherit', body: 'high' } }).efforts).toMatchObject({ review: 'inherit', body: 'high', planning: 'default' })
   expect(draftFromConfig({ minChapterWords: 3200, researchEnabled: true, previewDirectory: 'novels/preview' })).toMatchObject({
     minChapterWords: 3200, researchEnabled: true, previewDirectory: 'novels/preview', aiToneBlocking: true,
   })
+})
+
+test('the sixth stage is routed and the polish switch round-trips through the draft and one atomic save', () => {
+  expect(SETTINGS_STAGE_ROLES).toEqual(['settings', 'planning', 'body', 'polish', 'review', 'continuity'])
+  const base = draftFromConfig({})
+  // A deployment that never stored the switch gets the plugin default: polish on.
+  expect(base.polishEnabled).toBe(true)
+  expect(draftFromConfig({ polishEnabled: false }).polishEnabled).toBe(false)
+  const off = { ...base, polishEnabled: false }
+  expect(isDraftDirty(off, base)).toBe(true)
+  expect(buildSettingsMutationOps(off, base)).toEqual([{ op: 'set', path: ['polishEnabled'], value: false }])
+  expect(buildSettingsMutationOps(draftFromConfig({ polishEnabled: false }), draftFromConfig({ polishEnabled: false }))).toEqual([])
+  // The polish role is a normal route in the same map, and its effort is independent of the body's.
+  const routed = { ...base, models: { ...base.models, polish: { provider: 'deepseek', model: 'reasoner' } as const }, efforts: { ...base.efforts, polish: 'high' } }
+  expect(buildSettingsMutationOps(routed, base).slice(0, 2)).toEqual([
+    { op: 'set', path: ['writingModel'], value: {
+      settings: 'inherit', planning: 'inherit', body: 'inherit', polish: { provider: 'deepseek', model: 'reasoner' }, review: 'inherit', continuity: 'inherit',
+    } },
+    { op: 'set', path: ['stageReasoningEffort'], value: { polish: 'high' } },
+  ])
+  // Restoring defaults clears the new switch with every other field this panel owns.
+  expect(buildResetSettingsOps().map(op => op.path[0])).toContain('polishEnabled')
 })
 
 test('model keys survive slashes and colons in the provider or model id', () => {
@@ -129,7 +151,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
   expect(isDraftDirty(edited, base)).toBe(true)
   expect(buildSettingsMutationOps(edited, base)).toEqual([
     { op: 'set', path: ['writingModel'], value: {
-      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
+      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, polish: 'inherit', review: { provider: 'deepseek', model: 'reasoner' }, continuity: 'inherit',
     } },
     { op: 'set', path: ['stageReasoningEffort'], value: { body: 'high', review: 'high' } },
     { op: 'set', path: ['minChapterWords'], value: 3200 },
@@ -141,7 +163,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
   const mixed = { ...base, models: { ...base.models, body: { provider: 'deepseek', model: 'reasoner' } }, efforts: { ...base.efforts, body: 'medium', review: 'high' } }
   expect(buildSettingsMutationOps(mixed, base).slice(0, 2)).toEqual([
     { op: 'set', path: ['writingModel'], value: {
-      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, review: 'inherit', continuity: 'inherit',
+      settings: 'inherit', planning: 'inherit', body: { provider: 'deepseek', model: 'reasoner' }, polish: 'inherit', review: 'inherit', continuity: 'inherit',
     } },
     { op: 'set', path: ['stageReasoningEffort'], value: { body: 'medium' } },
   ])
@@ -175,7 +197,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
   ])
   expect(buildResetSettingsOps().map(op => op.path[0])).toEqual([
     'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-    'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+    'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
     'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
     'characterReview', 'bodyPatchFallback', 'previewDirectory',
   ])

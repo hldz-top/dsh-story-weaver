@@ -9,7 +9,7 @@ import { buildStagePrompt } from '../src/stage-prompts.ts'
 import { call } from './support/model.ts'
 import { useStageFixture } from './support/stage-fixture.ts'
 
-const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot']
+const kinds: readonly StagePromptKind[] = ['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'polish', 'continuity', 'continuity-snapshot']
 
 it.each(kinds)('publishes %s through the installed native object-schema validator', kind => {
   expect(() => assertObjectJsonSchema(nativeStageOutputSchema(kind))).not.toThrow()
@@ -28,6 +28,8 @@ const outputs = {
   'chapter-outline': { ...common, chapterNumber: 1, title: 'The log', throughLine: 'Recover the log.',
     constraints: [], obligations: [], scenes: [{ id: 'open-log', purpose: 'Read the record.', action: 'The keeper opens the log.', obligationIds: [] }] },
   body: { ...common, chapterNumber: 1, scenes: [{ sceneId: 'open-log', text: 'The keeper opens the log.' }] },
+  // The polish stage returns the identical scene-array body shape.
+  polish: { ...common, chapterNumber: 1, scenes: [{ sceneId: 'open-log', text: 'The keeper opens the log.' }] },
   continuity: { ...common, chapterNumber: 1, summary: 'The log is recovered.', characters: [{ name: 'The keeper', state: 'Holds the log.' }],
     timeline: [{ event: 'The log is opened.', evidence: [citation] }], obligations: [] },
   'continuity-snapshot': { ...common, chapterNumber: 1, characterStatus: [{ name: 'The keeper', status: 'Holds the log.' }], unrecoveredForeshadowing: [], usedPlotBridges: [{ note: 'The log was opened.' }] },

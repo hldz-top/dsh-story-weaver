@@ -130,7 +130,9 @@ export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: Pr
               : kind === 'continuity' && promptVersion < 9 ? continuitySchemaLegacy
                 : kind === 'continuity' ? continuityPublished
                   : kind === 'continuity-snapshot' ? snapshotPublished
-                    : StageOutputSchemas[kind]
+                    // The body-polish stage returns the identical scene-array body shape.
+                    : kind === 'polish' ? StageOutputSchemas.body
+                      : StageOutputSchemas[kind]
   const projected = projectNativeStageSchema(z.toJSONSchema(schema, { io: 'input' }))
   // Versions 1–15 keep publishing their exact artifact-reference pattern; eight-character ids arrive with version 16.
   const legacy = options?.legacyReferenceDigest !== false

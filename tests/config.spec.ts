@@ -56,6 +56,8 @@ it('keeps the default preview directory relative to the Session workspace', () =
   expect(new Story.Config().bodyPatchFallback).toBe(false)
   // A new run pauses once after the whole book outline unless the operator or a tool call says otherwise.
   expect(new Story.Config().outlineReviewPause).toBe('book-outline')
+  // The sixth writing stage is on for new runs; stored runs without the field stay off.
+  expect(new Story.Config().polishEnabled).toBe(true)
 })
 
 it('accepts one stage reasoning effort for every stage or a map that overrides one class', () => {
@@ -68,6 +70,8 @@ it('accepts one stage reasoning effort for every stage or a map that overrides o
   expect(withEffort({ planning: 'high', body: 'max', settings: 'xhigh', continuity: 'medium' }).stageReasoningEffort).toEqual({
     planning: 'high', body: 'max', settings: 'xhigh', continuity: 'medium',
   })
+  // The optional sixth stage names its own effort; no other role's effort is implied.
+  expect(withEffort({ polish: 'medium' }).stageReasoningEffort).toEqual({ polish: 'medium' })
   expect(() => withEffort('   ')).toThrow()
   expect(() => withEffort({ review: ' ' })).toThrow()
 })
@@ -132,7 +136,7 @@ it('admits a host object route that names opencode-go, while the plugin still re
   await ctx.plugin(LocalFileSystem, { cwd: root })
   // A provider and model chosen from the host catalog is the host's decision, not this plugin's. The route is admitted;
   // executeStage checks that the provider is registered on the host.
-  const writingModel = { settings: 'inherit' as const, planning: 'inherit' as const, body: { provider: 'opencode-go', model: 'strong' }, review: 'inherit' as const, continuity: 'inherit' as const }
+  const writingModel = { settings: 'inherit' as const, planning: 'inherit' as const, body: { provider: 'opencode-go', model: 'strong' }, polish: 'inherit' as const, review: 'inherit' as const, continuity: 'inherit' as const }
   await ctx.plugin(Story, new Story.Config({ ...new Story.Config(), writingModel }))
   expect(ctx.get('story')).toBeDefined()
   expect(ctx.get('storyRunner')?.limits.writingModel).toEqual(writingModel)
@@ -166,11 +170,11 @@ it('applies a live Cordis volatile writingModel update to the running runner lim
   // A Settings save commits a validated volatile snapshot; the running runner must read it on the next stage.
   reference[volatileWrite]({
     settings: { provider: 'host-catalog', model: 'settings-live' },
-    planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit',
+    planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit',
   })
   expect(runner.limits.writingModel).toEqual({
     settings: { provider: 'host-catalog', model: 'settings-live' },
-    planning: 'inherit', body: 'inherit', review: 'inherit', continuity: 'inherit',
+    planning: 'inherit', body: 'inherit', polish: 'inherit', review: 'inherit', continuity: 'inherit',
   })
   reference[volatileWrite]({ planning: { provider: 'host-catalog', model: 'planner-live' }, body: 'inherit' })
   expect(runner.limits.writingModel).toEqual(normalizeWritingModel({ planning: { provider: 'host-catalog', model: 'planner-live' }, body: 'inherit' }))

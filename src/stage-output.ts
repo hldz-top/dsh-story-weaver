@@ -363,7 +363,8 @@ export const chapterOutlineSchemaV1 = chapterOutlineSchemaLegacy.omit({ stateNot
 /** Model response schemas; use z.toJSONSchema(schema, { io: 'input' }) for the branded identifier parsers. */
 export const StageOutputSchemas = {
   settings: settingsSchema, review: reviewSchema, 'book-outline': bookOutlineSchema, 'chapter-outline': chapterOutlineSchema,
-  body: bodySchema, continuity: continuitySchema, 'continuity-snapshot': continuitySnapshotSchema,
+  body: bodySchema, // The optional body-polish stage rewrites approved prose and returns the identical body shape.
+  polish: bodySchema, continuity: continuitySchema, 'continuity-snapshot': continuitySnapshotSchema,
 } as const
 
 function reviewUsesCharacter(value: { readonly checks: readonly { readonly category: string }[]; readonly issues: readonly { readonly category: string }[] }): boolean {

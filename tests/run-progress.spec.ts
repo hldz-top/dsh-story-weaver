@@ -29,6 +29,8 @@ describe('repair rounds named by a durable stage key', () => {
     ['body/1/candidate/0', 0],
     ['body/1/candidate/3', 3],
     ['body/1/review/citations', 1],
+    ['polish/1/candidate/1', 1],
+    ['polish/1/repair/1', 1],
     ['chapter-outline/2/citation', 1],
     ['settings/5/e5/card/1', 1],
     ['revision/artifact_22222222-2222-4222-8222-222222222222/body/2', 0],
@@ -41,6 +43,8 @@ describe('repair rounds named by a durable stage key', () => {
 describe('the chapter a stage key names', () => {
   it.each([
     ['body/3/candidate/1', 3],
+    ['polish/3/candidate/0', 3],
+    ['polish/2/candidate/1', 2],
     ['body/2', 2],
     ['chapter-outline/1', 1],
     ['continuity/12', 12],
@@ -171,6 +175,21 @@ describe('the tracker snapshot', () => {
     done.tracker.settle('completed')
     expect(done.emitted.at(-1)!.chapters.map(chapter => chapter.status)).toEqual(['completed', 'completed', 'completed'])
     expect(done.emitted.at(-1)!.status).toBe('completed')
+  })
+
+  it('treats body polish as an in-flight chapter state that only a real failure marks failed', () => {
+    const { tracker, emitted } = trackerOf()
+    tracker.start()
+    tracker.chapter(2, 'polish', { stepLabel: '第2章正文润色' })
+    expect(emitted.at(-1)!.chapters.find(chapter => chapter.chapterNumber === 2)).toEqual({ chapterNumber: 2, status: 'polish', stepLabel: '第2章正文润色' })
+    // A paused run is not a failure: the polishing chapter keeps its state.
+    tracker.settle('awaiting_approval')
+    expect(emitted.at(-1)!.chapters.find(chapter => chapter.chapterNumber === 2)).toMatchObject({ status: 'polish' })
+    const failed = trackerOf()
+    failed.tracker.start()
+    failed.tracker.chapter(2, 'polish')
+    failed.tracker.settle('failed')
+    expect(failed.emitted.at(-1)!.chapters.find(chapter => chapter.chapterNumber === 2)).toEqual({ chapterNumber: 2, status: 'failed' })
   })
 
   it('carries the exact model a running step names and omits it when the step follows the session', () => {

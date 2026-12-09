@@ -13,7 +13,7 @@ export type StageReasoningEffortValue = 'minimal' | 'low' | 'medium' | 'high' | 
 export type StageEffortChoice = StageReasoningEffortValue | 'inherit'
 
 /** Stage classes that may name their own effort. Research execution keeps the parent session's effort. */
-export const stageEffortRoles = ['settings', 'planning', 'body', 'review', 'continuity'] as const
+export const stageEffortRoles = ['settings', 'planning', 'body', 'polish', 'review', 'continuity'] as const
 
 /** One configurable stage class. */
 export type StageEffortRole = typeof stageEffortRoles[number]
@@ -30,6 +30,7 @@ export type StageReasoningEffort =
     readonly settings?: StageEffortChoice
     readonly planning?: StageEffortChoice
     readonly body?: StageEffortChoice
+    readonly polish?: StageEffortChoice
     readonly review?: StageEffortChoice
     readonly continuity?: StageEffortChoice
   }
@@ -70,5 +71,6 @@ export function replacementEffort(base: StageReasoningEffortValue | undefined, r
 }
 
 function fallback(role: StageEffortRole | undefined): StageReasoningEffortValue | undefined {
+  // Only a review has a code default. A polish child follows the model default unless the deployment selects an effort.
   return role === 'review' ? DEFAULT_REVIEW_EFFORT : undefined
 }

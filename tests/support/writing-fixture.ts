@@ -33,7 +33,7 @@ const artifactRef = z.strictObject({ id: artifactIdSchema, kind: z.enum(artifact
 const promptData = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('research'), novelId: novelIdSchema, briefArtifactId: artifactIdSchema, purpose: z.string(), inputs: z.array(artifactRef), requestId: requestIdSchema, necessity: researchNecessitySchema.optional() }),
   z.object({ kind: z.literal('research-planning'), novelId: novelIdSchema, briefArtifactId: artifactIdSchema, purpose: z.string(), inputs: z.array(artifactRef), requestId: requestIdSchema, outputTarget: z.record(z.string(), z.unknown()) }),
-  z.object({ kind: z.enum(['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'continuity', 'continuity-snapshot']), novelId: novelIdSchema, inputs: z.array(promptInput), task: z.string(), requirements: z.array(z.string()) }),
+  z.object({ kind: z.enum(['settings', 'review', 'book-outline', 'chapter-outline', 'body', 'polish', 'continuity', 'continuity-snapshot']), novelId: novelIdSchema, inputs: z.array(promptInput), task: z.string(), requirements: z.array(z.string()) }),
   z.object({ kind: z.literal('review-citation-repair'), novelId: novelIdSchema, inputs: z.array(promptInput), items: z.array(z.object({ location: z.string(), claim: z.record(z.string(), z.unknown()), rejected: z.array(z.object({ artifactId: z.string(), quote: z.string(), hostReason: z.string() })) })) }),
 ])
 const taskSchema = z.object({
@@ -139,6 +139,8 @@ function required<T>(value: T | undefined, label: string): T {
 
 /** Marker of the version-19 plain-prose body brief; that channel has no TASK_DATA/HOST_INPUTS envelope. */
 const PLAIN_PROSE_MARKER = '# 写作要求'
+/** Suffix the fixture's deterministic polish reply adds to every approved scene. */
+const POLISH_MARKER = '润色定稿'
 /** One scene marker line of a version-19 body reply. */
 const PLAIN_SCENE_MARKER = /^===\s*SCENE\s+([^\s=]+)\s*===$/gmu
 
@@ -427,6 +429,18 @@ function generate(state: ChildState): object {
       }
       return { ...base, chapterNumber, scenes }
     }
+    case 'polish': {
+      // The approved draft is the first prose input; its `stored` text is the exact body artifact the host published.
+      const sceneIds = required(task.sceneIds, 'sceneIds')
+      const draft = [...state.sources.values()].find(item => item.kind === 'body')
+      if (draft?.stored === undefined) throw new Error('Polish fixture requires its approved draft input')
+      const body = StageOutputSchemas.body.parse(JSON.parse(draft.stored))
+      if (body.scenes.length !== sceneIds.length || body.scenes.some((scene, index) => scene.sceneId !== sceneIds[index])) {
+        throw new Error('Polish fixture scene plan differs from the approved draft')
+      }
+      // A deterministic marker proves which artifact continuity and application actually read, without changing the story.
+      return { ...base, chapterNumber: body.chapterNumber, scenes: body.scenes.map((scene, index) => ({ sceneId: scene.sceneId, text: `${scene.text}（${POLISH_MARKER}·第${index + 1}场）` })) }
+    }
     case 'review': {
       const reviewed = required(task.reviewed, 'reviewed')
       if (task.checklistItems !== undefined) return { ...base, reviewed, items: task.checklistItems.map(item => ({ id: item.id, status: 'pass' as const })) }
@@ -601,7 +615,9 @@ export async function useWritingFixture(options: WritingFixtureOptions = {}) {
   await fixture.ctx.plugin(Present, new Present.Config())
   await registerStageDeliveryProjection(fixture.ctx)
   // Existing runner cases complete in one pass: the outline approval pause is off unless a test asks for it.
-  const executionLimits: RunExecutionLimits = { stageProvider: 'stage-spawn', maxDelegationDepth: 2, maxStageRequests: 100, stageTimeoutMs: 10_000, maxParallelStages: 2, settingsCandidateCount: 1, maxRepairAttempts: 1, minChapterWords: 3000, maxChapterWords: 5000, researchEnabled: true, researchBudgetFloor: 1, outlineReviewPause: 'none', ...options.executionLimits }
+  const executionLimits: RunExecutionLimits = { stageProvider: 'stage-spawn', maxDelegationDepth: 2, maxStageRequests: 100, stageTimeoutMs: 10_000, maxParallelStages: 2, settingsCandidateCount: 1, maxRepairAttempts: 1, minChapterWords: 3000, maxChapterWords: 5000, researchEnabled: true, researchBudgetFloor: 1, outlineReviewPause: 'none',
+    // The sixth stage stays off unless a test opts in, so every existing fixture run keeps its exact stage sequence.
+    polishEnabled: false, ...options.executionLimits }
   // The external planning decision spends one native web call per research child, so it keeps a budget for a full run.
   // The default decision is input-only and spends none, which keeps the call-floor cases meaningful.
   const service = await openWritingService(fixture.ctx.storageDomain, { maxArtifactBytes: 262_144, maxReadChars }, { maxResearchQuestions: 12, maxResearchCalls: options.researchPlanning === 'external-required' ? 96 : 4, maxResearchSources: 8, maxEvidenceChars: 8192, maxResearchLogEvents: 2048 }, executionLimits)

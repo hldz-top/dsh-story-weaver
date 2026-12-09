@@ -47,15 +47,17 @@ const runSchema = {
         { type: 'string' },
         { type: 'object', additionalProperties: false, properties: {
           settings: { type: 'string' }, planning: { type: 'string' }, body: { type: 'string' },
-          review: { type: 'string' }, continuity: { type: 'string' },
+          polish: { type: 'string' }, review: { type: 'string' }, continuity: { type: 'string' },
         } },
       ] },
       aiToneRepairFloor: { type: 'string', enum: ['hint', 'notice', 'heavy'] },
       researchEnabled: { type: 'boolean' }, researchBudgetFloor: { type: 'integer' },
       outlineReviewPause: { type: 'string', enum: ['book-outline', 'chapter-outline', 'none'] },
+      polishEnabled: { type: 'boolean' },
       writingModel: { type: 'object', additionalProperties: false, properties: {
         settings: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         planning: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
+        polish: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         review: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         body: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         continuity: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
@@ -131,15 +133,19 @@ export function registerRunTools(ctx: Context, service: WritingService, runner: 
     throughChapter: { ...integer, description: 'Last requested chapter, fromChapter <= throughChapter <= chapterCount.' },
     pauseAfterOutline: { type: 'string', enum: ['book-outline', 'chapter-outline', 'none'],
       description: 'Override this run\'s outline approval pause. book-outline pauses once after the whole book outline passes review, chapter-outline pauses after each batch of chapter outlines, none writes straight through. Omitted keeps the plugin setting.' } } as const
+  // The optional sixth stage is a run policy, so one write/update call may override the plugin setting for that run.
+  const writeParameters = { ...startParameters,
+    polishEnabled: { type: 'boolean', description: 'Override this run\'s body polish: true polishes every reviewed chapter before continuity, false writes the reviewed draft straight through. Omitted keeps the plugin setting, and a stored run keeps the value it captured.' } } as const
   for (const mode of ['write', 'update'] as const) {
     ctx.effect(() => ctx.tools.register(defineStoryTool({
       name: `story_${mode}`, description: mode === 'write'
-        ? 'Write the explicit chapter range using the exact current creative brief and selected settings roots. Runs research, generation, review and bounded repair, returning terminal progress. Reuse requestId only for an identical request.'
+        ? 'Write the explicit chapter range using the exact current creative brief and selected settings roots. Runs research, generation, review and bounded repair, then optional body polish, returning terminal progress. Reuse requestId only for an identical request.'
         : 'Explicitly authorize updating the requested chapter range after upstream changes. Retains historical versions and returns terminal run progress. Reuse requestId only for an identical request.',
-      parameters: startParameters, output: { schema: runSchema, render: renderJson },
+      parameters: writeParameters, output: { schema: runSchema, render: renderJson },
       async execute(args, exec) {
         return runValue(await runner.start(exec, { ...args, novelId: parseToolNovelId(args.novelId), briefArtifactId: parseToolBriefArtifactId(args.briefArtifactId),
-          requestId: parseToolRequestId(args.requestId), mode, ...(args.pauseAfterOutline === undefined ? {} : { pauseAfterOutline: args.pauseAfterOutline }) }))
+          requestId: parseToolRequestId(args.requestId), mode, ...(args.pauseAfterOutline === undefined ? {} : { pauseAfterOutline: args.pauseAfterOutline }),
+          ...(args.polishEnabled === undefined ? {} : { polishEnabled: args.polishEnabled }) }))
       },
     })))
   }

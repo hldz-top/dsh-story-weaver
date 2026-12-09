@@ -27,9 +27,11 @@ export { assembleTieredMemory, DEFAULT_ARCHIVE_CHARS, DEFAULT_RECENT_CHAPTERS, i
 export type { TieredMemory, TieredMemoryOptions, TieredMemorySnapshot, TieredMemoryStats } from './memory-budget.ts'
 export type * from './settings.ts'
 export type * from './manuscript.ts'
-export { WritingRunner } from './writing-runner.ts'
+export { WritingRunner, effectivePolishEnabled } from './writing-runner.ts'
 export { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
 export { openRunStore, OUTLINE_REVIEW_PAUSE_VALUES } from './run-store.ts'
+export { POLISH_WORD_DRIFT_RATIO, scanAiTone, validatePolishedBody } from './body-polish.ts'
+export type { PolishGuardrailInput, PolishGuardrailResult } from './body-polish.ts'
 export type { OutlineReviewPause } from './outline-pause.ts'
 export type * from './run-store.ts'
 export { appendPacingAdvisory, chapterPacingAdvisory, diagnoseNovelPacing, pacingGrade } from './platform-diagnostics.ts'
@@ -114,8 +116,8 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
   aiToneRepairFloor: AiToneRepairFloor
   /**
    * Writing-stage model route. `inherit` uses the parent Agent's configured model and subscription for every stage.
-   * A map names settings, planning, body, review and continuity. Omitted roles inherit. A role names a host provider
-   * and model from the host's own catalog; research planning and external research follow the planning role.
+   * A map names settings, planning, body, polish, review and continuity. Omitted roles inherit. A role names a host
+   * provider and model from the host's own catalog; research planning and external research follow the planning role.
    * A plain string other than `inherit` is rejected: a route needs both a provider and a model.
    */
   writingModel: string | {
@@ -123,6 +125,7 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
     planning?: 'inherit' | { provider: string; model: string }
     review?: 'inherit' | { provider: string; model: string }
     body?: 'inherit' | { provider: string; model: string }
+    polish?: 'inherit' | { provider: string; model: string }
     continuity?: 'inherit' | { provider: string; model: string }
   }
   /**
@@ -136,9 +139,11 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
    */
   researchBudgetFloor: number
   /**
-   * Reasoning effort for stage children: one non-blank value for every stage, or a map of settings, planning, body, review and continuity.
+   * Reasoning effort for stage children: one non-blank value for every stage, or a map of settings, planning, body,
+   * polish, review and continuity.
    * `inherit` follows the parent session and, on review, cancels the default low effort.
-   * Omitted, a review runs at low effort and every other stage inherits the parent Agent's effort.
+   * Omitted, a review runs at low effort, a polish child follows the model default, and every other stage inherits the
+   * parent Agent's effort.
    */
   stageReasoningEffort?: StageReasoningEffort
   /**
@@ -148,6 +153,13 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
    * through. Frozen into each new run; a stored run without the field never pauses.
    */
   outlineReviewPause: OutlineReviewPause
+  /**
+   * Run the optional sixth writing stage on new runs. Default true: a chapter whose body passed system review is
+   * polished before continuity extraction and application. Frozen into each new run; a stored run without the field
+   * never polishes, so an upgrade does not change how an existing run writes. A single tool call may override it with
+   * `polishEnabled` on `story_write` / `story_update`.
+   */
+  polishEnabled: boolean
 }
 
 /** A host effort id. Blank and whitespace-only text are not selectable. */
@@ -167,6 +179,7 @@ const configSchema = z.object({
     effortId,
     z.object({
       settings: effortId.required(false), planning: effortId.required(false), body: effortId.required(false),
+      polish: effortId.required(false),
       review: effortId.required(false), continuity: effortId.required(false),
     }),
   ]).required(false).volatile() as unknown as z<StageReasoningEffort>,
@@ -208,6 +221,7 @@ const configSchema = z.object({
   writingModel: z.any().default('inherit').volatile(),
   researchEnabled: z.boolean().default(false).volatile(),
   outlineReviewPause: z.union([z.const('book-outline'), z.const('chapter-outline'), z.const('none')]).default('book-outline').volatile(),
+  polishEnabled: z.boolean().default(true).volatile(),
   researchBudgetFloor: z.number().default(1),
   maxResearchQuestions: z.number().default(12),
   maxResearchCalls: z.number().default(12),
@@ -260,6 +274,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (!Number.isSafeInteger(initial.researchBudgetFloor) || initial.researchBudgetFloor < 0) throw new Error('researchBudgetFloor must be a finite nonnegative integer')
   if (typeof initial.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
   if (!OUTLINE_REVIEW_PAUSE_VALUES.includes(initial.outlineReviewPause)) throw new Error('outlineReviewPause must be book-outline, chapter-outline, or none')
+  if (typeof initial.polishEnabled !== 'boolean') throw new Error('polishEnabled must be a boolean')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
   registerSettingsPresentation(ctx)
   const logger = ctx.logger('dsh-story')
@@ -364,6 +379,7 @@ function scalarExecutionLimits(config: Config): Omit<RunExecutionLimits, 'writin
     minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
     aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor,
     researchEnabled: config.researchEnabled, outlineReviewPause: config.outlineReviewPause, researchBudgetFloor: config.researchBudgetFloor,
+    polishEnabled: config.polishEnabled,
   }
 }
 

@@ -21,7 +21,7 @@ const BATCH_KEY = new RegExp('^settings/batch/([^/]+)(?:/(.*))?$', 'u')
 /** `revision/<baseArtifactId>/...`: a repair of an already applied artifact. */
 const REVISION_PREFIX = new RegExp('^revision/[^/]+/', 'u')
 /** The manuscript prefixes `src/writing-runner.ts` actually builds. There is no `chapter/` or `chapters/` prefix. */
-const MANUSCRIPT_KEY = new RegExp('^(book-outline|chapter-outline|body|continuity|continuity-snapshot)/([^/]+)(/.*)?$', 'u')
+const MANUSCRIPT_KEY = new RegExp('^(book-outline|chapter-outline|body|polish|continuity|continuity-snapshot)/([^/]+)(/.*)?$', 'u')
 /** A chapter number segment. */
 const CHAPTER_NUMBER = new RegExp('^[0-9]+$', 'u')
 /** One settings-dimension code inside an arbitrary key. */
@@ -76,7 +76,7 @@ function citationStep(key: string): string {
  * @returns The chapter or document the repaired evidence belongs to, or null when the key names none.
  */
 function citationScope(key: string): string | null {
-  const chapter = /(?:^|\/)(?:chapter-outline|body|continuity|continuity-snapshot)\/([0-9]+)(?:\/|$)/u.exec(key)
+  const chapter = /(?:^|\/)(?:chapter-outline|body|polish|continuity|continuity-snapshot)\/([0-9]+)(?:\/|$)/u.exec(key)
   if (chapter !== null) return `第${Number(chapter[1])}章`
   if (key.startsWith('book-outline/') || key === 'book-outline') return '全书大纲'
   const dimension = DIMENSION_KEY.exec(key)
@@ -162,6 +162,7 @@ function manuscriptStep(key: string): string | null {
   const chapter = `第${Number(target)}章`
   if (kind === 'chapter-outline') return chapterOutlineStep(chapter, tail)
   if (kind === 'body') return bodyStep(chapter, tail)
+  if (kind === 'polish') return polishStep(chapter, tail)
   if (kind === 'continuity') return continuityStep(chapter, tail)
   return `${chapter}快照`
 }
@@ -206,6 +207,18 @@ function bodyStep(chapter: string, tail: string): string {
   if (hasPatchSegment(tail)) return `${chapter}正文补丁`
   const round = roundOf(tail)
   return round > 0 ? `${chapter}正文返修${round}` : `${chapter}正文`
+}
+
+/**
+ * @param chapter - `第N章`.
+ * @param tail - The part after `polish/<N>`.
+ * @returns The chapter body-polish step. `candidate/0` and `repair/0` are the first polish; a positive round is a
+ * repaired polish, because the host allows exactly one guardrail retry.
+ */
+function polishStep(chapter: string, tail: string): string {
+  const repair = /\/repair\/([0-9]+)(?:\/|$)/u.exec(tail)
+  const round = repair === null ? roundOf(tail) : Number(repair[1])
+  return round > 0 ? `${chapter}润色返修${round}` : `${chapter}正文润色`
 }
 
 /**
