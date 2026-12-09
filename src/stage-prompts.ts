@@ -63,12 +63,18 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * instructions to the settings batch draft, consistency review and repair prompts, so a model never has to guess what
  * a dimension code such as `g1` or `g2` means and never substitutes another topic for it. Versions 1–20 stay
  * byte-identical for resume.
+ * Version 22, for new runs only, makes a book outline a reader-facing document. Its `contentMarkdown` opens with
+ * `## 故事简介` in 150–300 characters of plain, vivid Chinese (who the protagonist is, the concrete trouble that starts
+ * the story, how they respond, the escalating stakes and where it lands) and then `## 分章剧情梗概` with 2–3 plain
+ * sentences per chapter, while structural vocabulary and tracking identities stay in the structured JSON fields. Its
+ * review gains one advisory note for a document that skips the plain story or hides it behind structural jargon; that
+ * note never blocks. Versions 1–21 keep their prompt bytes and published schemas.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 21
+export const CURRENT_PROMPT_VERSION: PromptVersion = 22
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'continuity' | 'continuity-snapshot'
@@ -320,6 +326,8 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   if (version >= 19 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V19)
   // Version 20 appends the editor-in-chief dramatic-tension checks after the version-19 plan-is-not-prose rule.
   if (version >= 20 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V20)
+  // Version 22 adds the advisory plain-language story note to a book-outline review; it never blocks.
+  if (version >= 22 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V22)
   return lines
 }
 
@@ -386,6 +394,28 @@ const BOOK_OUTLINE_V18 = [
  */
 const BOOK_OUTLINE_V20 = [
   '每章必须形成一条完整的情绪波浪：压抑或外部阻力 → 蓄势拉锯 → 反转或爽点兑现 → 新的悬念。严禁把整章安排成一路顺风、没有阻力的流水账或种田记账；大爽点兑现之前，必须先拉满压迫、赌注与代价，再让转机把局势掀翻。',
+]
+
+/**
+ * Version 22 book outlines are a document a reader can enjoy, not a planning worksheet. `contentMarkdown` opens with
+ * `## 故事简介` in plain Chinese that tells who the protagonist is, the concrete trouble that starts the story, how
+ * they respond, the stakes that keep escalating and where it lands, and then `## 分章剧情梗概` with 2–3 plain
+ * sentences per chapter. Structural and editorial vocabulary belongs to the JSON fields, so the reader never meets
+ * 起势弧, 三幕式, 价值极性翻转, 义务ID or 阶段目标 in the prose. Versions 1–21 keep the version-6/18/20 text only.
+ */
+const BOOK_OUTLINE_V22 = [
+  'contentMarkdown 是给读者看的文档，不是给作者或审校看的工作表。它必须以「## 故事简介」开头，用自然、好读的中文讲一段故事（150–300 个汉字）：主角是谁、开头撞上什么具体的麻烦或变故、他/她怎么应对、之后压力与赌注如何一层层加码、故事最后落在哪里。像把一本好书推荐给朋友那样说人话，有人物、有画面、有悬念，不要写成内容提要或设定说明。',
+  '「## 故事简介」之后必须接「## 分章剧情梗概」：按章节顺序，每章用 2–3 句大白话讲清这一章实际发生了什么、主角怎么反应、章末停在哪个悬念或变故上。读者只读这段就能看懂人物与事件，不需要任何编号、评分或字段名。',
+  '严禁在 contentMarkdown 里出现结构性、审校性或机器跟踪术语，包括但不限于「起势弧」「三幕式」「价值极性翻转」「义务ID」「阶段目标」「核心矛盾递进」「文本框架」「结构化节点」；也不要用「本章承担……功能」「该节点用于……」这类结构说明代替剧情。必做事件（chapters[].obligations）、章节写作目的（chapters[].purpose）、人物弧线（characterArcs）与结局（ending）等正式约定和机器跟踪信息一律留在结构化 JSON 字段里，contentMarkdown 只讲故事本身。',
+]
+
+/**
+ * Version 22 book-outline reviews gain one light advisory note. A reader-facing document that carries no plain-language
+ * story overview, or that tells the story through structural jargon instead of events, is a style defect worth
+ * recording but never a reason to reject the outline or start a repair. Versions 1–21 keep their previous review text.
+ */
+const REVIEW_BOOK_OUTLINE_V22 = [
+  '本稿的 contentMarkdown 是给读者看的：它应以「## 故事简介」开头，用大白话讲清主角是谁、开局撞上什么麻烦或变故、怎么应对、压力如何加码、最终落在哪里，并接「## 分章剧情梗概」逐章讲实际发生的事。若 contentMarkdown 缺少这段白话故事简介，或者用「起势弧」「三幕式」「价值极性翻转」「义务ID」「阶段目标」「核心矛盾递进」「文本框架」「结构化节点」等结构或审校术语代替讲故事，记一条 category 为 style、severity 为 advisory 的问题，指出哪一段要改写成读者能读懂的剧情白话。这条只是建议，永远不得判 blocking，也不得因此拒收大纲或要求返修。',
 ]
 
 /**
@@ -493,6 +523,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if ((request.promptVersion ?? 1) >= 18) lines.push(...BOOK_OUTLINE_V18)
       // Version 20 adds the per-chapter dramatic wave after the version-18 obligation rules.
       if ((request.promptVersion ?? 1) >= 20) lines.push(...BOOK_OUTLINE_V20)
+      // Version 22 appends the plain-language reader document rules last, so they layer over the planning rules.
+      if ((request.promptVersion ?? 1) >= 22) lines.push(...BOOK_OUTLINE_V22)
       return lines
     }
     case 'chapter-outline': {

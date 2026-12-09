@@ -11,6 +11,10 @@ import type { StageInputRef } from './stage-output.ts'
 import { AI_TONE_REPAIR_FLOORS } from './ai-tone.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion } from './stage-prompts.ts'
 import { artifactIdSchema, novelIdSchema, requestIdSchema, type Actor, type NovelId } from './contracts.ts'
+import { OUTLINE_REVIEW_PAUSE_VALUES } from './outline-pause.ts'
+
+// Re-exported here so callers of the run store keep one import for its captured limits.
+export { OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause } from './outline-pause.ts'
 
 /** Opaque identity of one durable writing request. New runs carry the git-style short form; stored UUID runs stay readable. */
 export type RunId = Branded<'story-run'>
@@ -43,8 +47,31 @@ const writingModelRouteSchema = z.strictObject({
 })
 const writingModelChoiceSchema = z.union([z.literal('inherit'), writingModelRouteSchema])
 const stageEffortValueSchema = z.string().refine(value => value.trim().length > 0, 'reasoning effort must be a non-blank string')
+/** One checkpoint a paused run can wait on; `none` is not a checkpoint. */
+const outlineCheckpointSchema = z.enum(['book-outline', 'chapter-outline'])
+/** One checkpoint a run already approved by resuming from it. */
+export type OutlineCheckpoint = z.infer<typeof outlineCheckpointSchema>
+/**
+ * The approval request stored while a run waits for its author after a passing outline review. `summary` is the plain
+ * Chinese story overview extracted from the applied outline; `nextStepHint` tells the parent Agent what to present and
+ * which tool continues the run.
+ */
+const awaitingApprovalSchema = z.strictObject({
+  checkpoint: outlineCheckpointSchema,
+  // One identity per applied outline; a very long book still fits, and a paused run never stores an unbounded list.
+  artifactIds: z.array(artifactIdSchema).min(1).max(1000),
+  summary: z.string().min(1).max(8000),
+  nextStepHint: z.string().min(1).max(4000),
+})
+/** Everything a paused run needs to show its author and to resume. */
+export type OutlineApprovalRequest = z.infer<typeof awaitingApprovalSchema>
 const executionLimitsSchema = z.strictObject({
   maxRepairAttempts: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), maxParallelStages: positive,
+  /**
+   * Outline checkpoint policy captured at creation. Absent on runs stored before the field existed and on callers
+   * that pass none; those runs never pause (`none`), so history keeps its original one-pass behavior.
+   */
+  outlineReviewPause: z.enum(OUTLINE_REVIEW_PAUSE_VALUES).exactOptional(),
   // Comparison drafts on a new settings batch, and first-pass candidates on a resumed per-dimension run.
   // Absent on runs stored before the field existed; those runs use 1. Layer width stays maxParallelStages.
   settingsCandidateCount: positive.exactOptional(),
@@ -163,11 +190,16 @@ type AttemptRecord = z.infer<typeof attemptSchema>
 export type WritingAttempt = Omit<AttemptRecord, 'request'> & { readonly key: string; readonly inputRefs: readonly StageInputRef[] }
 const runSchema = z.strictObject({
   ...beginSchema.shape, serviceLimits: serviceLimitsSchema.nullable(), id: runIdSchema, limits: limitsSchema,
-  status: z.enum(['running', 'interrupted', 'completed', 'failed', 'stopped']),
+  status: z.enum(['running', 'interrupted', 'awaiting_approval', 'completed', 'failed', 'stopped']),
   startedBy: sessionIdSchema, lastResumedBy: sessionIdSchema,
   attempts: z.array(attemptSchema), error: z.string().nullable(),
+  // Set while status is 'awaiting_approval'; cleared when the run resumes or reaches a terminal status.
+  awaitingApproval: awaitingApprovalSchema.exactOptional(),
+  // Checkpoints the author already approved by resuming from them, in approval order, each at most once.
+  approvedCheckpoints: z.array(outlineCheckpointSchema).max(2)
+    .refine(items => new Set(items).size === items.length, 'Duplicate approved checkpoint').exactOptional(),
   // Prompt text version fixed at creation so a resume rebuilds identical prompts; absent on runs created before versioning (= 1).
-  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21)]).optional(),
+  promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22)]).optional(),
 })
 /** Detached progress metadata; raw stage outputs are read explicitly. */
 export type WritingRun = Omit<RunRecord, 'attempts'> & { readonly attempts: readonly WritingAttempt[] }
@@ -280,7 +312,11 @@ export class RunStore {
     return record.runs.map(runView)
   }
 
-  /** @param actor - Workspace owner. @param runId - Interrupted or terminal run. @param options - Explicit permission to replace outcome-unknown attempts. @returns Persisted resumed metadata. */
+  /**
+   * @param actor - Workspace owner. @param runId - Interrupted, stopped, failed or paused run. @param options - Explicit permission to replace outcome-unknown attempts. @returns Persisted resumed metadata.
+   * A resume from `awaiting_approval` records that checkpoint in `approvedCheckpoints` and clears the approval
+   * request, so the resumed run skips the pause it already passed and goes on to the next stage.
+   */
   async resume(actor: Actor, runId: RunId, options: { retryUnknown: boolean }): Promise<WritingRun> {
     return runView(await this.change(actor, runId, (original, record) => {
       requireServiceLimits(original)
@@ -289,8 +325,30 @@ export class RunStore {
       const holder = record.runs.find(other => other.id !== run.id && active(other))
       if (holder !== undefined) throw new ActiveRunError('Another unfinished run owns the novel', holder.id)
       if (latestAttempts(run).some(attempt => attempt.status === 'unknown') && !options.retryUnknown) fail('unknown-outcome', 'Explicit retry permission is required for unknown stage outcomes')
-      return { ...run, status: 'running', lastResumedBy: actor.sessionId, error: null,
+      const approved = run.status === 'awaiting_approval' && run.awaitingApproval !== undefined
+        ? [...new Set([...(run.approvedCheckpoints ?? []), run.awaitingApproval.checkpoint])]
+        : run.approvedCheckpoints
+      // The approval request describes only the pause being resumed; a resumed run is never still waiting.
+      const { awaitingApproval: _resumed, ...resumed } = run
+      return { ...resumed, status: 'running', lastResumedBy: actor.sessionId, error: null,
+        ...(approved === undefined ? {} : { approvedCheckpoints: approved }),
         attempts: run.attempts.map(attempt => attempt.status === 'unknown' && latestAttempts(run).some(latest => latest.id === attempt.id) ? { ...attempt, retryAuthorized: options.retryUnknown } : attempt) }
+    }))
+  }
+
+  /**
+   * @param actor - Workspace owner. @param runId - Running request that just passed an outline review. @param approval - Checkpoint, applied outline identities, plain story summary and the next-step hint.
+   * @returns The run paused at `awaiting_approval`; recording the same approval again is a no-op.
+   */
+  async pauseForApproval(actor: Actor, runId: RunId, approval: OutlineApprovalRequest): Promise<WritingRun> {
+    const parsed = awaitingApprovalSchema.parse(approval)
+    return runView(await this.change(actor, runId, run => {
+      if (run.status === 'awaiting_approval') {
+        if (isDeepStrictEqual(run.awaitingApproval, parsed)) return run
+        fail('run-state', 'Run is already awaiting a different outline approval')
+      }
+      this.requireRunning(run)
+      return { ...run, status: 'awaiting_approval', awaitingApproval: parsed }
     }))
   }
 
@@ -388,7 +446,9 @@ export class RunStore {
         return run
       }
       if (status === 'completed' && latestAttempts(run).some(attempt => attempt.status !== 'succeeded')) fail('attempt-state', 'Unfinished stages cannot complete a run')
-      return { ...run, status, error: message ?? null, attempts: run.attempts.map(attempt => attempt.status === 'prepared' || attempt.status === 'running' ? unknownAttempt(attempt) : attempt) }
+      // A settled run is never still waiting for an outline approval; approved checkpoints stay on the record.
+      const { awaitingApproval: _settled, ...settled } = run
+      return { ...settled, status, error: message ?? null, attempts: run.attempts.map(attempt => attempt.status === 'prepared' || attempt.status === 'running' ? unknownAttempt(attempt) : attempt) }
     }))
   }
 
@@ -589,6 +649,9 @@ function admitDomain(domain: Domain<typeof runDomain>): void {
       if (run.attempts.length > run.limits.maxAttempts) fail('corrupt-run', 'Persisted attempts exceed the run budget')
       const latest = latestAttempts(run)
       if (run.status === 'completed' && latest.some(attempt => attempt.status !== 'succeeded')) fail('corrupt-run', 'Completed run has unfinished stage work')
+      // The approval request exists exactly while the run waits on it; resume and finish both clear it.
+      if ((run.awaitingApproval !== undefined) !== (run.status === 'awaiting_approval')) fail('corrupt-run', 'Paused run and its outline approval request disagree')
+      if (run.awaitingApproval !== undefined && run.attempts.some(attempt => attempt.status === 'prepared' || attempt.status === 'running')) fail('corrupt-run', 'Paused run still owns an active stage attempt')
       for (const attempt of run.attempts) {
         assertObjectJsonSchema(attempt.request.outputSchema)
         if (attempts.has(attempt.id)) fail('corrupt-run', 'Stage attempt identity occurs more than once')

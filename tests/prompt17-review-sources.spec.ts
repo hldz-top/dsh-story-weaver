@@ -70,7 +70,7 @@ it('inherits the version-17 review trimming on the version-18 default run', { ti
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.status).toBe('completed')
-  expect(outcome.value.promptVersion).toBe(21)
+  expect(outcome.value.promptVersion).toBe(22)
   const reviews = [...fixture.stages.values()].filter(stage => stage.kind === 'review')
   expect(reviews.length).toBeGreaterThan(0)
   for (const stage of reviews) {

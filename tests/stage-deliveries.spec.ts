@@ -310,6 +310,30 @@ it('records live progress on the owning call and keeps it when deliveries arrive
   if (outcome.status === 'rejected') throw outcome.reason
 })
 
+it('records a clean paused run as awaiting approval and replays it with its chapter states intact', async () => {
+  const fixture = await setup()
+  const { ctx, parent, publisher } = fixture
+  const paused: Omit<StoryRunProgress, 'updatedAtSeq'> = {
+    ...liveProgress, status: 'awaiting_approval', phase: 'book-outline', completedPhases: ['settings', 'book-outline'],
+    chapters: [{ chapterNumber: 1, status: 'outline', stepLabel: '第1章章纲' }], activeSteps: [],
+  }
+  const outcome = await fixture.run(async exec => {
+    publisher.reportProgress(exec, paused)
+    const reported = ctx.sessionProjections.snapshot(parent.session).values['story-stage-deliveries']!
+    expect(reported.calls[0]!.progress).toMatchObject({ status: 'awaiting_approval', activeSteps: [] })
+    // A paused run keeps its planned chapter instead of reporting it failed.
+    expect(reported.calls[0]!.progress!.chapters).toEqual([{ chapterNumber: 1, status: 'outline', stepLabel: '第1章章纲' }])
+    await ctx.sessions.flush(parent.session)
+    const handle = await ctx.sessionPersistence.open(parent.session.id, 'read')
+    try {
+      const { events } = await handle.read()
+      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
+      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(reported)
+    } finally { await handle.close() }
+  })
+  if (outcome.status === 'rejected') throw outcome.reason
+})
+
 it('skips a malformed progress record instead of failing the projection or inventing progress', async () => {
   const fixture = await setup()
   const { ctx, parent, publisher, writingRun: run, novel } = fixture

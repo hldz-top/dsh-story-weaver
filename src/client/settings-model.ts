@@ -1,5 +1,6 @@
 /** Pure settings draft, catalog linkage and atomic configForms operations. No React. */
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
+import { OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause } from '../outline-pause.ts'
 
 /** Writing stages the settings page can route independently. */
 export const SETTINGS_STAGE_ROLES = ['settings', 'planning', 'body', 'review', 'continuity'] as const
@@ -16,6 +17,8 @@ export interface StorySettingsDraft {
   readonly stageTimeoutMinutes: number
   readonly maxRepairAttempts: number
   readonly maxParallelStages: number
+  /** Where a new run pauses for the author after an outline passed review. Default `book-outline`. */
+  readonly outlineReviewPause: OutlineReviewPause
   readonly aiToneRepairFloor: 'hint' | 'notice' | 'heavy'
   readonly aiToneBlocking: boolean
   readonly researchEnabled: boolean
@@ -56,7 +59,7 @@ const MODEL_KEY_SEPARATOR = '\u0000'
 const REPAIR_FLOORS = ['hint', 'notice', 'heavy'] as const
 const MANAGED_FIELDS = [
   'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-  'maxRepairAttempts', 'maxParallelStages', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+  'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
   'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
   'characterReview', 'bodyPatchFallback', 'previewDirectory',
 ] as const
@@ -78,6 +81,7 @@ export const DEFAULT_STORY_SETTINGS: StorySettingsDraft = {
   stageTimeoutMinutes: 10,
   maxRepairAttempts: 2,
   maxParallelStages: 3,
+  outlineReviewPause: 'book-outline',
   aiToneRepairFloor: 'heavy',
   aiToneBlocking: true,
   researchEnabled: false,
@@ -108,6 +112,7 @@ export function draftFromConfig(raw: unknown): StorySettingsDraft {
     stageTimeoutMinutes: timeoutMinutes(record.stageTimeoutMs),
     maxRepairAttempts: finiteOr(record.maxRepairAttempts, DEFAULT_STORY_SETTINGS.maxRepairAttempts),
     maxParallelStages: finiteOr(record.maxParallelStages, DEFAULT_STORY_SETTINGS.maxParallelStages),
+    outlineReviewPause: outlineReviewPauseOf(record.outlineReviewPause),
     aiToneRepairFloor: REPAIR_FLOORS.includes(record.aiToneRepairFloor as typeof REPAIR_FLOORS[number]) ? record.aiToneRepairFloor as StorySettingsDraft['aiToneRepairFloor'] : 'heavy',
     aiToneBlocking: booleanOr(record.aiToneBlocking, true),
     researchEnabled: booleanOr(record.researchEnabled, false),
@@ -181,6 +186,7 @@ export function validateStorySettingsDraft(draft: StorySettingsDraft): string | 
   if (!Number.isSafeInteger(draft.stageTimeoutMinutes) || draft.stageTimeoutMinutes < 1 || draft.stageTimeoutMinutes > 60) return 'settings.error.timeout'
   if (!Number.isSafeInteger(draft.maxRepairAttempts) || draft.maxRepairAttempts < 0 || draft.maxRepairAttempts > 10) return 'settings.error.repair'
   if (!Number.isSafeInteger(draft.maxParallelStages) || draft.maxParallelStages < 1 || draft.maxParallelStages > 10) return 'settings.error.parallel'
+  if (!isOutlineReviewPause(draft.outlineReviewPause)) return 'settings.error.outlineReviewPause'
   if (unsafePreviewDirectory(draft.previewDirectory)) return 'settings.error.directory'
   return null
 }
@@ -213,6 +219,7 @@ export function buildSettingsMutationOps(draft: StorySettingsDraft, base: StoryS
     ['stageTimeoutMinutes', 'stageTimeoutMs', Math.round(draft.stageTimeoutMinutes * 60_000)],
     ['maxRepairAttempts', 'maxRepairAttempts', draft.maxRepairAttempts],
     ['maxParallelStages', 'maxParallelStages', draft.maxParallelStages],
+    ['outlineReviewPause', 'outlineReviewPause', draft.outlineReviewPause],
     ['aiToneRepairFloor', 'aiToneRepairFloor', draft.aiToneRepairFloor],
     ['aiToneBlocking', 'aiToneBlocking', draft.aiToneBlocking],
     ['researchEnabled', 'researchEnabled', draft.researchEnabled],
@@ -263,6 +270,16 @@ function effortsFrom(value: unknown): StorySettingsDraft['efforts'] {
     if (typeof choice === 'string' && choice.trim().length > 0) next[role] = choice
   }
   return next
+}
+
+/** @param value - Untrusted stored policy. @returns It when it is one supported checkpoint policy, otherwise the plugin default. */
+function outlineReviewPauseOf(value: unknown): OutlineReviewPause {
+  return isOutlineReviewPause(value) ? value : DEFAULT_STORY_SETTINGS.outlineReviewPause
+}
+
+/** @param value - Untrusted value. @returns Whether it is one supported outline checkpoint policy. */
+function isOutlineReviewPause(value: unknown): value is OutlineReviewPause {
+  return typeof value === 'string' && (OUTLINE_REVIEW_PAUSE_VALUES as readonly string[]).includes(value)
 }
 
 function findModel(catalog: StoryModelCatalog | undefined, route: { provider: string; model: string }): StoryCatalogModel | undefined {

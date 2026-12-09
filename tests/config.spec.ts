@@ -54,6 +54,8 @@ it('keeps the default preview directory relative to the Session workspace', () =
   expect(new Story.Config().maxCastCardChars).toBe(1200)
   expect(new Story.Config().characterReview).toBe(true)
   expect(new Story.Config().bodyPatchFallback).toBe(false)
+  // A new run pauses once after the whole book outline unless the operator or a tool call says otherwise.
+  expect(new Story.Config().outlineReviewPause).toBe('book-outline')
 })
 
 it('accepts one stage reasoning effort for every stage or a map that overrides one class', () => {
@@ -220,6 +222,7 @@ it.each([
   { override: { writingModel: 'pi-ai' }, message: 'writingModel must be inherit so writing stages use the configured parent model and subscription' },
   { override: { writingModel: { body: 'opencode-go' } }, message: 'writingModel opencode-go is not provided by this plugin. OpenCode Go is a host subscription. Set writingModel to inherit so writing stages use the parent model and subscription.' },
   { override: { researchBudgetFloor: -1 }, message: 'researchBudgetFloor must be a finite nonnegative integer' },
+  { override: { outlineReviewPause: 'never' }, message: 'outlineReviewPause must be book-outline, chapter-outline, or none' },
 ])('rejects an unsupported native runtime setting: $message', async ({ override, message }) => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })

@@ -27,9 +27,14 @@ const runSchema = {
   properties: {
     id: text, novelId: text, requestId: text, briefArtifactId: text, settingsRoots: strings,
     chapterCount: integer, fromChapter: integer, throughChapter: integer, mode: { ...text, enum: ['write', 'update', 'revise'] },
-    status: { ...text, enum: ['running', 'interrupted', 'completed', 'failed', 'stopped'] },
+    status: { ...text, enum: ['running', 'interrupted', 'awaiting_approval', 'completed', 'failed', 'stopped'] },
+    awaitingApproval: { type: 'object', additionalProperties: false, properties: {
+      checkpoint: { ...text, enum: ['book-outline', 'chapter-outline'] }, artifactIds: strings,
+      summary: text, nextStepHint: text,
+    } },
+    approvedCheckpoints: { type: 'array', items: { type: 'string', enum: ['book-outline', 'chapter-outline'] } },
     revision: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: { baseArtifactId: text, instructions: text } }, { type: 'null' }] },
-    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21] },
+    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22] },
     limits: { type: 'object', required: true, additionalProperties: false, properties: { maxAttempts: integer, maxOutputBytes: integer } },
     serviceLimits: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: {
       maxArtifactBytes: integer, maxReadChars: integer, maxResearchQuestions: integer, maxResearchCalls: integer,
@@ -47,6 +52,7 @@ const runSchema = {
       ] },
       aiToneRepairFloor: { type: 'string', enum: ['hint', 'notice', 'heavy'] },
       researchEnabled: { type: 'boolean' }, researchBudgetFloor: { type: 'integer' },
+      outlineReviewPause: { type: 'string', enum: ['book-outline', 'chapter-outline', 'none'] },
       writingModel: { type: 'object', additionalProperties: false, properties: {
         settings: { oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
         planning: { required: true, oneOf: [{ type: 'string', enum: ['inherit'] }, { type: 'object', additionalProperties: false, properties: { provider: text, model: text } }] },
@@ -122,14 +128,19 @@ function runValue({ promptVersion, ...run }: WritingRun) {
 export function registerRunTools(ctx: Context, service: WritingService, runner: WritingRunner, options: { readonly allowSettingsImport?: boolean } = {}): void {
   const startParameters = { novelId: novelIdParameter, briefArtifactId: artifactIdParameter, requestId: requestIdParameter, settingsRoots: strings,
     chapterCount: { ...integer, description: 'Positive total book chapter count.' }, fromChapter: { ...integer, description: 'First requested chapter, starting at 1.' },
-    throughChapter: { ...integer, description: 'Last requested chapter, fromChapter <= throughChapter <= chapterCount.' } } as const
+    throughChapter: { ...integer, description: 'Last requested chapter, fromChapter <= throughChapter <= chapterCount.' },
+    pauseAfterOutline: { type: 'string', enum: ['book-outline', 'chapter-outline', 'none'],
+      description: 'Override this run\'s outline approval pause. book-outline pauses once after the whole book outline passes review, chapter-outline pauses after each batch of chapter outlines, none writes straight through. Omitted keeps the plugin setting.' } } as const
   for (const mode of ['write', 'update'] as const) {
     ctx.effect(() => ctx.tools.register(defineStoryTool({
       name: `story_${mode}`, description: mode === 'write'
         ? 'Write the explicit chapter range using the exact current creative brief and selected settings roots. Runs research, generation, review and bounded repair, returning terminal progress. Reuse requestId only for an identical request.'
         : 'Explicitly authorize updating the requested chapter range after upstream changes. Retains historical versions and returns terminal run progress. Reuse requestId only for an identical request.',
       parameters: startParameters, output: { schema: runSchema, render: renderJson },
-      async execute(args, exec) { return runValue(await runner.start(exec, { ...args, novelId: parseToolNovelId(args.novelId), briefArtifactId: parseToolBriefArtifactId(args.briefArtifactId), requestId: parseToolRequestId(args.requestId), mode })) },
+      async execute(args, exec) {
+        return runValue(await runner.start(exec, { ...args, novelId: parseToolNovelId(args.novelId), briefArtifactId: parseToolBriefArtifactId(args.briefArtifactId),
+          requestId: parseToolRequestId(args.requestId), mode, ...(args.pauseAfterOutline === undefined ? {} : { pauseAfterOutline: args.pauseAfterOutline }) }))
+      },
     })))
   }
   ctx.effect(() => ctx.tools.register(defineStoryTool({

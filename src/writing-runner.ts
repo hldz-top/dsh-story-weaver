@@ -8,7 +8,7 @@ import { reasoningEffortFor, replacementEffort } from './stage-effort.ts'
 import { checklistRepairDecision, isOpenChecklistCode, openChecklistItems, type OpenChecklistCode } from './open-dimension-checklist.ts'
 import { AiToneReviewBlockedError, aiTonePoisonRepairInstruction, aiToneRepairInstruction, ImportRefusedError, ImportReviewBlockedError, SettingsIncompleteError, WritingError, parseRequestId, type Actor, type ArtifactId, type ArtifactRef, type ImportItem } from './contracts.ts'
 import type { WritingService } from './service.ts'
-import { RunLimitsError, RunStoreError, type AiToneBlockRecord, type AttemptFailureKind, type RunLimitMismatch, type RunStore, type BeginRunInput, type RunExecutionLimits, type RunServiceLimits, type RunId, type WritingRun, type WritingAttempt } from './run-store.ts'
+import { RunLimitsError, RunStoreError, type AiToneBlockRecord, type AttemptFailureKind, type OutlineCheckpoint, type OutlineReviewPause, type RunLimitMismatch, type RunStore, type BeginRunInput, type RunExecutionLimits, type RunServiceLimits, type RunId, type WritingRun, type WritingAttempt } from './run-store.ts'
 import { executeDirectStage, type DirectPlainProse, type DirectStageInput } from './direct-stage.ts'
 import { executeStage, StageExecutionError, type StageRequest, type StageResult } from './stage-executor.ts'
 import { formatStageLabel } from './stage-label.ts'
@@ -51,8 +51,14 @@ import type { StageDeliveries } from './stage-deliveries.ts'
 import type { StoryRunOperation } from './stage-delivery.ts'
 import { inheritedWritingModel, stageWritingRole, writingModelFor, type WritingModelChoice, type WritingModelMap, type WritingModelRole } from './writing-model.ts'
 
-/** Author-selected scope; deployment execution limits are captured by the runner. */
-export type StartWritingInput = Omit<BeginRunInput, 'executionLimits' | 'serviceLimits' | 'revision' | 'mode'> & { readonly mode: 'write' | 'update' }
+/**
+ * Author-selected scope; deployment execution limits are captured by the runner.
+ * `pauseAfterOutline` lets one tool call override the plugin's outline approval pause for the run it starts.
+ */
+export type StartWritingInput = Omit<BeginRunInput, 'executionLimits' | 'serviceLimits' | 'revision' | 'mode'> & {
+  readonly mode: 'write' | 'update'
+  readonly pauseAfterOutline?: OutlineReviewPause
+}
 /** Operator-side runner settings; never reachable through tool arguments. */
 export interface WritingRunnerOptions {
   /**
@@ -333,9 +339,11 @@ export class WritingRunner {
     const actor = await writingActor(this.ctx, exec)
     this.admit(actor, input)
     this.requirePresentation(exec)
-    const { promptVersion, ...request } = input
+    const { promptVersion, pauseAfterOutline, ...request } = input
+    // A per-call override is captured on the run exactly like a configured value, so a resume keeps it.
+    const executionLimits = pauseAfterOutline === undefined ? this.limits : { ...this.limits, outlineReviewPause: pauseAfterOutline }
     return this.admission(async () => {
-      const run = await this.runs.begin(actor, { ...request, revision: null, executionLimits: this.limits, serviceLimits: this.serviceLimits() }, promptVersion)
+      const run = await this.runs.begin(actor, { ...request, revision: null, executionLimits, serviceLimits: this.serviceLimits() }, promptVersion)
       return this.launchAdmitted(exec, actor, run)
     })
   }
@@ -396,7 +404,8 @@ export class WritingRunner {
     const run = this.runs.get(actor, runId)
     const active = this.active.get(runId)
     if (active === undefined) {
-      if (run.status !== 'running' && run.status !== 'interrupted') return run
+      // A paused run owns no native work either, so stopping it is a clean settlement to `stopped`.
+      if (run.status !== 'running' && run.status !== 'interrupted' && run.status !== 'awaiting_approval') return run
       return this.runs.finish(actor, runId, 'stopped', 'Stopped by the author.')
     }
     active.controller.abort(new Error('Stopped by the author.'))
@@ -665,8 +674,12 @@ export class WritingRunner {
       tracker.setPhase('book-outline')
       await this.standalone(inv, { kind: 'book-outline', chapterCount: inv.run.chapterCount })
       tracker.completePhase('book-outline')
+      // The book outline is now applied (or re-applied from the author's revision), so the archive can show it.
+      // A run paused here stops before any chapter work and waits for its author's approval.
+      if (this.pausesAt(inv, 'book-outline')) return await this.pauseAfterBookOutline(inv)
       tracker.setPhase('chapter-outline')
-      await this.chapters(inv)
+      const paused = await this.chapters(inv)
+      if (paused !== undefined) return paused
       const final = this.service.getManuscript(inv.actor, inv.run.novelId)
       for (let chapter = inv.run.fromChapter; chapter <= inv.run.throughChapter; chapter++) {
         if (!final.appliedChapters.some(item => item.chapterNumber === chapter && !item.stale)) throw new WritingError('review-blocked', 'Requested chapter range is not completely applied')
@@ -725,8 +738,9 @@ export class WritingRunner {
    * Generate every requested chapter outline before any body, then write bodies in batches of at most three.
    * A body reads the outline plus snapshots of chapters applied before its batch, never an unfinished sibling.
    * After continuity is applied, the host copies that chapter's snapshot. It does not call a model.
+   * @returns The paused run when the run stops after its chapter outlines for approval, otherwise undefined.
    */
-  private async chapters(inv: Invocation): Promise<void> {
+  private async chapters(inv: Invocation): Promise<WritingRun | undefined> {
     const width = chapterBatchWidth(inv.run.executionLimits.maxParallelStages)
     const chapters = Array.from({ length: inv.run.throughChapter - inv.run.fromChapter + 1 }, (_, index) => inv.run.fromChapter + index)
     await this.ensureLeadingSnapshots(inv, inv.run.fromChapter - 1)
@@ -736,12 +750,15 @@ export class WritingRunner {
       return this.standalone(inv, { kind: 'chapter-outline', chapterNumber }, inv.run.fromChapter - 1)
     })
     inv.tracker?.completePhase('chapter-outline')
+    // A chapter-outline checkpoint pauses before any prose, so the author reads the planned chapters first.
+    if (this.pausesAt(inv, 'chapter-outline')) return await this.pauseAfterChapterOutlines(inv, chapters)
     inv.tracker?.setPhase('body')
     await this.inBatches(chapters, width, async (chapterNumber, offset) => {
       const snapshotThrough = chapterSnapshotThrough(inv.run.fromChapter + offset, inv.run.fromChapter, width)
       await this.writeChapter(inv, chapterNumber, snapshotThrough)
     })
     inv.tracker?.completePhase('body')
+    return undefined
   }
 
   private async inBatches(chapters: readonly number[], width: number, run: (chapterNumber: number, offset: number) => Promise<void>): Promise<void> {
@@ -752,6 +769,87 @@ export class WritingRunner {
       if (failures.length === 1) throw failures[0]
       if (failures.length > 1) throw new AggregateError(failures, 'A chapter batch could not complete')
     }
+  }
+
+  /**
+   * @param inv - Invocation that just applied an outline.
+   * @param checkpoint - Checkpoint this call compares against the run's captured policy.
+   * @returns Whether the run pauses here: the policy names this checkpoint and the author has not approved it yet.
+   */
+  private pausesAt(inv: Invocation, checkpoint: OutlineCheckpoint): boolean {
+    return effectiveOutlinePause(inv.run) === checkpoint && !inv.run.approvedCheckpoints?.includes(checkpoint)
+  }
+
+  /**
+   * Pause after the whole book outline passed system review. The offline archive is refreshed first, so the author
+   * can open a page that already contains this outline; the plain-language story summary and the exact next step are
+   * kept on the run, and the live card settles as `awaiting_approval` instead of a failure.
+   * @param inv - Invocation whose book outline was just applied.
+   * @returns The paused run.
+   */
+  private async pauseAfterBookOutline(inv: Invocation): Promise<WritingRun> {
+    const head = this.head(inv, { kind: 'book-outline', chapterCount: inv.run.chapterCount })
+    if (head === undefined) throw new WritingError('corrupt-artifact', 'Applied book outline is missing after its review')
+    await this.syncArchive(inv)
+    const outline = this.parseBookOutline(inv, head.artifact.id)
+    return this.pauseForApproval(inv, 'book-outline', [head.artifact.id],
+      bookOutlineStory(outline), bookOutlineNextStep(inv.run.id, head.artifact.id))
+  }
+
+  /**
+   * Pause after every requested chapter outline passed system review, before any prose is written.
+   * @param inv - Invocation whose chapter outlines were just applied.
+   * @param chapters - Every requested chapter, in order.
+   * @returns The paused run.
+   */
+  private async pauseAfterChapterOutlines(inv: Invocation, chapters: readonly number[]): Promise<WritingRun> {
+    const heads = chapters.flatMap(chapterNumber => {
+      const head = this.head(inv, { kind: 'chapter-outline', chapterNumber })
+      return head === undefined ? [] : [{ chapterNumber, artifactId: head.artifact.id }]
+    })
+    if (heads.length === 0) throw new WritingError('corrupt-artifact', 'Applied chapter outlines are missing after their review')
+    await this.syncArchive(inv)
+    const summary = heads.map(({ chapterNumber, artifactId }) => {
+      const outline = this.parseChapterOutline(inv, artifactId)
+      // A title that already opens with the chapter number is not numbered twice.
+      const heading = outline.title.startsWith(`第${chapterNumber}章`) ? outline.title : `第${chapterNumber}章 ${outline.title}`
+      return `${heading}\n${oneLine(outline.throughLine)}`
+    }).join('\n\n')
+    return this.pauseForApproval(inv, 'chapter-outline', heads.map(head => head.artifactId),
+      summary, chapterOutlinesNextStep(inv.run.id, heads))
+  }
+
+  /**
+   * @param inv - Running invocation that passed an outline review.
+   * @param checkpoint - Checkpoint its author now reviews.
+   * @param artifactIds - Exact applied outline versions this approval covers.
+   * @param summary - Plain Chinese summary of the applied outlines.
+   * @param nextStepHint - What the parent Agent presents and which tool continues the run.
+   * @returns The persisted paused run after the live card settled as `awaiting_approval`.
+   */
+  private async pauseForApproval(inv: Invocation, checkpoint: OutlineCheckpoint, artifactIds: readonly ArtifactId[], summary: string, nextStepHint: string): Promise<WritingRun> {
+    const paused = await this.runs.pauseForApproval(inv.actor, inv.run.id, {
+      checkpoint, artifactIds: [...artifactIds], summary: clampApprovalSummary(summary), nextStepHint,
+    })
+    // Paused is not failed: pending chapters keep their state and only the active step list is cleared.
+    inv.tracker?.settle('awaiting_approval')
+    return paused
+  }
+
+  /** @param inv - Invocation owning the applied outline. @param artifactId - Exact applied book-outline artifact. @returns Its admitted value. */
+  private parseBookOutline(inv: Invocation, artifactId: ArtifactId): { readonly contentMarkdown: string; readonly ending: string } {
+    const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId }).text
+    const parsed = StageOutputSchemas['book-outline'].safeParse(JSON.parse(text) as unknown)
+    if (!parsed.success) throw new WritingError('corrupt-artifact', 'Applied book outline cannot be read for its approval summary')
+    return { contentMarkdown: parsed.data.contentMarkdown, ending: parsed.data.ending }
+  }
+
+  /** @param inv - Invocation owning the applied outline. @param artifactId - Exact applied chapter-outline artifact. @returns Its admitted value. */
+  private parseChapterOutline(inv: Invocation, artifactId: ArtifactId): { readonly title: string; readonly throughLine: string } {
+    const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId }).text
+    const parsed = StageOutputSchemas['chapter-outline'].safeParse(JSON.parse(text) as unknown)
+    if (!parsed.success) throw new WritingError('corrupt-artifact', 'Applied chapter outline cannot be read for its approval summary')
+    return { title: parsed.data.title, throughLine: parsed.data.throughLine }
   }
 
   private async writeChapter(inv: Invocation, chapterNumber: number, snapshotThrough: number): Promise<void> {
@@ -2696,6 +2794,88 @@ function targetKey(target: GeneratedManuscriptTarget): string { return `${target
 function equalCodes(left: readonly string[], right: readonly string[]): boolean { return left.length === right.length && left.every((code, index) => right[index] === code) }
 function uniqueRefs(refs: readonly ArtifactRef[]): ArtifactRef[] {
   return [...new Map(refs.map(({ id, kind, revision, chars, bytes }) => [id, { id, kind, revision, chars, bytes }])).values()]
+}
+
+/** Longest plain story summary kept on a paused run, so the run JSON stays small even for an unusually long outline. */
+const MAX_APPROVAL_SUMMARY_CHARS = 3600
+/** Most chapter-outline identities named in one approval hint; the rest stay readable through story_get_manuscript. */
+const MAX_HINT_ARTIFACTS = 40
+
+/**
+ * @param run - Any run, new or stored.
+ * @returns The outline checkpoint policy it captured. A run stored before the field, or created by a caller that passed
+ * none, never pauses (`none`), so historical runs keep their original one-pass behavior on resume.
+ */
+export function effectiveOutlinePause(run: Pick<WritingRun, 'executionLimits'>): OutlineReviewPause {
+  return run.executionLimits.outlineReviewPause ?? 'none'
+}
+
+/** @param value - Text that may contain line breaks. @returns One trimmed line, so a summary line stays a single beat. */
+function oneLine(value: string): string {
+  return value.replace(/\s+/gu, ' ').trim()
+}
+
+/**
+ * @param markdown - Reader-facing Markdown.
+ * @param heading - Exact second-level heading text, without the leading `## `.
+ * @returns The section body up to the next second-level heading, or undefined when the heading is absent or blank.
+ */
+function markdownSection(markdown: string, heading: string): string | undefined {
+  const lines = markdown.split(/\r?\n/u)
+  const start = lines.findIndex(line => line.trim() === `## ${heading}`)
+  if (start < 0) return undefined
+  const body: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    if (/^##\s/u.test(line.trim())) break
+    body.push(line)
+  }
+  const text = body.join('\n').trim()
+  return text.length === 0 ? undefined : text
+}
+
+/**
+ * @param outline - Admitted book outline.
+ * @returns The plain-language `## 故事简介` section, followed by `## 分章剧情梗概` when the outline also has one, so the
+ * author reads both the story and its chapter beats. Without `## 故事简介` it returns the whole reader-facing Markdown,
+ * so an outline written on an older prompt style still gives the author something to read.
+ */
+function bookOutlineStory(outline: { readonly contentMarkdown: string; readonly ending: string }): string {
+  const story = markdownSection(outline.contentMarkdown, '故事简介')
+  if (story !== undefined) {
+    const beats = markdownSection(outline.contentMarkdown, '分章剧情梗概')
+    if (beats !== undefined) return `## 故事简介\n\n${story}\n\n## 分章剧情梗概\n\n${beats}`
+    return story
+  }
+  const markdown = outline.contentMarkdown.trim()
+  return markdown.length > 0 ? markdown : outline.ending
+}
+
+/** @param text - Extracted story text. @returns The text within the budget, with an ellipsis when it was longer. */
+function clampApprovalSummary(text: string): string {
+  const trimmed = text.trim()
+  const characters = [...trimmed]
+  if (characters.length <= MAX_APPROVAL_SUMMARY_CHARS) return trimmed
+  return `${characters.slice(0, MAX_APPROVAL_SUMMARY_CHARS).join('')}…`
+}
+
+/**
+ * @param runId - Paused write run the author resumes.
+ * @param artifactId - Exact applied book outline the author may revise.
+ * @returns Chinese instructions the parent Agent follows: present the story, invite a revision, then resume.
+ */
+function bookOutlineNextStep(runId: RunId, artifactId: ArtifactId): string {
+  return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的故事简介与分章剧情梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后请用户确认：如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
+}
+
+/**
+ * @param runId - Paused write run the author resumes.
+ * @param heads - Applied chapter outlines in chapter order.
+ * @returns Chinese instructions the parent Agent follows: present the planned chapters, invite a revision, then resume.
+ */
+function chapterOutlinesNextStep(runId: RunId, heads: readonly { readonly chapterNumber: number; readonly artifactId: ArtifactId }[]): string {
+  const shown = heads.slice(0, MAX_HINT_ARTIFACTS).map(head => `第${head.chapterNumber}章 ${head.artifactId}`).join('、')
+  const more = heads.length > MAX_HINT_ARTIFACTS ? `（只列出前 ${MAX_HINT_ARTIFACTS} 章，其余章节的 artifactId 用 story_get_manuscript 读取）` : ''
+  return `全部章纲已通过系统审核并应用，正文尚未开始。请先用自然、好读的中文把 awaitingApproval.summary 里的分章剧情梗概完整呈现给用户，不要改写成结构术语。然后请用户确认：如果用户对某一章提出修改意见，调用 story_revise，baseArtifactId 用该章的章纲（${shown}${more}），instructions 写清具体修改要求，修订通过后再次呈现并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续写作正文。`
 }
 
 /** @param code - Stage execution failure code. @returns The durable attempt classification for a refusal or a length cut-off. */

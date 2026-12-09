@@ -3,7 +3,7 @@
 /** Run fields needed to distinguish a finished request from a returned failure. */
 export interface StoryRunResult {
   readonly id: string
-  readonly status: 'running' | 'interrupted' | 'completed' | 'failed' | 'stopped'
+  readonly status: 'running' | 'interrupted' | 'awaiting_approval' | 'completed' | 'failed' | 'stopped'
   readonly error: string | null
 }
 
@@ -32,7 +32,8 @@ export function readStoryRunResult(content: unknown): StoryRunResult | undefined
   switch (value.status) {
     case 'running': case 'interrupted': case 'failed': case 'stopped':
       return { id: value.id, status: value.status, error: value.error }
-    case 'completed':
+    // A paused run finished its outline review cleanly, so it carries no error and continues on story_resume.
+    case 'completed': case 'awaiting_approval':
       return value.error === null ? { id: value.id, status: value.status, error: null } : undefined
     default: return undefined
   }

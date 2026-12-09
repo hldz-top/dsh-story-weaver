@@ -182,12 +182,14 @@ export class RunProgressTracker {
   /**
    * Settle the run. A failing or stopped settlement marks every in-flight chapter failed and keeps the breakpoint label;
    * a completed settlement marks every requested chapter completed, because the host has just verified their application.
-   * @param status - Terminal status, never `running`.
+   * An `awaiting_approval` settlement is a clean pause: pending and already planned chapters keep their state, because
+   * nothing failed, and only the active step list is cleared.
+   * @param status - Terminal or paused status, never `running`.
    */
   settle(status: Exclude<StoryRunProgressStatus, 'running'>): void {
     this.status = status
     if (status === 'completed') for (const chapterNumber of this.chapters.keys()) this.chapters.set(chapterNumber, { status: 'completed' })
-    else for (const [chapterNumber, chapter] of this.chapters) {
+    else if (status !== 'awaiting_approval') for (const [chapterNumber, chapter] of this.chapters) {
       if (chapter.status === 'outline' || chapter.status === 'body' || chapter.status === 'continuity') this.chapters.set(chapterNumber, { status: 'failed' })
     }
     this.activeSteps.clear()

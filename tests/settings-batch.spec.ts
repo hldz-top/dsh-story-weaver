@@ -112,7 +112,7 @@ it('names every dimension in task.catalog for a version-21 settings draft, consi
   const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, settingsRoots: ['g2'], chapterCount: 1, fromChapter: 1, throughChapter: 1 }))
   if (outcome.status === 'rejected') throw outcome.reason
   expect(outcome.value.status).toBe('completed')
-  expect(outcome.value.promptVersion).toBe(21)
+  expect(outcome.value.promptVersion).toBe(22)
   const stages = settingsStages(fixture)
   const draft = stages.find(stage => taskOf(stage).batch === 'draft')
   const consistency = stages.find(stage => taskOf(stage).batch === 'consistency')

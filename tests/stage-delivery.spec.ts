@@ -56,6 +56,12 @@ it('reads live progress on a delivery call and leaves a progress-free call uncha
     .toEqual({ version: 1, calls: [{ callId: 'writing-call', deliveries: [], progress: { ...progress, failedStepLabel: '中断的一步' } }] })
 })
 
+it('accepts a clean paused run as awaiting approval', () => {
+  const paused = { ...progress, status: 'awaiting_approval', phase: 'book-outline', completedPhases: ['settings'], activeSteps: [] }
+  const wirePaused = { version: 1, calls: [{ callId: 'writing-call', deliveries: [delivery], progress: paused }] }
+  expect(parseStoryStageDeliveries(wirePaused)).toEqual(wirePaused)
+})
+
 it('keeps an active-step model only when the stage names a host route', () => {
   const named = parseStoryStageDeliveries({ version: 1, calls: [{ callId: 'writing-call', deliveries: [delivery], progress }] })
   expect(named?.calls[0]?.progress?.activeSteps).toEqual([{ label: '第2章正文', repairRound: 1, chapterNumber: 2, model: 'strong-body' }])

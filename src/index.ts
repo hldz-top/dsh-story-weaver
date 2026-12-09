@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import { openWritingService, type WritingService } from './service.ts'
 import { registerWritingTools } from './tools.ts'
 import { registerResearchTools } from './research-tools.ts'
-import { openRunStore, type RunExecutionLimits } from './run-store.ts'
+import { openRunStore, OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause, type RunExecutionLimits } from './run-store.ts'
 import type { StageReasoningEffort } from './stage-effort.ts'
 import { WritingRunner } from './writing-runner.ts'
 import { registerRunTools } from './run-tools.ts'
@@ -29,7 +29,8 @@ export type * from './settings.ts'
 export type * from './manuscript.ts'
 export { WritingRunner } from './writing-runner.ts'
 export { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
-export { openRunStore } from './run-store.ts'
+export { openRunStore, OUTLINE_REVIEW_PAUSE_VALUES } from './run-store.ts'
+export type { OutlineReviewPause } from './outline-pause.ts'
 export type * from './run-store.ts'
 export { appendPacingAdvisory, chapterPacingAdvisory, diagnoseNovelPacing, pacingGrade } from './platform-diagnostics.ts'
 export type * from './platform-diagnostics.ts'
@@ -140,6 +141,13 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
    * Omitted, a review runs at low effort and every other stage inherits the parent Agent's effort.
    */
   stageReasoningEffort?: StageReasoningEffort
+  /**
+   * Where a new run pauses for the author after an outline passed system review. Default `book-outline`: the run
+   * pauses once after the whole book outline, so the plain-language story overview can be read and revised before any
+   * chapter is planned. `chapter-outline` pauses after each batch of chapter outlines, and `none` writes straight
+   * through. Frozen into each new run; a stored run without the field never pauses.
+   */
+  outlineReviewPause: OutlineReviewPause
 }
 
 /** A host effort id. Blank and whitespace-only text are not selectable. */
@@ -199,6 +207,7 @@ const configSchema = z.object({
   aiToneRepairFloor: z.union([z.const('hint'), z.const('notice'), z.const('heavy')]).default('heavy').volatile(),
   writingModel: z.any().default('inherit').volatile(),
   researchEnabled: z.boolean().default(false).volatile(),
+  outlineReviewPause: z.union([z.const('book-outline'), z.const('chapter-outline'), z.const('none')]).default('book-outline').volatile(),
   researchBudgetFloor: z.number().default(1),
   maxResearchQuestions: z.number().default(12),
   maxResearchCalls: z.number().default(12),
@@ -250,6 +259,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   normalizeWritingModel(initial.writingModel)
   if (!Number.isSafeInteger(initial.researchBudgetFloor) || initial.researchBudgetFloor < 0) throw new Error('researchBudgetFloor must be a finite nonnegative integer')
   if (typeof initial.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
+  if (!OUTLINE_REVIEW_PAUSE_VALUES.includes(initial.outlineReviewPause)) throw new Error('outlineReviewPause must be book-outline, chapter-outline, or none')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
   registerSettingsPresentation(ctx)
   const logger = ctx.logger('dsh-story')
@@ -353,7 +363,7 @@ function scalarExecutionLimits(config: Config): Omit<RunExecutionLimits, 'writin
     maxParallelStages: config.maxParallelStages, settingsCandidateCount: config.settingsCandidateCount ?? 1,
     minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
     aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor,
-    researchEnabled: config.researchEnabled, researchBudgetFloor: config.researchBudgetFloor,
+    researchEnabled: config.researchEnabled, outlineReviewPause: config.outlineReviewPause, researchBudgetFloor: config.researchBudgetFloor,
   }
 }
 

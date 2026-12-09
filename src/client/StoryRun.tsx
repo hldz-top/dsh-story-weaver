@@ -78,8 +78,8 @@ const CHAPTER_ICON: Readonly<Record<StoryRunChapterStatus, string>> = {
   pending: '○', outline: '◔', body: '◑', continuity: '◕', completed: '✓', failed: '!',
 }
 const STATUS_LABEL: Readonly<Record<StoryRunProgressStatus, StoryPreviewKey>> = {
-  running: 'run.progress.status.running', completed: 'run.progress.status.completed',
-  failed: 'run.progress.status.failed', stopped: 'run.progress.status.stopped',
+  running: 'run.progress.status.running', awaiting_approval: 'run.progress.status.awaiting_approval',
+  completed: 'run.progress.status.completed', failed: 'run.progress.status.failed', stopped: 'run.progress.status.stopped',
 }
 type ProgressPhaseState = 'done' | 'active' | 'failed' | 'pending'
 
@@ -175,11 +175,16 @@ function chapterStageLabel(status: StoryRunChapterStatus): StoryPreviewKey | und
   return undefined
 }
 
-/** @param status - The run status. @returns The status-pill colour from the native success/danger tones. */
+/**
+ * @param status - The run status.
+ * @returns The status-pill colour. A paused run is a calm, informative state with the accent link tone, never the
+ * danger tone reserved for a real failure.
+ */
 function statusTone(status: StoryRunProgressStatus): CSSProperties {
   const base: CSSProperties = { padding: '0 8px', borderRadius: 999, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', border: '1px solid var(--dsw-alias-border-primary, var(--dsw-alias-link))' }
   if (status === 'completed') return { ...base, color: successTone }
   if (status === 'failed') return { ...base, color: dangerTone }
+  if (status === 'awaiting_approval') return { ...base, color: 'var(--dsw-alias-link)', border: '1px solid var(--dsw-alias-link)' }
   return base
 }
 
@@ -219,6 +224,9 @@ function progressSection(progress: StoryRunProgress, t: StoryRunProps['t']): Rea
       <span style={secondaryStyle}>{t('run.progress.chapters', { completed: completedChapters, total: progress.chapters.length })}</span>
       <span data-progress-status={progress.status} style={statusTone(progress.status)}>{t(STATUS_LABEL[progress.status])}</span>
     </div>
+    {progress.status === 'awaiting_approval' && <div data-progress-approval="true" style={{
+      ...secondaryStyle, color: 'var(--dsw-alias-link)', borderInlineStart: '2px solid var(--dsw-alias-link)', paddingInlineStart: 8,
+    }}>{t('run.progress.awaiting-approval')}</div>}
     <div data-progress-phases="true" style={chipRowStyle}>
       {milestones.map((milestone, index) => {
         const state = phaseState(progress, milestone, index)

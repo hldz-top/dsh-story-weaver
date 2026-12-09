@@ -136,6 +136,28 @@ describe('the tracker snapshot', () => {
     expect(parseStoryRunProgress({ ...settled, updatedAtSeq: 9 })).toMatchObject({ status: 'failed', failedStepLabel: '第2章正文' })
   })
 
+  it('settles a paused run as awaiting approval without marking planned chapters failed', () => {
+    const { tracker, emitted } = trackerOf()
+    tracker.start()
+    tracker.setPhase('book-outline')
+    tracker.completePhase('settings')
+    tracker.chapter(2, 'outline', { stepLabel: '第2章章纲' })
+    tracker.beginStep({ id: 'attempt-approval', label: '第2章章纲', repairRound: 0, chapterNumber: 2 })
+    tracker.endStep('attempt-approval')
+    tracker.settle('awaiting_approval')
+    const settled = emitted.at(-1)!
+    expect(settled.status).toBe('awaiting_approval')
+    // The pause is clean: a completed chapter stays completed, a planned chapter stays planned, nothing turns red.
+    expect(settled.chapters).toEqual([
+      { chapterNumber: 1, status: 'completed' },
+      { chapterNumber: 2, status: 'outline' },
+      { chapterNumber: 3, status: 'pending' },
+    ])
+    expect(settled.activeSteps).toEqual([])
+    expect(settled).not.toHaveProperty('failedStepLabel')
+    expect(parseStoryRunProgress({ ...settled, updatedAtSeq: 11 })).toMatchObject({ status: 'awaiting_approval', phase: 'book-outline' })
+  })
+
   it('reports a stopped run the same way and a completed run as every requested chapter completed', () => {
     const stopped = trackerOf()
     stopped.tracker.start()

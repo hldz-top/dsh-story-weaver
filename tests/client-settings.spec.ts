@@ -175,7 +175,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
   ])
   expect(buildResetSettingsOps().map(op => op.path[0])).toEqual([
     'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-    'maxRepairAttempts', 'maxParallelStages', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+    'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
     'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
     'characterReview', 'bodyPatchFallback', 'previewDirectory',
   ])

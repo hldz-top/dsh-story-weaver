@@ -394,6 +394,53 @@ describe.each(['json', 'sqlite'] as const)('%s durable writing runs', backend =>
     ] })
   })
 
+  it('pauses for outline approval, survives reopen and resumes with the approved checkpoint', async () => {
+    const h = await useRunStorage(backend, limits)
+    const run = await h.store.begin(owner, input)
+    const approval = {
+      checkpoint: 'book-outline' as const,
+      artifactIds: [input.briefArtifactId],
+      summary: '雾港守灯人林澜发现航标被调换，顺着灯光追查失踪船队。',
+      nextStepHint: '把故事简介与分章剧情梗概呈现给用户；用户满意后调用 story_resume。',
+    }
+    const paused = await h.store.pauseForApproval(owner, run.id, approval)
+    expect(paused).toMatchObject({ status: 'awaiting_approval', awaitingApproval: approval })
+    // Recording the same approval again is a no-op, and a different one is refused.
+    expect(await h.store.pauseForApproval(owner, run.id, approval)).toEqual(paused)
+    await expect(h.store.pauseForApproval(owner, run.id, { ...approval, summary: '另一份摘要' })).rejects.toMatchObject({ code: 'run-state' })
+    // A paused run prepares no new stage work until it is resumed.
+    await expect(h.store.prepareAttempt(owner, run.id, stage)).rejects.toMatchObject({ code: 'run-state' })
+    // A paused run does not hold the novel: the author can revise the applied outline in a separate run first.
+    const revision = await h.store.begin(owner, { ...input, requestId: parseRequestId('revise-first'), mode: 'revise', revision: { baseArtifactId: input.briefArtifactId, instructions: '把结局改成独自守塔。' } })
+    expect(revision.id).not.toBe(run.id)
+    await h.store.finish(owner, revision.id, 'stopped', 'Stopped before native work.')
+    await h.restart()
+    expect(h.store.get(owner, run.id)).toMatchObject({ status: 'awaiting_approval', awaitingApproval: approval })
+    const resumed = await h.store.resume(owner, run.id, { retryUnknown: false })
+    expect(resumed).toMatchObject({ status: 'running', approvedCheckpoints: ['book-outline'] })
+    expect(resumed).not.toHaveProperty('awaitingApproval')
+    await h.restart()
+    // A reopen recovers the run as interrupted, and the approved checkpoint survives with it.
+    expect(h.store.get(owner, run.id)).toMatchObject({ status: 'interrupted', approvedCheckpoints: ['book-outline'] })
+    expect(h.store.get(owner, run.id)).not.toHaveProperty('awaitingApproval')
+    await h.store.resume(owner, run.id, { retryUnknown: false })
+    expect(await h.store.finish(owner, run.id, 'completed')).toMatchObject({ status: 'completed', approvedCheckpoints: ['book-outline'] })
+    await expect(h.store.pauseForApproval(owner, run.id, approval)).rejects.toMatchObject({ code: 'run-state' })
+    await h.restart()
+    expect(h.store.get(owner, run.id)).toMatchObject({ status: 'completed', approvedCheckpoints: ['book-outline'] })
+  })
+
+  it('stops a run paused for outline approval to stopped without inventing a failure', async () => {
+    const h = await useRunStorage(backend, limits)
+    const run = await h.store.begin(owner, input)
+    await h.store.pauseForApproval(owner, run.id, { checkpoint: 'chapter-outline', artifactIds: [input.briefArtifactId], summary: '第1章：林澜确认第一处航标。', nextStepHint: '确认章纲后调用 story_resume。' })
+    const stopped = await h.store.finish(owner, run.id, 'stopped', 'Stopped by the author.')
+    expect(stopped).toMatchObject({ status: 'stopped', error: 'Stopped by the author.' })
+    expect(stopped).not.toHaveProperty('awaitingApproval')
+    await h.restart()
+    expect(h.store.get(owner, run.id)).toMatchObject({ status: 'stopped' })
+  })
+
   it('reopens stored prompt versions 3 and 4', async () => {
     const h = await useRunStorage(backend, limits)
     const third = await h.store.begin(owner, { ...input, requestId: parseRequestId('prompt-v3') }, 3)

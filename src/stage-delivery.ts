@@ -20,8 +20,8 @@ export interface StoryStageDelivery {
 export type StoryRunPhase = 'settings' | 'book-outline' | 'chapter-outline' | 'body' | 'continuity' | 'archive' | 'completed'
 /** What the author asked the run to do. */
 export type StoryRunOperation = 'write' | 'update' | 'revise'
-/** Lifecycle of the run itself. */
-export type StoryRunProgressStatus = 'running' | 'completed' | 'failed' | 'stopped'
+/** Lifecycle of the run itself. `awaiting_approval` is a clean pause after an outline review, not a failure. */
+export type StoryRunProgressStatus = 'running' | 'awaiting_approval' | 'completed' | 'failed' | 'stopped'
 /** How far one requested chapter has been adopted. */
 export type StoryRunChapterStatus = 'pending' | 'outline' | 'body' | 'continuity' | 'completed' | 'failed'
 
@@ -136,7 +136,7 @@ function delivery(value: unknown): value is StoryStageDelivery {
 
 const PHASES: readonly StoryRunPhase[] = ['settings', 'book-outline', 'chapter-outline', 'body', 'continuity', 'archive', 'completed']
 const OPERATIONS: readonly StoryRunOperation[] = ['write', 'update', 'revise']
-const STATUSES: readonly StoryRunProgressStatus[] = ['running', 'completed', 'failed', 'stopped']
+const STATUSES: readonly StoryRunProgressStatus[] = ['running', 'awaiting_approval', 'completed', 'failed', 'stopped']
 const CHAPTER_STATUSES: readonly StoryRunChapterStatus[] = ['pending', 'outline', 'body', 'continuity', 'completed', 'failed']
 
 /** @param value - Untrusted phase list. @returns Each supported phase once, or undefined for a malformed list. */

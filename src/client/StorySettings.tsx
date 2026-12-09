@@ -4,6 +4,7 @@ import type { ConfigForm, SettingsSectionIconOwnerProps, SettingsSectionOwnerPro
 import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { NS } from './locales.ts'
+import type { OutlineReviewPause } from '../outline-pause.ts'
 import {
   SETTINGS_STAGE_ROLES, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig,
   isDraftDirty, modelSelectionKey, parseModelSelectionKey, validateStorySettingsDraft,
@@ -276,6 +277,18 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
           <NumberField label={t('settings.limits.maxParallelStages')} hint={t('settings.limits.parallel.hint')} value={draft.maxParallelStages} disabled={locked}
             onChange={value => update({ maxParallelStages: value })} />
         </div>
+        <label style={fieldLabel}>
+          <span style={fieldName}>{t('settings.limits.outlineReviewPause')}</span>
+          <SelectControl disabled={locked} value={draft.outlineReviewPause}
+            ariaLabel={t('settings.limits.outlineReviewPause')}
+            displayLabel={t(`settings.limits.outlineReviewPause.${draft.outlineReviewPause}`)}
+            onChange={value => update({ outlineReviewPause: value as OutlineReviewPause })}>
+            <option value="book-outline">{t('settings.limits.outlineReviewPause.book-outline')}</option>
+            <option value="chapter-outline">{t('settings.limits.outlineReviewPause.chapter-outline')}</option>
+            <option value="none">{t('settings.limits.outlineReviewPause.none')}</option>
+          </SelectControl>
+          <span style={fieldHint}>{t('settings.limits.outlineReviewPause.hint')}</span>
+        </label>
       </div>
     </section>
 
