@@ -23,9 +23,9 @@ async function manifest(): Promise<Manifest> {
   return JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8')) as Manifest
 }
 
-it('keeps 0.8.5 on the public npm registry with the real GitHub links and engine ranges', async () => {
+it('keeps 0.8.6 on the public npm registry with the real GitHub links and engine ranges', async () => {
   const pkg = await manifest()
-  expect(pkg.version).toBe('0.8.5')
+  expect(pkg.version).toBe('0.8.6')
   expect(pkg.publishConfig).toEqual({ access: 'public', registry: 'https://registry.npmjs.org/' })
   expect(pkg.homepage).toBe(`${REPOSITORY}#readme`)
   expect(pkg.bugs.url).toBe(`${REPOSITORY}/issues`)
