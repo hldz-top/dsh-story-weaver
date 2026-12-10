@@ -1022,6 +1022,17 @@ export class WritingRunner {
     return this.capture(inv, key, prompt, refs, nativeStageOutputSchema('polish', promptVersion), [], undefined, 'prose', undefined, stageWritingRole('polish'), true)
   }
 
+  /**
+   * @param appliedChapters - Applied chapter views, each flagged stale or current.
+   * @param chapterNumber - Chapter whose outline is being revised.
+   * @returns The highest contiguous non-stale applied chapter strictly before `chapterNumber`, starting from 0.
+   */
+  private outlineSnapshotThrough(appliedChapters: readonly AppliedChapterView[], chapterNumber: number): number {
+    let count = 0
+    while (count + 1 < chapterNumber && appliedChapters.some(item => item.chapterNumber === count + 1 && !item.stale)) count += 1
+    return count
+  }
+
   private async ensureLeadingSnapshots(inv: Invocation, through: number): Promise<void> {
     for (let chapterNumber = 1; chapterNumber <= through; chapterNumber += 1) {
       const applied = this.service.getManuscript(inv.actor, inv.run.novelId).appliedChapters.find(item => item.chapterNumber === chapterNumber)
@@ -1080,7 +1091,11 @@ export class WritingRunner {
     }
     const base = manuscript.heads.find(item => item.artifact.id === revision.baseArtifactId)
     if (base === undefined || (base.target.kind !== 'book-outline' && base.target.kind !== 'chapter-outline')) throw new WritingError('revision-conflict', 'baseArtifactId must be the current applied settings dimension or outline')
-    const candidate = await this.generated(inv, base.target, revision)
+    // A chapter outline is planned before any prose, so it reads only the contiguous applied chapters strictly before it.
+    // A chapter-1 outline revision therefore needs no applied chapter; `story_revise` on chapter 2 cannot require chapter 1.
+    const snapshotThrough = base.target.kind === 'chapter-outline' ? this.outlineSnapshotThrough(manuscript.appliedChapters, base.target.chapterNumber) : undefined
+    if (snapshotThrough !== undefined && snapshotThrough > 0) await this.ensureLeadingSnapshots(inv, snapshotThrough)
+    const candidate = await this.generated(inv, base.target, revision, snapshotThrough)
     if (candidate.candidate.review === null) throw new WritingError('review-blocked', 'Upstream revision requires a passing review')
     await this.service.applyManuscriptCandidate(inv.actor, { novelId: inv.run.novelId, candidateId: candidate.candidate.artifact.id, reviewId: candidate.candidate.review.id, expectedAppliedId: revision.baseArtifactId, ...(candidate.convergence === null ? {} : { convergence: candidate.convergence }) })
     await this.publishApplied(inv, candidate.candidate.artifact)

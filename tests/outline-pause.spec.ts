@@ -173,6 +173,53 @@ it('pauses after the chapter outlines and writes every body to completion on res
   expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
 })
 
+it('revises the chapter-2 outline while paused before any body exists, then resumes into both chapters', { timeout: 240_000 }, async () => {
+  const fixture = await useWritingFixture({ executionLimits: { outlineReviewPause: 'chapter-outline' } })
+  const scope = { ...fixture.input, chapterCount: 2, throughChapter: 2 }
+  const paused = fulfilled(await fixture.run(exec => fixture.runner.start(exec, scope)))
+  expect(paused.status).toBe('awaiting_approval')
+  expect(paused.error).toBeNull()
+  expect(paused.awaitingApproval?.checkpoint).toBe('chapter-outline')
+  // Both outlines are applied and no prose exists yet, so chapter 2's snapshot ceiling is still zero.
+  const manuscript = fixture.service.getManuscript(fixture.actor, fixture.novel.id)
+  expect(manuscript.appliedChapters).toEqual([])
+  const outlines = manuscript.heads.flatMap(head => head.target.kind === 'chapter-outline' ? [{ artifact: head.artifact, chapterNumber: head.target.chapterNumber }] : [])
+  expect(outlines.map(head => head.chapterNumber).sort()).toEqual([1, 2])
+  const base = outlines.find(head => head.chapterNumber === 2)
+  if (base === undefined) throw new Error('Paused run has no chapter-2 outline head')
+  const instructions = '把第2章改成林澜在灯塔顶楼发现被调换的灯芯，删掉登船核对。'
+  const revisionScope = { ...scope, mode: 'revise' as const, requestId: parseRequestId('revise-chapter-outline-2'), revision: { baseArtifactId: base.artifact.id, instructions } }
+  // story_revise is a separate run, and chapter 2 has no applied chapter 1 to demand.
+  const revised = fulfilled(await fixture.run(exec => fixture.runner.revise(exec, revisionScope)))
+  expect(revised.error).toBeNull()
+  expect(revised.status).toBe('completed')
+  const revisedHead = fixture.service.getManuscript(fixture.actor, fixture.novel.id).heads.find(head => head.target.kind === 'chapter-outline' && head.target.chapterNumber === 2)
+  if (revisedHead === undefined) throw new Error('Chapter-2 revision was not applied')
+  expect(revisedHead).toMatchObject({ revisionOf: base.artifact.id, status: 'applied', stale: false })
+  expect(revisedHead.artifact.id).not.toBe(base.artifact.id)
+  expect(fixture.service.getArtifact(fixture.actor, { novelId: fixture.novel.id, artifactId: revisedHead.artifact.id }).text).toContain(instructions)
+  // Resuming approves the pause and writes both chapters from the revised chapter-2 outline.
+  const outlineAttempts = paused.attempts.filter(attempt => attempt.key.startsWith('chapter-outline'))
+  const resumed = fulfilled(await fixture.run(exec => fixture.runner.resume(exec, paused.id, false)))
+  expect(resumed.error).toBeNull()
+  expect(resumed.status).toBe('completed')
+  expect(resumed.awaitingApproval).toBeUndefined()
+  expect(resumed.approvedCheckpoints).toEqual(['chapter-outline'])
+  const final = fixture.service.getManuscript(fixture.actor, fixture.novel.id)
+  expect(final.appliedChapters.map(chapter => chapter.chapterNumber)).toEqual([1, 2])
+  expect(final.appliedChapters.every(chapter => !chapter.stale)).toBe(true)
+  expect(final.heads.find(head => head.target.kind === 'chapter-outline' && head.target.chapterNumber === 2)?.artifact.id).toBe(revisedHead.artifact.id)
+  // Neither outline was regenerated on resume, and the chapter-2 body actually read the revised outline.
+  expect(resumed.attempts.filter(attempt => attempt.key.startsWith('chapter-outline'))).toEqual(outlineAttempts)
+  const bodyChapter = (stage: WritingFixtureStage): number | undefined => stage.task !== null && 'chapterNumber' in stage.task ? stage.task.chapterNumber : undefined
+  const revisedBodies = [...fixture.stages.values()].filter(stage => stage.kind === 'body' && bodyChapter(stage) === 2 && servedText(stage).includes(instructions))
+  expect(revisedBodies).toHaveLength(1)
+  const firstBodies = [...fixture.stages.values()].filter(stage => stage.kind === 'body' && bodyChapter(stage) === 1)
+  expect(firstBodies).toHaveLength(1)
+  expect(servedText(firstBodies[0]!)).not.toContain(instructions)
+  expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
+})
+
 it('writes straight through with no pause when the run captures none, and honours a per-call override', { timeout: 240_000 }, async () => {
   const configured = await useWritingFixture({ executionLimits: { outlineReviewPause: 'book-outline' } })
   const overrideScope = { ...configured.input, chapterCount: 1, throughChapter: 1, pauseAfterOutline: 'none' as const }
