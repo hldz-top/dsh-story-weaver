@@ -19,6 +19,7 @@ import type { ReviewCategory, StageInputRef } from './stage-output.ts'
 import type { AppliedChapterRecord } from './manuscript-records.ts'
 import type { writingDomain, NovelRecord } from './records.ts'
 import type { WritingService } from './service.ts'
+import type { SettingsCandidateView, SettingsView } from './settings.ts'
 
 /** Explicit chapter-total acceptance bounds owned by host configuration. */
 export type ManuscriptLimits = BodyWordBounds
@@ -100,6 +101,35 @@ export interface ManuscriptView {
   readonly history: readonly ManuscriptCandidateView[]; readonly heads: readonly ManuscriptCandidateView[]; readonly appliedChapters: readonly AppliedChapterView[]
 }
 
+/** One verified manuscript candidate; `kind` selects the parser that produced `output`. */
+type ManuscriptValidation =
+  | { readonly kind: 'settings'; readonly output: z.infer<typeof settingsCollectionSchema> }
+  | { readonly kind: 'continuity-snapshot'; readonly output: ReturnType<typeof parseContinuitySnapshot> }
+  | { readonly kind: 'book-outline'; readonly output: ReturnType<typeof parseBookOutlineOutput> }
+  | { readonly kind: 'chapter-outline'; readonly output: ReturnType<typeof parseChapterOutlineOutput> }
+  | { readonly kind: 'body'; readonly output: ReturnType<typeof parseBodyOutput> }
+  | { readonly kind: 'continuity'; readonly output: ReturnType<typeof parseContinuityOutput> }
+
+/**
+ * Traversal caches for exactly one synchronous call. A snapshot chapter cites every earlier snapshot, so verifying one
+ * candidate without memoization revisits the same records along every path (exponential in chapter count).
+ * These maps are created per call and never stored on the store: every public call re-verifies the current records.
+ */
+interface ManuscriptTraversalMemo {
+  /** `novel.manuscriptHistory` keyed by `artifact.id`; first record wins, as `Array#find` returned it. */
+  readonly byId: ReadonlyMap<ArtifactId, ManuscriptRecord>
+  /** The first record whose review history holds that review artifact id. */
+  readonly reviewerById: ReadonlyMap<ArtifactId, ManuscriptRecord>
+  readonly validated: Map<ArtifactId, ManuscriptValidation>
+  readonly changed: Map<ArtifactId, StageInputRef[]>
+  /** Current settings view for this novel, fetched at most once per call. */
+  settings?: SettingsView
+  settingsById?: ReadonlyMap<ArtifactId, SettingsCandidateView>
+  appliedSettingsIds?: ReadonlySet<ArtifactId>
+  headIds?: ReadonlySet<ArtifactId>
+  briefIds?: ReadonlySet<ArtifactId>
+}
+
 /** Uses the writing service's existing domain and lifecycle; never opens another provider. */
 export class ManuscriptStore {
   constructor(private readonly domain: Domain<typeof writingDomain>, private readonly owner: WritingService) {}
@@ -133,7 +163,8 @@ export class ManuscriptStore {
   /** @param actor - Owning workspace. @param novelId - Exact novel. @returns Current heads and retained versions. */
   getManuscript(actor: Actor, novelId: NovelId): ManuscriptView {
     const novel = this.record(actor, novelId)
-    const history = novel.manuscriptHistory.map(candidate => this.view(actor, novel, candidate))
+    const memo = this.createMemo(novel)
+    const history = novel.manuscriptHistory.map(candidate => this.view(actor, novel, candidate, memo))
     const heads = novel.manuscriptHeads.map(head => {
       const candidate = history.find(item => item.artifact.id === head.artifactId)
       if (candidate === undefined || candidate.status !== 'applied' || slot(candidate.target) !== `${head.kind}:${head.chapterNumber}`) throw new WritingError('corrupt-artifact', 'Manuscript head does not identify its adopted document')
@@ -141,7 +172,7 @@ export class ManuscriptStore {
     })
     const chapters = new Map<number, AppliedChapterRecord>()
     for (const chapter of novel.appliedChapters) chapters.set(chapter.chapterNumber, chapter)
-    return { history, heads, appliedChapters: [...chapters.values()].sort((a, b) => a.chapterNumber - b.chapterNumber).map(chapter => this.chapterView(actor, novel, chapter)) }
+    return { history, heads, appliedChapters: [...chapters.values()].sort((a, b) => a.chapterNumber - b.chapterNumber).map(chapter => this.chapterView(actor, novel, chapter, memo)) }
   }
 
   /** @param actor - Owning workspace. @param request - Exact candidate review. @returns The reviewed candidate. */
@@ -364,15 +395,15 @@ export class ManuscriptStore {
     return this.chapterView(actor, updated, saved)
   }
 
-  private checkedPair(actor: Actor, novel: NovelRecord, request: ApplyChapterRequest, bounds: ManuscriptLimits, convergence?: ChapterConvergence) {
+  private checkedPair(actor: Actor, novel: NovelRecord, request: ApplyChapterRequest, bounds: ManuscriptLimits, convergence?: ChapterConvergence, memo = this.createMemo(novel)) {
     const body = this.candidate(novel, request.bodyId)
     const continuity = this.candidate(novel, request.continuityId)
     if (body.target.kind !== 'body' || continuity.target.kind !== 'continuity' || continuity.target.bodyId !== body.artifact.id
       || continuity.target.chapterNumber !== body.target.chapterNumber) throw new WritingError('review-blocked', 'Body and continuity must identify the same chapter and exact body version')
     this.passingReview(actor, novel, body, request.bodyReviewId, convergence?.body)
     this.passingReview(actor, novel, continuity, request.continuityReviewId, convergence?.continuity)
-    const prose = this.validateCandidate(actor, novel, body)
-    const actual = this.validateCandidate(actor, novel, continuity)
+    const prose = this.validateCandidate(actor, novel, body, new Set<ArtifactId>(), memo)
+    const actual = this.validateCandidate(actor, novel, continuity, new Set<ArtifactId>(), memo)
     if (prose.kind !== 'body' || actual.kind !== 'continuity') throw new WritingError('corrupt-artifact', 'Chapter pair has incorrect document kinds')
     const inspection = inspectBody(prose.output, bounds)
     if (inspection.length.blocking) throw new WritingError('review-blocked', 'Chapter word count is outside configured limits')
@@ -380,14 +411,14 @@ export class ManuscriptStore {
     return { body, continuity, chapterNumber: body.target.chapterNumber, output: actual.output, wordCount: inspection.wordCount }
   }
 
-  private chapterView(actor: Actor, novel: NovelRecord, chapter: AppliedChapterRecord): AppliedChapterView {
+  private chapterView(actor: Actor, novel: NovelRecord, chapter: AppliedChapterRecord, memo = this.createMemo(novel)): AppliedChapterView {
     const pair = this.checkedPair(actor, novel, { novelId: novel.id, bodyId: chapter.body.id, bodyReviewId: chapter.bodyReview.id,
-      continuityId: chapter.continuity.id, continuityReviewId: chapter.continuityReview.id, expectedBodyId: null, expectedContinuityId: null }, chapter.wordBounds)
+      continuityId: chapter.continuity.id, continuityReviewId: chapter.continuityReview.id, expectedBodyId: null, expectedContinuityId: null }, chapter.wordBounds, undefined, memo)
     if (!pair.body.applied || !pair.continuity.applied || chapter.chapterNumber !== pair.chapterNumber
       || !isDeepStrictEqual(chapter.body, pair.body.artifact) || !isDeepStrictEqual(chapter.continuity, pair.continuity.artifact)
       || !isDeepStrictEqual(chapter.bodyReview, pair.body.reviewHistory.at(-1)?.artifact) || !isDeepStrictEqual(chapter.continuityReview, pair.continuity.reviewHistory.at(-1)?.artifact)
       || !isDeepStrictEqual(chapter.obligations, pair.output.obligations)) throw new WritingError('corrupt-artifact', 'Applied chapter record differs from its reviewed immutable versions')
-    const changes = [...this.changedInputs(actor, novel, pair.body), ...this.changedInputs(actor, novel, pair.continuity)]
+    const changes = [...this.changedInputs(actor, novel, pair.body, new Set<ArtifactId>(), memo), ...this.changedInputs(actor, novel, pair.continuity, new Set<ArtifactId>(), memo)]
     const changedInputs = [...new Map(changes.map(ref => [ref.artifactId, ref])).values()]
     return structuredClone({ ...chapter, snapshot: chapter.snapshot ?? null, wordCount: pair.wordCount, stale: changedInputs.length > 0, changedInputs })
   }
@@ -669,16 +700,28 @@ export class ManuscriptStore {
       dimensions: dimensions.map(item => StageOutputSchemas.settings.parse(JSON.parse(this.owner.getArtifact(actor, { novelId: novel.id, artifactId: item.artifact.id }).text))) })
   }
 
-  private validateCandidate(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord, seen = new Set<ArtifactId>()) {
+  /** Build the per-call traversal caches for one novel snapshot; never retained across calls. */
+  private createMemo(novel: NovelRecord): ManuscriptTraversalMemo {
+    const reviewerById = new Map<ArtifactId, ManuscriptRecord>()
+    for (const record of novel.manuscriptHistory) {
+      for (const review of record.reviewHistory) if (!reviewerById.has(review.artifact.id)) reviewerById.set(review.artifact.id, record)
+    }
+    return { byId: firstBy(novel.manuscriptHistory, item => item.artifact.id), reviewerById, validated: new Map(), changed: new Map() }
+  }
+
+  private validateCandidate(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord,
+    seen = new Set<ArtifactId>(), memo = this.createMemo(novel)): ManuscriptValidation {
     try {
       if (seen.has(candidate.artifact.id)) throw new Error('Manuscript inputs contain a cycle')
+      const cached = memo.validated.get(candidate.artifact.id)
+      if (cached !== undefined) return cached
       const path = new Set(seen).add(candidate.artifact.id)
       const stored = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: candidate.artifact.id })
       const value: unknown = JSON.parse(stored.text)
       const sources = candidate.inputRefs.map(ref => {
         const artifact = this.owner.getArtifact(actor, { novelId: novel.id, artifactId: ref.artifactId })
-        const upstream = novel.manuscriptHistory.find(item => item.artifact.id === ref.artifactId)
-        if (upstream !== undefined) this.validateCandidate(actor, novel, upstream, path)
+        const upstream = memo.byId.get(ref.artifactId)
+        if (upstream !== undefined) this.validateCandidate(actor, novel, upstream, path, memo)
         return artifact
       })
       if (candidate.target.kind === 'settings') {
@@ -690,7 +733,9 @@ export class ManuscriptStore {
         if (!isDeepStrictEqual(dimensions, output.dimensions) || !isDeepStrictEqual(dimensions.map(item => item.dimensionCode), output.selectedCodes)
           || !isDeepStrictEqual(planSettings(output.selectedCodes).selectedCodes, output.selectedCodes)) throw new Error('Selected settings coverage differs from its sources')
         if (candidate.request.hash !== digest(candidate.target)) throw new Error('Settings collection receipt differs from its selected dimensions')
-        return { kind: 'settings' as const, output }
+        const result: ManuscriptValidation = { kind: 'settings', output }
+        memo.validated.set(candidate.artifact.id, result)
+        return result
       }
       if (candidate.target.kind === 'continuity-snapshot') {
         if (candidate.researchPlanId !== null || candidate.revisionOf !== null) throw new Error('Continuity snapshot provenance is incomplete')
@@ -708,7 +753,9 @@ export class ManuscriptStore {
         }
         const expectedHash = digest([candidate.target, null, candidate.childSessionId, { ...output, inputRefs: [...output.inputRefs].sort((left, right) => left.artifactId < right.artifactId ? -1 : left.artifactId > right.artifactId ? 1 : 0) }])
         if (candidate.request.hash !== expectedHash) throw new Error('Continuity snapshot receipt differs from its publication')
-        return { kind: 'continuity-snapshot' as const, output }
+        const result: ManuscriptValidation = { kind: 'continuity-snapshot', output }
+        memo.validated.set(candidate.artifact.id, result)
+        return result
       }
       if (candidate.researchPlanId === null || candidate.childSessionId === null) throw new Error('Generated manuscript requires research and child-run provenance')
       if (candidate.revisionOf !== null && novel.manuscriptHistory.findIndex(item => item.artifact.id === candidate.revisionOf) >= novel.manuscriptHistory.indexOf(candidate)) throw new Error('Revision lineage must identify an earlier publication')
@@ -716,22 +763,31 @@ export class ManuscriptStore {
       const expectedHash = digest([candidate.target, candidate.researchPlanId, candidate.childSessionId,
         { ...parsed.output, inputRefs: [...parsed.output.inputRefs].sort((a, b) => a.artifactId < b.artifactId ? -1 : a.artifactId > b.artifactId ? 1 : 0) }, ...(candidate.revisionOf === null ? [] : [candidate.revisionOf])])
       if (candidate.request.hash !== expectedHash) throw new Error('Generated manuscript provenance differs from its publication receipt')
+      memo.validated.set(candidate.artifact.id, parsed)
       return parsed
     } catch (cause) { throw new WritingError('corrupt-artifact', 'Manuscript content or input references cannot be verified', { cause }) }
   }
 
-  private changedInputs(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord, seen = new Set<ArtifactId>()): StageInputRef[] {
+  private changedInputs(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord,
+    seen = new Set<ArtifactId>(), memo = this.createMemo(novel)): StageInputRef[] {
     if (seen.has(candidate.artifact.id)) throw new WritingError('corrupt-artifact', 'Manuscript source references contain a cycle')
+    const cached = memo.changed.get(candidate.artifact.id)
+    if (cached !== undefined) return cached
     const path = new Set(seen).add(candidate.artifact.id)
-    const settings = this.owner.getSettings(actor, novel.id)
-    return candidate.inputRefs.filter(ref => {
-      if (ref.artifactId === candidate.revisionOf) return !candidate.applied && !novel.manuscriptHeads.some(head => head.artifactId === candidate.revisionOf)
-      if (novel.briefHistory.some(brief => brief.id === ref.artifactId)) return novel.briefHistory.at(-1)?.id !== ref.artifactId
-      const dimension = settings.history.find(item => item.artifact.id === ref.artifactId)
-      if (dimension !== undefined) return dimension.stale || !settings.applied.some(item => item.artifact.id === ref.artifactId)
-      const upstream = novel.manuscriptHistory.find(item => item.artifact.id === ref.artifactId)
+    const settings = (memo.settings ??= this.owner.getSettings(actor, novel.id))
+    const settingsById = (memo.settingsById ??= firstBy(settings.history, item => item.artifact.id))
+    const appliedSettingsIds = (memo.appliedSettingsIds ??= new Set(settings.applied.map(item => item.artifact.id)))
+    const headIds = (memo.headIds ??= new Set(novel.manuscriptHeads.map(head => head.artifactId)))
+    const briefIds = (memo.briefIds ??= new Set(novel.briefHistory.map(brief => brief.id)))
+    const lastBriefId = novel.briefHistory.at(-1)?.id ?? null
+    const result = candidate.inputRefs.filter(ref => {
+      if (ref.artifactId === candidate.revisionOf) return !candidate.applied && !headIds.has(ref.artifactId)
+      if (briefIds.has(ref.artifactId)) return lastBriefId !== ref.artifactId
+      const dimension = settingsById.get(ref.artifactId)
+      if (dimension !== undefined) return dimension.stale || !appliedSettingsIds.has(ref.artifactId)
+      const upstream = memo.byId.get(ref.artifactId)
       if (upstream !== undefined) {
-        if (this.changedInputs(actor, novel, upstream, path).length > 0) return true
+        if (this.changedInputs(actor, novel, upstream, path, memo).length > 0) return true
         const target = upstream.target
         const owner = candidate.target
         if (target.kind === 'continuity-snapshot') {
@@ -744,19 +800,21 @@ export class ManuscriptStore {
           const current = novel.appliedChapters.findLast(item => item.chapterNumber === target.chapterNumber)
           return (target.kind === 'body' ? current?.body.id : current?.continuity.id) !== upstream.artifact.id
         }
-        return !novel.manuscriptHeads.some(head => head.artifactId === upstream.artifact.id)
+        return !headIds.has(upstream.artifact.id)
       }
-      const reviewerOf = novel.manuscriptHistory.find(item => item.reviewHistory.some(review => review.artifact.id === ref.artifactId))
-      if (reviewerOf !== undefined) return reviewerOf.reviewHistory.at(-1)?.artifact.id !== ref.artifactId || this.changedInputs(actor, novel, reviewerOf, path).length > 0
+      const reviewerOf = memo.reviewerById.get(ref.artifactId)
+      if (reviewerOf !== undefined) return reviewerOf.reviewHistory.at(-1)?.artifact.id !== ref.artifactId || this.changedInputs(actor, novel, reviewerOf, path, memo).length > 0
       return false
     })
+    memo.changed.set(candidate.artifact.id, result)
+    return result
   }
 
-  private view(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord): ManuscriptCandidateView {
-    const validated = this.validateCandidate(actor, novel, candidate)
+  private view(actor: Actor, novel: NovelRecord, candidate: ManuscriptRecord, memo = this.createMemo(novel)): ManuscriptCandidateView {
+    const validated = this.validateCandidate(actor, novel, candidate, new Set<ArtifactId>(), memo)
     this.validateReviews(actor, novel, candidate)
     const inspection = validated.kind === 'body' ? inspectBody(validated.output, this.owner.manuscriptLimits) : null
-    const changedInputs = this.changedInputs(actor, novel, candidate)
+    const changedInputs = this.changedInputs(actor, novel, candidate, new Set<ArtifactId>(), memo)
     const review = candidate.reviewHistory.at(-1)
     return structuredClone({ target: candidate.target, artifact: candidate.artifact, inputRefs: candidate.inputRefs, childSessionId: candidate.childSessionId, revisionOf: candidate.revisionOf,
       status: candidate.applied ? 'applied' : inspection?.length.blocking ? 'blocked' : review === undefined ? 'candidate' : review.blocking ? 'blocked' : 'reviewed',
@@ -798,4 +856,14 @@ function sameRefs(left: readonly StageInputRef[], right: readonly StageInputRef[
   return left.length === right.length && new Set(left.map(ref => ref.artifactId)).size === left.length
     && new Set(right.map(ref => ref.artifactId)).size === right.length
     && left.every(ref => right.some(other => ref.artifactId === other.artifactId))
+}
+
+/** First entry per identifier, matching how `Array#find` resolved a duplicated identifier. */
+function firstBy<T>(items: readonly T[], id: (item: T) => ArtifactId): ReadonlyMap<ArtifactId, T> {
+  const byId = new Map<ArtifactId, T>()
+  for (const item of items) {
+    const key = id(item)
+    if (!byId.has(key)) byId.set(key, item)
+  }
+  return byId
 }

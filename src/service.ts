@@ -474,8 +474,8 @@ export class WritingService {
 
   /**
    * Publish one host-decided not-needed plan and its evidence in one durable novel update.
-   * Both request hashes cover exactly the frozen questions and the supplied findings, so a resumed stage replays the same
-   * plan instead of publishing a second one.
+   * Both request hashes cover exactly the frozen questions and the supplied findings, and the idempotency key is the
+   * request id alone, so a resumed stage replays the same plan from any Session instead of publishing a second one.
    * @param actor - Owning workspace. The plan is owned by this Session.
    * @param request - Current brief, idempotency key, validated questions and adequate conclusions.
    * @returns The completed not-needed plan.
@@ -487,7 +487,7 @@ export class WritingService {
     const startHash = createHash('sha256').update(JSON.stringify([request.briefArtifactId, questions])).digest('hex')
     const completeHash = createHash('sha256').update(JSON.stringify(findings)).digest('hex')
     const current = this.record(actor, request.novelId)
-    const replay = current.researchHistory.find(item => item.sessionId === actor.sessionId && item.startRequest.requestId === request.requestId)
+    const replay = current.researchHistory.find(item => item.startRequest.requestId === request.requestId)
     if (replay !== undefined) {
       this.sameRequest(replay.startRequest.hash, startHash)
       if (replay.completeRequest === null || replay.outcome !== 'not-needed') throw new WritingError('request-conflict', 'Request id already started a different research plan')
@@ -510,7 +510,7 @@ export class WritingService {
     actor.signal?.throwIfAborted()
     const updated = await this.domain.table('novels').update(current.id, record => {
       actor.signal?.throwIfAborted()
-      const duplicate = record.researchHistory.find(item => item.sessionId === actor.sessionId && item.startRequest.requestId === request.requestId)
+      const duplicate = record.researchHistory.find(item => item.startRequest.requestId === request.requestId)
       if (duplicate !== undefined) {
         this.sameRequest(duplicate.startRequest.hash, startHash)
         if (duplicate.completeRequest === null || duplicate.outcome !== 'not-needed') throw new WritingError('request-conflict', 'Request id already started a different research plan')
@@ -528,7 +528,7 @@ export class WritingService {
       }
       return { ...record, researchHistory: [...record.researchHistory, entry] }
     })
-    const stored = updated.researchHistory.find(item => item.sessionId === actor.sessionId && item.startRequest.requestId === request.requestId)
+    const stored = updated.researchHistory.find(item => item.startRequest.requestId === request.requestId)
     if (stored === undefined) throw new WritingError('corrupt-artifact', 'Skipped research plan receipt is missing')
     return this.getResearch(actor, { novelId: updated.id, planId: stored.plan.id })
   }
@@ -700,9 +700,12 @@ export class WritingService {
   /** @param actor - Authorized workspace. @param novelId - Exact novel. @returns Retained candidates and the latest adopted version of each dimension. */
   getSettings(actor: Actor, novelId: NovelId): SettingsView {
     const novel = this.record(actor, novelId)
-    for (const candidate of novel.settingsHistory) this.validateSettings(actor, novel, candidate)
+    // One shared pass for this call: dependency diamonds are verified once, and staleness is computed once per version.
+    const validated = new Set<ArtifactId>()
+    for (const candidate of novel.settingsHistory) this.validateSettings(actor, novel, candidate, new Set<ArtifactId>(), validated)
     for (const candidate of novel.settingsHistory) this.validateSettingsReviews(actor, novel, candidate)
-    const history = novel.settingsHistory.map(candidate => this.settingsView(novel, candidate))
+    const staleMemo = new Map<ArtifactId, boolean>()
+    const history = novel.settingsHistory.map(candidate => this.settingsView(novel, candidate, staleMemo))
     const applied = novel.settingsHeads.map(head => {
       const candidate = history.find(item => item.artifact.id === head.artifactId && item.dimensionCode === head.dimensionCode && item.status === 'applied')
       if (candidate === undefined) throw new WritingError('corrupt-artifact', 'Settings head is not an adopted version')
@@ -805,8 +808,9 @@ export class WritingService {
       ...(isRawChecklist(output) || requestAdmission === undefined ? {} : { admission: requestAdmission }) })
   }
 
-  private validateSettings(actor: Actor, novel: NovelRecord, candidate: SettingsRecord, seen = new Set<ArtifactId>()): void {
+  private validateSettings(actor: Actor, novel: NovelRecord, candidate: SettingsRecord, seen = new Set<ArtifactId>(), validated = new Set<ArtifactId>()): void {
     if (seen.has(candidate.artifact.id)) throw new WritingError('corrupt-artifact', 'Settings input references contain a cycle')
+    if (validated.has(candidate.artifact.id)) return
     const path = new Set([...seen, candidate.artifact.id])
     try {
       const artifact = this.getArtifact(actor, { novelId: novel.id, artifactId: candidate.artifact.id })
@@ -819,20 +823,21 @@ export class WritingService {
       for (const code of dimension.dependsOn) {
         const dependency = novel.settingsHistory.find(item => item.dimensionCode === code && candidate.inputRefs.some(ref => ref.artifactId === item.artifact.id))
         if (dependency === undefined || !dependency.applied) throw new Error('Settings input is not an adopted prerequisite')
-        this.validateSettings(actor, novel, dependency, path)
+        this.validateSettings(actor, novel, dependency, path, validated)
         expected.push(dependency.artifact.id)
       }
       if (candidate.revisionOf !== null) {
         if (candidate.inputRefs.at(-1)?.artifactId !== candidate.revisionOf) throw new Error('Settings revision lineage must be the final indexed source')
         const base = this.settingsCandidate(novel, candidate.revisionOf)
         if (!base.applied || base.dimensionCode !== candidate.dimensionCode || novel.settingsHistory.indexOf(base) >= novel.settingsHistory.indexOf(candidate)) throw new Error('Settings revision must retain an earlier applied version of this dimension')
-        this.validateSettings(actor, novel, base, path)
+        this.validateSettings(actor, novel, base, path, validated)
         expected.push(base.artifact.id)
       }
       if (candidate.origin === 'import' && (candidate.revisionOf === null || !candidate.applied || candidate.reviewHistory.length > 0)) throw new Error('An imported settings version must be an adopted, unreviewed replacement of an earlier version')
       if (!settingsReceiptMatches(candidate.request.hash, candidate, output)) throw new Error('Settings provenance differs from its publication receipt')
       if (candidate.inputRefs.length !== expected.length || candidate.inputRefs.some(ref => !expected.includes(ref.artifactId))) throw new Error('Settings index differs from its required source versions')
       for (const input of candidate.inputRefs) this.getArtifact(actor, { novelId: novel.id, artifactId: input.artifactId })
+      validated.add(candidate.artifact.id)
     } catch (cause) {
       throw new WritingError('corrupt-artifact', 'Settings metadata or source content cannot be verified', { cause })
     }
@@ -847,24 +852,30 @@ export class WritingService {
     return base
   }
 
-  private settingsStale(novel: NovelRecord, candidate: SettingsRecord): boolean {
-    if (!candidate.applied && candidate.revisionOf !== null && novel.settingsHeads.find(head => head.dimensionCode === candidate.dimensionCode)?.artifactId !== candidate.revisionOf) return true
-    for (const input of candidate.inputRefs) {
-      if (input.artifactId === candidate.revisionOf) continue
-      if (novel.briefHistory.some(ref => ref.id === input.artifactId) && view(novel).brief.id !== input.artifactId) return true
-      const dependency = novel.settingsHistory.find(item => item.artifact.id === input.artifactId)
-      if (dependency !== undefined) {
-        const head = novel.settingsHistory.find(item => item.artifact.id === novel.settingsHeads.find(head => head.dimensionCode === dependency.dimensionCode)?.artifactId)
-        if (head?.artifact.id !== input.artifactId || this.settingsStale(novel, dependency)) return true
+  private settingsStale(novel: NovelRecord, candidate: SettingsRecord, staleMemo = new Map<ArtifactId, boolean>()): boolean {
+    const cached = staleMemo.get(candidate.artifact.id)
+    if (cached !== undefined) return cached
+    let stale = !candidate.applied && candidate.revisionOf !== null && novel.settingsHeads.find(head => head.dimensionCode === candidate.dimensionCode)?.artifactId !== candidate.revisionOf
+    if (!stale) {
+      for (const input of candidate.inputRefs) {
+        if (input.artifactId === candidate.revisionOf) continue
+        if (novel.briefHistory.some(ref => ref.id === input.artifactId) && view(novel).brief.id !== input.artifactId) { stale = true; break }
+        const dependency = novel.settingsHistory.find(item => item.artifact.id === input.artifactId)
+        if (dependency !== undefined) {
+          const head = novel.settingsHistory.find(item => item.artifact.id === novel.settingsHeads.find(head => head.dimensionCode === dependency.dimensionCode)?.artifactId)
+          if (head?.artifact.id !== input.artifactId) { stale = true; break }
+          if (this.settingsStale(novel, dependency, staleMemo)) { stale = true; break }
+        }
       }
     }
-    return false
+    staleMemo.set(candidate.artifact.id, stale)
+    return stale
   }
 
-  private settingsView(novel: NovelRecord, candidate: SettingsRecord): SettingsCandidateView {
+  private settingsView(novel: NovelRecord, candidate: SettingsRecord, staleMemo = new Map<ArtifactId, boolean>()): SettingsCandidateView {
     const review = candidate.reviewHistory.at(-1)
     return structuredClone({ dimensionCode: candidate.dimensionCode, artifact: candidate.artifact,
-      inputRefs: candidate.inputRefs, revisionOf: candidate.revisionOf, childSessionId: candidate.childSessionId, stale: this.settingsStale(novel, candidate),
+      inputRefs: candidate.inputRefs, revisionOf: candidate.revisionOf, childSessionId: candidate.childSessionId, stale: this.settingsStale(novel, candidate, staleMemo),
       status: candidate.applied ? 'applied' : review === undefined ? 'candidate' : review.blocking ? 'blocked' : 'reviewed',
       review: review?.artifact ?? null, origin: candidate.origin ?? 'stage', pendingReview: this.importPending(novel, candidate) })
   }
