@@ -54,10 +54,11 @@ export function bodyFeed(kind: string, text: string, chapterNumber: number): str
   if (!outline.success || outline.data.chapterNumber !== chapterNumber) return text
   // Version 20 outlines carry the scene dramatic skeleton and the chapter cliffhanger. They are served as a readable
   // Chinese structure instead of one bare line per scene, and the obligation list is left to the body brief's
-  // dedicated `本章必做事件` block so the same events are not pasted twice.
+  // dedicated `本章必做事件` block so the same events are not pasted twice. Version 23 adds the per-scene `payoff` as one
+  // more readable line; an outline without any of these fields keeps the historical feed byte for byte.
   const scenes = outline.data.scenes
   const dramatic = outline.data.cliffhanger !== undefined
-    || scenes.some(scene => scene.pressure !== undefined || scene.turn !== undefined || scene.valueShift !== undefined)
+    || scenes.some(scene => scene.pressure !== undefined || scene.turn !== undefined || scene.valueShift !== undefined || scene.payoff !== undefined)
   if (dramatic) {
     const lines = [outline.data.title, outline.data.throughLine]
     for (const scene of scenes) {
@@ -65,6 +66,7 @@ export function bodyFeed(kind: string, text: string, chapterNumber: number): str
       if (scene.pressure !== undefined) lines.push(`施压与赌注：${scene.pressure}`)
       if (scene.turn !== undefined) lines.push(`受阻升级：${scene.turn}`)
       if (scene.valueShift !== undefined) lines.push(`极性反转：${scene.valueShift}`)
+      if (scene.payoff !== undefined) lines.push(`看点与反应：${scene.payoff}`)
       lines.push(`动作要点：${scene.action}`)
     }
     if (outline.data.cliffhanger !== undefined) lines.push('## 章末断章卡点', outline.data.cliffhanger)

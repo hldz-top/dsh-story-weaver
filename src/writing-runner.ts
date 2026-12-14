@@ -2443,13 +2443,16 @@ export class WritingRunner {
 
   /**
    * A version-20 chapter outline must carry the dramatic skeleton: every scene states a non-blank `pressure`, `turn` and
-   * `valueShift`, and the chapter states a non-blank `cliffhanger`. A missing path is sent back with the exact list, and
-   * the repair is an outline patch on the admitted plan, so the caller keeps `priorOutline`. Versions 1–19 are never
-   * checked and return null.
+   * `valueShift`, and the chapter states a non-blank `cliffhanger`. Version 23 additionally requires a non-blank
+   * per-scene `payoff`. A missing path is sent back with the exact list, and the repair is an outline patch on the
+   * admitted plan, so the caller keeps `priorOutline`. Versions 1–19 are never checked, and versions 1–22 never check
+   * `payoff`; both return null when only a payoff is absent.
    * @returns The repair sentence, or null when the outline may continue.
    */
   private outlineDramaGateInstruction(inv: Invocation, structured: unknown): string | null {
-    if (promptVersionOf(inv.run) < 20) return null
+    const version = promptVersionOf(inv.run)
+    if (version < 20) return null
+    const payoffRequired = version >= 23
     const outline = StageOutputSchemas['chapter-outline'].safeParse(structured)
     if (!outline.success) return null
     const missing: string[] = []
@@ -2457,10 +2460,14 @@ export class WritingRunner {
       if (scene.pressure === undefined || scene.pressure.trim().length === 0) missing.push(`scenes[${index}].pressure`)
       if (scene.turn === undefined || scene.turn.trim().length === 0) missing.push(`scenes[${index}].turn`)
       if (scene.valueShift === undefined || scene.valueShift.trim().length === 0) missing.push(`scenes[${index}].valueShift`)
+      if (payoffRequired && (scene.payoff === undefined || scene.payoff.trim().length === 0)) missing.push(`scenes[${index}].payoff`)
     })
     if (outline.data.cliffhanger === undefined || outline.data.cliffhanger.trim().length === 0) missing.push('cliffhanger')
     if (missing.length === 0) return null
-    return `Chapter outline is missing the version-20 dramatic skeleton at ${missing.join(', ')}. Prompt version 20 requires every scene to state a short pressure, turn and valueShift, and the chapter to state one cliffhanger. Fill each listed path with op "set" and one concise sentence: pressure names who or what presses and the unresolved stake; turn names at least one blocked attempt or escalation and never a one-round win; valueShift names the polarity flip from the entering state to the leaving state; cliffhanger is the unresolved threat, interrupted action or turning point the chapter stops on, never a polite wrap-up or next-day plan. Keep every fact already in the plan.`
+    const payoffRule = payoffRequired
+      ? ' Prompt version 23 also requires every scene to state a short payoff: how that scene\'s core reader hook, win, comedy gag or reversal lands, plus the opponent\'s or witness\'s concrete reaction or breakdown, in about 15–60 characters. Fill each listed payoff path with op "set" and one concise sentence, and never turn that scene back into a solo monologue, a polite meeting or a small-accounts walkthrough.'
+      : ''
+    return `Chapter outline is missing the version-20 dramatic skeleton at ${missing.join(', ')}. Prompt version 20 requires every scene to state a short pressure, turn and valueShift, and the chapter to state one cliffhanger. Fill each listed path with op "set" and one concise sentence: pressure names who or what presses and the unresolved stake; turn names at least one blocked attempt or escalation and never a one-round win; valueShift names the polarity flip from the entering state to the leaving state; cliffhanger is the unresolved threat, interrupted action or turning point the chapter stops on, never a polite wrap-up or next-day plan.${payoffRule} Keep every fact already in the plan.`
   }
 
   /**

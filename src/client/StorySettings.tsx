@@ -65,6 +65,20 @@ const ROLE_COPY: Record<SettingsStageRole, { readonly title: StoryPreviewKey; re
   continuity: { title: 'settings.role.continuity', hint: 'settings.role.continuity.hint' },
 }
 
+/**
+ * One-click chapter-length rhythms. Applying one only patches the draft.
+ * Saved defaults stay 3000/5000; a hand-typed pair matches neither preset.
+ */
+export const CHAPTER_LENGTH_PRESETS = [
+  { id: 'compact', minChapterWords: 2600, maxChapterWords: 3800, labelKey: 'settings.limits.presets.compact' },
+  { id: 'standard', minChapterWords: 3000, maxChapterWords: 5000, labelKey: 'settings.limits.presets.standard' },
+] as const satisfies readonly {
+  readonly id: string
+  readonly minChapterWords: number
+  readonly maxChapterWords: number
+  readonly labelKey: StoryPreviewKey
+}[]
+
 const SWITCHES = [
   ['aiToneBlocking', 'settings.switch.aiToneBlocking'],
   ['researchEnabled', 'settings.switch.researchEnabled'],
@@ -266,6 +280,8 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
     <section style={cardStyle}>
       <h3 style={sectionTitle}>{t('settings.limits.title')}</h3>
       <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
+        <ChapterLengthPresets minChapterWords={draft.minChapterWords} maxChapterWords={draft.maxChapterWords} locked={locked}
+          onApply={update} t={t} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
           <NumberField label={t('settings.limits.minChapterWords')} hint={t('settings.limits.words.hint')} value={draft.minChapterWords} disabled={locked}
             onChange={value => update({ minChapterWords: value })} />
@@ -413,6 +429,34 @@ function RoleRow({ role, draft, catalog, locked, dimmed = false, onModel, onEffo
   </div>
 }
 
+/**
+ * Preset row sitting directly above the chapter word inputs.
+ * A pill is pressed only when both bounds match that preset exactly.
+ * @param props - Current draft bounds, lock state, localized copy and the draft patch applied on click.
+ * @returns A wrapping row: a light label and two pill buttons.
+ */
+export function ChapterLengthPresets({ minChapterWords, maxChapterWords, locked, onApply, t }: {
+  readonly minChapterWords: number
+  readonly maxChapterWords: number
+  readonly locked: boolean
+  readonly onApply: (patch: { readonly minChapterWords: number; readonly maxChapterWords: number }) => void
+  readonly t: StorySettingsProps['t']
+}): ReactElement {
+  return <div data-length-presets="true" style={lengthPresetRow}>
+    <span style={lengthPresetLabel}>{t('settings.limits.presets.label')}</span>
+    <span data-length-preset-actions="true" style={lengthPresetActions}>
+      {CHAPTER_LENGTH_PRESETS.map(preset => {
+        const pressed = minChapterWords === preset.minChapterWords && maxChapterWords === preset.maxChapterWords
+        return <button key={preset.id} type="button" data-preset={preset.id} aria-pressed={pressed} disabled={locked}
+          onClick={() => onApply({ minChapterWords: preset.minChapterWords, maxChapterWords: preset.maxChapterWords })}
+          style={lengthPresetButtonStyle(pressed, locked)}>
+          {t(preset.labelKey)}
+        </button>
+      })}
+    </span>
+  </div>
+}
+
 function NumberField({ label, hint, unit, value, disabled, onChange }: {
   readonly label: string
   readonly hint: string
@@ -472,6 +516,27 @@ function effortLabel(option: string, availability: EffortAvailability, t: StoryS
   if (option === 'inherit') return t('settings.effort.inherit')
   if (option === 'low' || option === 'medium' || option === 'high' || option === 'max') return t(`settings.effort.${option}`)
   return option
+}
+
+const lengthPresetRow: CSSProperties = {
+  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', minWidth: 0,
+}
+const lengthPresetActions: CSSProperties = {
+  display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0, maxWidth: '100%',
+}
+const lengthPresetLabel: CSSProperties = {
+  flex: '1 1 auto', minWidth: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '16px',
+}
+
+function lengthPresetButtonStyle(pressed: boolean, disabled: boolean): CSSProperties {
+  return {
+    boxSizing: 'border-box', height: 28, maxWidth: '100%', padding: '0 10px', border: '0.5px solid',
+    borderColor: pressed ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l4)', borderRadius: 999,
+    background: pressed ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-1)',
+    color: pressed ? 'var(--dsw-alias-label-primary-foreground)' : 'var(--dsw-alias-label-primary)',
+    font: 'inherit', fontSize: 12, lineHeight: '18px', cursor: disabled ? 'default' : 'pointer',
+    opacity: disabled ? 0.45 : 1, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+  }
 }
 
 const columnHead: CSSProperties = { fontSize: 12, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary)' }

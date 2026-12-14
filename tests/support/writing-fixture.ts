@@ -410,13 +410,16 @@ function generate(state: ChildState): object {
       }
       const obligations = required(task.obligations, 'obligations')
       const planWords = state.data.requirements.some(item => item.includes('chapter-total range'))
-      // Version 20 publishes the dramatic skeleton; fill it so the host drama gate passes. Versions 1–19 never see
-      // `cliffhanger` or `valueShift` in their prompt and keep the strict historical scene shape.
+      // Version 20 publishes the dramatic skeleton; fill it so the host drama gate passes. Version 23 also publishes
+      // the per-scene `payoff`, and the host gate rejects a chapter outline that leaves it blank. Versions 1–22 never
+      // see `cliffhanger`, `valueShift` or `payoff` in their prompt and keep the strict historical scene shape.
       const v20 = state.prompt.includes('cliffhanger') || state.prompt.includes('valueShift')
+      const v23 = state.prompt.includes('payoff：')
       return { ...base, chapterNumber, title: `第${chapterNumber}章 雾港航标`, ...(planWords ? { targetWords: 4000 } : {}), throughLine: `林澜走向第${chapterNumber}处航标，确认灯光信号并帮助船只返航。${revision}`, constraints: ['保持林澜已知的信息边界。'], obligations,
         ...(v20 ? { cliffhanger: '验丹簿刚翻到关键一页，门外脚步声停住，有人叫了林澜的名字。' } : {}),
         scenes: [{ id: `chapter-${chapterNumber}-scene-1`, purpose: '在雾中确认航道并记录证据。', action: obligations.map(item => item.description).join(''), obligationIds: obligations.map(item => item.id),
-          ...(v20 ? { pressure: '港务长扣住验丹记录，林澜拿不到证据就交不了差。', turn: '林澜先递灯谱被驳回，改口试探又引起怀疑，事态反而更紧。', valueShift: '被堵在门外 → 借潮声换来一次登船核对的机会。' } : {}) }] }
+          ...(v20 ? { pressure: '港务长扣住验丹记录，林澜拿不到证据就交不了差。', turn: '林澜先递灯谱被驳回，改口试探又引起怀疑，事态反而更紧。', valueShift: '被堵在门外 → 借潮声换来一次登船核对的机会。' } : {}),
+          ...(v23 ? { payoff: '王掌柜脸色发绿，抢着把验丹簿推过柜台，手抖得压不住封面。' } : {}) }] }
     }
     case 'body': {
       const chapterNumber = required(task.chapterNumber, 'chapterNumber')

@@ -87,6 +87,8 @@ export interface ArchiveScene {
   readonly pressure: string
   readonly turn: string
   readonly valueShift: string
+  /** Version-23 planned payoff and opponent/witness reaction. Empty when the outline did not record one. */
+  readonly payoff: string
 }
 
 /** Applied book outline, or null when that stage has not been adopted. */
@@ -624,6 +626,7 @@ function parseOutline(text: string, revision: number): ArchiveChapterOutlineInpu
       id: scene.id, purpose: scene.purpose, action: scene.action, obligationIds: scene.obligationIds,
       cast: scene.cast ?? [], pov: scene.pov ?? '', misread: scene.misread ?? '',
       pressure: scene.pressure ?? '', turn: scene.turn ?? '', valueShift: scene.valueShift ?? '',
+      payoff: scene.payoff ?? '',
     })),
     dapc: readDapc(record?.dapc ?? record?.DAPC),
     emotion: asText(record?.emotion) ?? asText(record?.emotionalMotive) ?? '',
@@ -756,6 +759,7 @@ function normalizeOutlines(rows: readonly ArchiveChapterOutlineInput[]): Archive
           pressure: clean(scene.pressure),
           turn: clean(scene.turn),
           valueShift: clean(scene.valueShift),
+          payoff: clean(scene.payoff),
         }]
       }),
       dapc,
@@ -1324,7 +1328,7 @@ function classifyPlants(plants: readonly ForeshadowPlant[], chapterNumber: numbe
   }))
 }
 
-function readScene(value: unknown): { id: string; purpose: string; action: string; obligationIds: string[]; cast?: string[]; pov?: string; misread?: string; pressure?: string; turn?: string; valueShift?: string }[] {
+function readScene(value: unknown): { id: string; purpose: string; action: string; obligationIds: string[]; cast?: string[]; pov?: string; misread?: string; pressure?: string; turn?: string; valueShift?: string; payoff?: string }[] {
   const row = asRecord(value)
   if (row === undefined) return []
   const id = asText(row.id)
@@ -1334,6 +1338,7 @@ function readScene(value: unknown): { id: string; purpose: string; action: strin
   const pressure = asText(row.pressure)
   const turn = asText(row.turn)
   const valueShift = asText(row.valueShift)
+  const payoff = asText(row.payoff)
   const cast = asArray(row.cast).flatMap(item => {
     const name = asText(item)
     return name === undefined ? [] : [name]
@@ -1350,6 +1355,7 @@ function readScene(value: unknown): { id: string; purpose: string; action: strin
     ...(pressure === undefined ? {} : { pressure }),
     ...(turn === undefined ? {} : { turn }),
     ...(valueShift === undefined ? {} : { valueShift }),
+    ...(payoff === undefined ? {} : { payoff }),
   }]
 }
 

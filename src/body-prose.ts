@@ -43,6 +43,19 @@ export const BODY_DRAMA_V20 = [
   '反和平收口铁律：①严禁一路顺风和一回合速通，每场先抑后扬，照章纲演足一轮受挫或恶化，把憋屈、肉疼与紧迫感拉满，再让好运、真话错位或算账巧思掀翻局势；②对手有硬骨头和真利益，反派、老商贾、执事与高人按贪婪、精明、规矩、傲慢施压，不因主角开口就软化让步；③错位高潮留足停顿与压迫，用对方脸色和举动演透反差；④最后 200 字严禁松口气、体面散场、和解退场或盘算次日日程，必须照 cliffhanger 硬卡在威胁逼脸、退路封死或变故炸开的未完成瞬间。',
 ]
 
+/**
+ * Version-23 anti-mime and anti-padding rule. Version 20 fixed the frictionless walkthrough, but climaxes still came
+ * back as cold literary mime: the narrator noted that something flickered in someone's eyes and moved on, so the
+ * opponent's or the onlookers' breakdown never actually played. This brief keeps the limited third person and the ban on
+ * bystander translation, and instead demands the visible reaction be performed to the hilt. It also stops a chapter from
+ * opening with weather, travel or a long seated interior monologue, and forbids the book title inside an in-world
+ * document or a character's line. It is injected only on prompt version 23 and later.
+ */
+export const BODY_PUNCH_V23 = [
+  '打破“文艺哑剧”：依然严禁路人或旁白替读者翻译笑点，也依然守住第三人称限知、不钻进旁人脑子；但必须把对手或围观者外显的微表情崩坏、变脸、手抖、腿软、抢着赔礼、脑补失控后的荒诞举动演足演透，严禁用“眼底掠过一丝什么”这类冷冰冰的一笔带过敷衍高潮。',
+  '高密度开场与反注水：每场直接切入矛盾现场，不拿大段天气、赶路或干坐心理独白垫字数；严禁把书名硬塞进角色的官方文书或台词里造成出戏。',
+]
+
 /** One material document handed to the prose brief, already reduced to what the writer should see. */
 export interface BodyProseMaterial {
   /** Stored artifact kind, or another known material label. */
@@ -177,8 +190,8 @@ function sceneReferenceLine(input: BodyProseInput): string | null {
   return `全章共 ${count} 场，每场参考约 ${low}–${high} 字，冲突重头戏可略重、过渡略收，避免整章写超上限。`
 }
 
-/** Markers of the version-20 dramatic `chapter-outline` feed produced by `bodyFeed`. */
-const DRAMATIC_FEED_MARKERS = ['施压与赌注：', '受阻升级：', '极性反转：', '## 章末断章卡点'] as const
+/** Markers of the version-20 dramatic `chapter-outline` feed produced by `bodyFeed`, plus the version-23 payoff line. */
+const DRAMATIC_FEED_MARKERS = ['施压与赌注：', '受阻升级：', '极性反转：', '看点与反应：', '## 章末断章卡点'] as const
 
 /** @param text - A served `chapter-outline` material. @returns Whether it is the version-20 dramatic skeleton view. */
 function dramaticOutlineFeed(text: string): boolean {
@@ -214,6 +227,7 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     input.openingIn50 === true && input.chapterNumber === 1 ? '本章是第一章，前 50 字内必须出现具体人物、具体事件与具体冲突，不要用风景或背景介绍开场。' : null,
     ...BODY_CRAFT_V19,
     ...(drama ? BODY_DRAMA_V20 : []),
+    ...(version >= 23 ? BODY_PUNCH_V23 : []),
     cast.length === 0 ? null : '## 人物与误读',
     ...cast,
   ])

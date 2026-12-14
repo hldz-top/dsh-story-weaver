@@ -1,6 +1,8 @@
 /** Settings draft math and the client settings-page registration. */
+import { isValidElement } from 'react'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, onTestFinished, test } from 'vitest'
+import { CHAPTER_LENGTH_PRESETS, ChapterLengthPresets, type StorySettingsProps } from '../src/client/StorySettings.tsx'
 import { apply, inject } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
 import {
@@ -249,6 +251,70 @@ test('zh and en settings dictionaries have the same keys', () => {
   expect(en['settings.nav']).toBe('Story Weaver')
   expect(zh['settings.title']).toBe('Dsh Story Weaver')
   expect(en['settings.title']).toBe('Dsh Story Weaver')
+  for (const key of ['settings.limits.presets.label', 'settings.limits.presets.compact', 'settings.limits.presets.standard'] as const) {
+    expect(zh[key].length).toBeGreaterThan(0)
+    expect(en[key].length).toBeGreaterThan(0)
+    expect(zh[key]).not.toBe(en[key])
+  }
+})
+
+test('chapter length presets apply 2600–3800 or 3000–5000 and press only the exact pair', () => {
+  expect(CHAPTER_LENGTH_PRESETS).toEqual([
+    { id: 'compact', minChapterWords: 2600, maxChapterWords: 3800, labelKey: 'settings.limits.presets.compact' },
+    { id: 'standard', minChapterWords: 3000, maxChapterWords: 5000, labelKey: 'settings.limits.presets.standard' },
+  ])
+  expect(zh['settings.limits.presets.label']).toBe('常用篇幅预设')
+  expect(en['settings.limits.presets.label']).toBe('Length presets')
+  expect(zh['settings.limits.presets.compact']).toBe('紧凑网文 (2600–3800)')
+  expect(en['settings.limits.presets.compact']).toBe('Tight web-novel (2600–3800)')
+  expect(zh['settings.limits.presets.standard']).toBe('标准长篇 (3000–5000)')
+  expect(en['settings.limits.presets.standard']).toBe('Standard novel (3000–5000)')
+  // A fresh draft keeps the historical default, so the standard pill is the only one pressed until the user opts in.
+  const defaults = draftFromConfig({})
+  expect(defaults.minChapterWords).toBe(3000)
+  expect(defaults.maxChapterWords).toBe(5000)
+
+  const applied: { minChapterWords: number; maxChapterWords: number }[] = []
+  const standard = presetButtons(ChapterLengthPresets({
+    minChapterWords: defaults.minChapterWords,
+    maxChapterWords: defaults.maxChapterWords,
+    locked: false,
+    onApply: patch => { applied.push(patch) },
+    t: translator(zh),
+  }))
+  expect(standard.rowStyle).toMatchObject({ display: 'flex', flexWrap: 'wrap' })
+  expect(standard.actionsStyle).toMatchObject({ display: 'flex', flexWrap: 'wrap' })
+  expect(standard.buttons.map(button => button.props.children)).toEqual(['紧凑网文 (2600–3800)', '标准长篇 (3000–5000)'])
+  expect(standard.buttons.map(button => button.props['aria-pressed'])).toEqual([false, true])
+  expect(standard.buttons.every(button => button.props.disabled === false)).toBe(true)
+  const compactClick = standard.buttons[0]?.props.onClick
+  if (typeof compactClick !== 'function') throw new Error('missing compact preset action')
+  compactClick()
+  expect(applied).toEqual([{ minChapterWords: 2600, maxChapterWords: 3800 }])
+
+  const custom = presetButtons(ChapterLengthPresets({
+    minChapterWords: 3200,
+    maxChapterWords: 4500,
+    locked: true,
+    onApply: () => { throw new Error('locked preset click must stay on the disabled control') },
+    t: translator(en),
+  }))
+  expect(custom.buttons.map(button => button.props.children)).toEqual(['Tight web-novel (2600–3800)', 'Standard novel (3000–5000)'])
+  expect(custom.buttons.map(button => button.props['aria-pressed'])).toEqual([false, false])
+  expect(custom.buttons.every(button => button.props.disabled === true)).toBe(true)
+
+  const compact = presetButtons(ChapterLengthPresets({
+    minChapterWords: 2600,
+    maxChapterWords: 3800,
+    locked: false,
+    onApply: patch => { applied.push(patch) },
+    t: translator(zh),
+  }))
+  expect(compact.buttons.map(button => button.props['aria-pressed'])).toEqual([true, false])
+  const standardClick = compact.buttons[1]?.props.onClick
+  if (typeof standardClick !== 'function') throw new Error('missing standard preset action')
+  standardClick()
+  expect(applied.at(-1)).toEqual({ minChapterWords: 3000, maxChapterWords: 5000 })
 })
 
 test('apply registers the settings section and refreshes its label when the locale changes', () => {
@@ -357,6 +423,31 @@ test('a real Cordis context waits for a late configForms and reads remote.sessio
   if (loadCatalog === undefined) throw new Error('delayed settings section did not inject loadCatalog')
   await expect(loadCatalog()).resolves.toEqual(catalog)
 })
+
+function translator(dictionary: Record<string, string>): StorySettingsProps['t'] {
+  return key => {
+    const message = dictionary[key]
+    if (message === undefined) throw new Error(`Unknown locale key ${key}`)
+    return message
+  }
+}
+
+function elementNodes(node: unknown): { type: unknown; props: Record<string, unknown> }[] {
+  if (Array.isArray(node)) return node.flatMap(elementNodes)
+  if (!isValidElement<Record<string, unknown>>(node)) return []
+  return [{ type: node.type, props: node.props }, ...elementNodes(node.props.children)]
+}
+
+function presetButtons(node: unknown) {
+  const view = elementNodes(node)
+  const row = view.find(item => item.props['data-length-presets'] === 'true')
+  const actions = view.find(item => item.props['data-length-preset-actions'] === 'true')
+  return {
+    rowStyle: row?.props.style,
+    actionsStyle: actions?.props.style,
+    buttons: view.filter(item => item.type === 'button'),
+  }
+}
 
 interface Registration {
   name: string

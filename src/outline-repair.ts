@@ -59,6 +59,13 @@ export const V19_CHAPTER_OUTLINE_PATCH_RULE = '这是一份章节大纲（chapte
  * ending back into a polite wrap-up. Versions 1–19 keep the version-19 bytes.
  */
 export const V20_CHAPTER_OUTLINE_PATCH_RULE = `${V19_CHAPTER_OUTLINE_PATCH_RULE} 这只章纲还要求戏剧骨架：可用 op "set" 补齐或强化 scenes[i].pressure、scenes[i].turn、scenes[i].valueShift 与 cliffhanger（如 path 写 scenes[0].turn 或 cliffhanger）。补强冲突或压缩 action 字数时，严禁把冲突改回一回合速通，也严禁把章末改成和平收尾、体面散场或次日计划，必须保留未解卡点断章。`
+/**
+ * Version 23 chapter-outline patch. It keeps every version-20 repair rule and adds the per-scene `payoff`: a repair may
+ * fill or strengthen `scenes[i].payoff` with `op: "set"` (for example `scenes[0].payoff`). Strengthening a payoff must
+ * never turn the scene back into a solo monologue, a polite meeting or a small-accounts walkthrough. Versions 1–22 keep
+ * the version-19/20 bytes.
+ */
+export const V23_CHAPTER_OUTLINE_PATCH_RULE = `${V20_CHAPTER_OUTLINE_PATCH_RULE} 这只章纲还要求每场填写 payoff：可用 op "set" 补齐或强化 scenes[i].payoff（如 path 写 scenes[0].payoff），一句话写清本场核心看点、爽点或喜剧包袱的落地方式，以及对手或围观者的具象破防、变脸或行动反应，约 15–60 字，只写结构、不写整句台词原话。补强 payoff 时严禁把场景改回主角独角戏、纯开会客套扯皮或纯算小账走过场，必须保留正面交锋或当众反差兑现。`
 /** Requirement that marks a repair prompt whose reply must be a patch, not a complete outline. */
 export const OUTLINE_PATCH_REQUIREMENT = 'Return an outline patch of only the fields or paragraphs that change. Do not return the complete outline.'
 const PATCH_REQUIREMENTS = [OUTLINE_PATCH_REQUIREMENT]
@@ -94,13 +101,16 @@ export function buildOutlineRepairPrompt(request: {
   const task = { ...request.task, inputRefs: request.inputRefs, outlineFields: outlineFields(request.prior) }
   // Version 19 chapter outlines are planned at 80–160 characters of action per scene, so the patch prompt states the
   // host ceiling and the facts a compression may not drop. Version 20 adds the dramatic skeleton paths on top of the
-  // same version-19 rule, so an in-place patch can fill a missing pressure, turn, valueShift or cliffhanger.
-  // Every other case keeps the version-7 instructions verbatim.
-  const instructions = request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 20
-    ? [...PATCH_INSTRUCTIONS, V20_CHAPTER_OUTLINE_PATCH_RULE]
-    : request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 19
-      ? [...PATCH_INSTRUCTIONS, V19_CHAPTER_OUTLINE_PATCH_RULE]
-      : PATCH_INSTRUCTIONS
+  // same version-19 rule, so an in-place patch can fill a missing pressure, turn, valueShift or cliffhanger. Version 23
+  // adds the per-scene payoff path on top of the version-20 rule. Every other case keeps the version-7 instructions
+  // verbatim.
+  const instructions = request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 23
+    ? [...PATCH_INSTRUCTIONS, V23_CHAPTER_OUTLINE_PATCH_RULE]
+    : request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 20
+      ? [...PATCH_INSTRUCTIONS, V20_CHAPTER_OUTLINE_PATCH_RULE]
+      : request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 19
+        ? [...PATCH_INSTRUCTIONS, V19_CHAPTER_OUTLINE_PATCH_RULE]
+        : PATCH_INSTRUCTIONS
   return [...instructions, 'TASK_DATA', JSON.stringify({
     novelId: request.novelId, kind: request.kind, inputs: request.inputs, task: JSON.stringify(task), requirements: PATCH_REQUIREMENTS,
   }, null, 2)].join('\n\n')

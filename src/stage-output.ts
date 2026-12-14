@@ -201,12 +201,26 @@ const sceneDramaShape = {
 }
 /** Prompt version 20 chapter-level unresolved closing beat. Versions 1–19 never publish it. */
 const cliffhangerField = text.optional().describe('Unresolved closing beat for the chapter: the exact threat, interrupted action or turning point the chapter stops on. Never a polite wrap-up or next-day plan.')
+/**
+ * Prompt version 23 scene payoff. One short sentence lands the scene's core reader hook, comedy gag or payoff and names
+ * the opponent's or witness's concrete reaction or breakdown, so the plan states where the scene pays off instead of
+ * leaving it to an after-the-fact recap. It is planned structure, not prose. Versions 1–22 never publish it.
+ */
+export const scenePayoffShape = {
+  payoff: text.optional().describe('Core reader hook, comedy gag or payoff landing in this scene, plus the opponent or witness concrete reaction/breakdown. One short sentence of about 15–60 characters.'),
+}
 const sceneCard = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text) })).nonempty()
 const sceneCardCast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape })).nonempty()
 /** Prompt version 20 scene with the dramatic skeleton and no cast fields. */
 const sceneCardDrama = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneDramaShape })).nonempty()
 /** Prompt version 20 scene with both the dramatic skeleton and the scene-cast fields. */
 const sceneCardDramaCast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape })).nonempty()
+/** Prompt version 23 scene with the version-20 dramatic skeleton plus the payoff, and no cast fields. */
+const sceneCardV23 = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneDramaShape, ...scenePayoffShape })).nonempty()
+/** Prompt version 23 scene with both the dramatic skeleton, the scene-cast fields and the payoff. */
+const sceneCardV23Cast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape })).nonempty()
+/** Admission scene shape: every historical field plus the optional version-23 payoff, so a stored version-23 outline reads back. */
+const sceneCardDramaCastPayoff = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape })).nonempty()
 /** Optional free-text state list (prompt version 2). No enums, so a loose note never costs a repair attempt. */
 const stateNotes = z.array(text).optional()
 /** Prompt versions 2–6 publish this schema. `targetWords` stays between `title` and `throughLine`, as in the frozen schema. */
@@ -239,10 +253,22 @@ export const chapterOutlineSchemaV20Hook = chapterOutlineSchemaV15.extend({ clif
 export const chapterOutlineSchemaV20Cast = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDramaCast })
 /** Version 20 with hook rotation and scene cast. */
 export const chapterOutlineSchemaV20HookCast = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardDramaCast })
-/** Admission accepts a historical `targetWords`, optional hookType, optional scene cast fields and the version-20 drama fields. */
+/**
+ * Version 23 publications. Each keeps every version-20 field and adds the optional per-scene `payoff`.
+ * `hookRotation` and `sceneCast` stay orthogonal: exactly one of the four is published.
+ * Versions 1–22 never publish `payoff`.
+ */
+export const chapterOutlineSchemaV23 = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23 })
+/** Version 23 with hook rotation and without scene cast. */
+export const chapterOutlineSchemaV23Hook = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23 })
+/** Version 23 with scene cast and without hook rotation. */
+export const chapterOutlineSchemaV23Cast = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23Cast })
+/** Version 23 with hook rotation and scene cast. */
+export const chapterOutlineSchemaV23HookCast = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23Cast })
+/** Admission accepts a historical `targetWords`, optional hookType, optional scene cast fields, the version-20 drama fields and the version-23 payoff. */
 const chapterOutlineSchema = inputsSchema.extend({
   chapterNumber: z.number().int().positive(), title: text, targetWords: targetWords.optional(), throughLine: text,
-  constraints: z.array(text), obligations: z.array(obligationSchema), scenes: sceneCardDramaCast, stateNotes,
+  constraints: z.array(text), obligations: z.array(obligationSchema), scenes: sceneCardDramaCastPayoff, stateNotes,
   hookType: z.enum(HOOK_TYPES).optional(),
   cliffhanger: cliffhangerField,
 })

@@ -69,15 +69,27 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * sentences per chapter, while structural vocabulary and tracking identities stay in the structured JSON fields. Its
  * review gains one advisory note for a document that skips the plain story or hides it behind structural jargon; that
  * note never blocks. Versions 1–21 keep their prompt bytes and published schemas.
+ * Version 23, for new runs only, is the high-density hook, gag and opponent-reaction engine. A book outline opens on a
+ * collision (never two chapters of opponent-free misery transition, solo running, pure exposition or a polite hall
+ * meeting) and designs at least one memorable hook, win, reversal or comedy payoff per chapter, preferably landing in a
+ * witnessed or head-on scene rather than a post-mortem monologue. A chapter outline adds one short `payoff` sentence per
+ * scene (about 15–60 characters: how the scene's hook lands plus the opponent's or witness's concrete reaction or
+ * breakdown) and requires at least one back-and-forth confrontation or public payoff per chapter, forbidding a
+ * whole-chapter monologue, a pure meeting filibuster or a small-accounts walkthrough, and forbidding the book title
+ * inside in-world documents or lines. Its review adds a fourth editor-in-chief density check as blocking. The body brief
+ * gains the anti-mime rule (play the opponent's or witnesses' visible micro-expression collapse, colour change, shaking
+ * hands, buckling legs, rushed apology or absurd over-thinking to the hilt, never a cold one-line "a flicker crossed the
+ * eyes") and the high-density opening rule (cut straight into the conflict, no weather, travel or sitting interiority as
+ * padding, no book title in character documents or lines). Versions 1–22 keep their prompt bytes and published schemas.
  * The optional body-polish stage (`polish`) is a brand-new stage kind, not a revision of an existing one, so it needs no
  * version bump: versions 1–22 rebuild byte-identical prompts for every stage kind that already existed, and only a run
  * with polish enabled records `polish` attempts.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 22
+export const CURRENT_PROMPT_VERSION: PromptVersion = 23
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'polish' | 'continuity' | 'continuity-snapshot'
@@ -342,6 +354,8 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   if (version >= 20 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V20)
   // Version 22 adds the advisory plain-language story note to a book-outline review; it never blocks.
   if (version >= 22 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V22)
+  // Version 23 adds the fourth editor-in-chief check: a chapter with no confrontation and no perceptible payoff.
+  if (version >= 23 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V23)
   return lines
 }
 
@@ -433,6 +447,19 @@ const REVIEW_BOOK_OUTLINE_V22 = [
 ]
 
 /**
+ * Version 23 book outlines are planned for density, not for a slow literary approach. The opening must collide with an
+ * opponent or a concrete trouble immediately; the first two chapters may not be spent on an opponent-free misery
+ * transition, solo running, pure backstory or a polite hall meeting. Every chapter designs at least one memorable hook,
+ * win, reversal or comedy payoff, and the key reversal or highlight lands where someone witnesses it or where the
+ * protagonist is in the room with the opposition, not in an after-the-fact recap or a solo monologue. Versions 1–22 keep
+ * the version-6/18/20/22 text only.
+ */
+const BOOK_OUTLINE_V23 = [
+  '开篇即撞冲突：第一章就让主角撞上具体的对手、麻烦或正面交锋，前两章严禁拿来铺没有对手戏的苦情过渡、独自跑酷、纯背景介绍或大殿上的礼貌开会。',
+  '每章必须设计至少 1 个让读者记得住的核心看点、爽点、反转或喜剧包袱，并写清它如何当众兑现或在正面交锋里落地。关键反转与高光优先落在有人在场见证或正面硬碰的现场，严禁全丢给事后复盘或独角戏，避免平铺直叙的流水账。',
+]
+
+/**
  * Version 18 chapter outlines plan 2–4 big scenes. The host rejects a fifth scene for repair, so each scene has room
  * for a full dramatic push and pull (about 900–1500 characters) instead of one beat per scene. The final scene states
  * the situation and tension and does not pre-write the protagonist's closing decision or a bystander's translation.
@@ -497,6 +524,32 @@ const REVIEW_CHAPTER_OUTLINE_V20 = [
 ]
 
 /**
+ * Version 23 chapter outlines state, for every scene, one short `payoff`: how that scene's core hook, win or comedy gag
+ * lands, plus the opponent's or witness's concrete reaction or breakdown, in about 15–60 characters. Like every other
+ * version-20+ field it is planned structure, never a spoken line. The chapter also needs at least one back-and-forth
+ * confrontation or public payoff, so it can never be a one-person monologue, a polite meeting filibuster or a
+ * small-accounts walkthrough; the book title never goes into an in-world document or a line of dialogue. Versions 1–22
+ * never receive these sentences.
+ */
+const CHAPTER_OUTLINE_V23 = [
+  ...CHAPTER_OUTLINE_V20,
+  '每场必须填写精炼短句 payoff：写清本场核心看点、爽点或喜剧包袱的落地方式，以及对手或围观者的具象破防、变脸或行动反应，约 15–60 字。payoff 同样只写结构，不写整句台词原话。',
+  '反水章（反注水）与反独角戏原则：每章至少 1 场必须有来有往的正面交锋或当众反差兑现，严禁整章都是主角独角戏、纯开会扯皮或纯算小账走过场；也严禁把书名硬塞进角色的官方文书或台词里造成出戏。',
+]
+
+/**
+ * Version 23 chapter-outline reviews add a fourth editor-in-chief check: a chapter that is one opponent-free monologue,
+ * a polite meeting filibuster, or carries no perceptible hook, win, joke or reversal at all (every scene `payoff` is
+ * vague filler, or the whole chapter is low-stakes daily trivia) is blocking, so the plan compresses the transitions and
+ * pulls the key explosion onto a head-on or publicly witnessed scene. It still honours version 19: a review never asks a
+ * plan to carry spoken lines or sensory padding. Versions 1–22 keep the version-19/20 review text only.
+ */
+const REVIEW_CHAPTER_OUTLINE_V23 = [
+  '总编级看点密度硬核查四：若整章沦为没有对手戏的独角戏、纯开会客套扯皮，或全章没有任何可感知的看点、爽点、笑点或反转兑现（各场 payoff 空泛敷衍，或全章全是低烈度日常琐事），判 blocking，要求压缩过场，并把关键爆点拉到正面交锋或当众见证现场。',
+  '这条看点密度核查仍严守 v19 规则：绝不要求往章纲里补整句台词原话或感官铺陈，只查结构与看点密度；payoff 写的是落地方式与对手、围观者的具象反应，不是正文台词。',
+]
+
+/**
  * Version 18 body craft. One positive Chinese brief replaces the version-2/4/6/16 patches for this stage: they
  * accumulated negative rules that contradicted one another, and two of them (a four-character-sentence quota and a
  * proportional length rule) produced mechanical or padded prose. The six paragraphs below are the whole craft brief;
@@ -539,6 +592,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if ((request.promptVersion ?? 1) >= 20) lines.push(...BOOK_OUTLINE_V20)
       // Version 22 appends the plain-language reader document rules last, so they layer over the planning rules.
       if ((request.promptVersion ?? 1) >= 22) lines.push(...BOOK_OUTLINE_V22)
+      // Version 23 appends the opening collision and per-chapter density rules after the reader document rules.
+      if ((request.promptVersion ?? 1) >= 23) lines.push(...BOOK_OUTLINE_V23)
       return lines
     }
     case 'chapter-outline': {
@@ -550,8 +605,10 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       lines.push(REVISION_SCOPE)
       // Version 18 appends the big-scene plan after the version-6/15 sentences. Version 19 replaces it with the
       // script-free plan: shorter scene actions and a five-constraint ceiling. Version 20 keeps every version-19
-      // rule and adds the pressure / turn / valueShift / cliffhanger skeleton.
-      if (version >= 20) lines.push(...CHAPTER_OUTLINE_V20)
+      // rule and adds the pressure / turn / valueShift / cliffhanger skeleton. Version 23 keeps the whole version-20
+      // skeleton and adds the per-scene payoff plus the anti-monologue chapter rule.
+      if (version >= 23) lines.push(...CHAPTER_OUTLINE_V23)
+      else if (version >= 20) lines.push(...CHAPTER_OUTLINE_V20)
       else if (version >= 19) lines.push(...CHAPTER_OUTLINE_V19)
       else if (version >= 18) lines.push(...CHAPTER_OUTLINE_V18)
       return lines

@@ -60,7 +60,8 @@ function scaledFirstBody(sceneCounts: readonly number[]): (stage: WritingFixture
     if (stage.kind === 'chapter-outline') {
       const outline = StageOutputSchemas['chapter-outline'].parse(output)
       return { ...outline, scenes: [...outline.scenes, ...[2, 3].map(number => ({ id: `chapter-${outline.chapterNumber}-scene-${number}`, purpose: `Scene ${number} advances the chapter.`, action: `The keeper acts in scene ${number}.`, obligationIds: [],
-        ...(outline.cliffhanger === undefined ? {} : { pressure: `A rival blocks scene ${number} and the keeper cannot leave empty-handed.`, turn: `The first attempt fails in scene ${number}, and the delay raises the cost.`, valueShift: `Blocked at the door → allowed in under a harder condition in scene ${number}.` }) }))] }
+        ...(outline.cliffhanger === undefined ? {} : { pressure: `A rival blocks scene ${number} and the keeper cannot leave empty-handed.`, turn: `The first attempt fails in scene ${number}, and the delay raises the cost.`, valueShift: `Blocked at the door → allowed in under a harder condition in scene ${number}.`,
+          ...(outline.scenes[0]?.payoff === undefined ? {} : { payoff: `The rival's face falls in scene ${number} and he shoves the ledger across the counter.` }) }) }))] }
     }
     if (stage.kind !== 'body' || (stage.task?.validationError ?? null) !== null) return output
     const body = StageOutputSchemas.body.parse(output)
