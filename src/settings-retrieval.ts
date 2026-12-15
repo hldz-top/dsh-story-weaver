@@ -7,7 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { ModelSelection } from '@deepseek-ai/dsh-agent'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
+import { ToolRegistryUnavailableError, type ToolExecution } from '@deepseek-ai/dsh-tools'
 import type { ResearchNecessity } from './research-planning.ts'
 import type { ResearchStageRequest } from './research-stage.ts'
 
@@ -66,30 +66,26 @@ export type SettingsOfficialRetrieval =
  */
 export async function attemptSettingsOfficialRetrieval(ctx: Context, exec: ToolExecution, purpose: string): Promise<SettingsOfficialRetrieval> {
   const agent = exec.agent
-  if (agent === undefined || ctx.tools.get('web_search', agent) === undefined) return { kind: 'skipped', reason: 'unavailable' }
-  const selection = modelSelection(agent)
-  if (selection === undefined) return { kind: 'skipped', reason: 'unavailable' }
-  const toolSet = await ctx.tools.resolve({ agent, modelSelection: selection, signal: exec.signal })
-  try {
-    const view = toolSet.view(agent)
-    if (!view.has('web_search')) return { kind: 'skipped', reason: 'unavailable' }
-    const query = [...purpose.trim()].slice(0, 300).join('').trim()
-    const search = await callOfficialTool(ctx, exec, toolSet, 'web_search', { queries: [query.length > 0 ? query : 'settings'] })
-    if (search.kind !== 'ok') return search.outcome
-    const value = search.value
-    const sources = sourcesOf(value)
-    const excerpts = collectExcerpts(textOf(value.content), ...sources.map(source => source.snippet ?? source.summary ?? ''))
-    const url = sources.find(source => source.url.startsWith('https://') || source.url.startsWith('http://'))?.url
-    if (url === undefined || !view.has('web_fetch')) return { kind: 'used', excerpts }
-    const fetched = await callOfficialTool(ctx, exec, toolSet, 'web_fetch', { url })
-    // Any non-cancellation fetch failure (404, 402, timeout, provider error, unreadable page) keeps the
-    // search excerpts. callOfficialTool already threw for an aborted parent, so cancellation stays intact.
-    if (fetched.kind !== 'ok') return { kind: 'used', excerpts }
-    const status = statusOf(fetched.value)
-    if (status === 402 || status === 404) return { kind: 'used', excerpts }
-    const body = textOf(fetched.value.body && typeof fetched.value.body === 'object' ? (fetched.value.body as { content?: unknown }).content : undefined)
-    return { kind: 'used', excerpts: collectExcerpts(...excerpts, body) }
-  } finally { toolSet.dispose() }
+  // Visibility is the agent's current root entries. 0.3.0 removed `tools.resolve` / `ToolBatchInput.toolSet`;
+  // `get` plus `execute({ agent })` admits only tools that agent can call directly, never a widened set.
+  if (agent === undefined || !agentCanCall(ctx, agent, 'web_search')) return { kind: 'skipped', reason: 'unavailable' }
+  if (modelSelection(agent) === undefined) return { kind: 'skipped', reason: 'unavailable' }
+  const query = [...purpose.trim()].slice(0, 300).join('').trim()
+  const search = await callOfficialTool(ctx, exec, 'web_search', { queries: [query.length > 0 ? query : 'settings'] })
+  if (search.kind !== 'ok') return search.outcome
+  const value = search.value
+  const sources = sourcesOf(value)
+  const excerpts = collectExcerpts(textOf(value.content), ...sources.map(source => source.snippet ?? source.summary ?? ''))
+  const url = sources.find(source => source.url.startsWith('https://') || source.url.startsWith('http://'))?.url
+  if (url === undefined || !agentCanCall(ctx, agent, 'web_fetch')) return { kind: 'used', excerpts }
+  const fetched = await callOfficialTool(ctx, exec, 'web_fetch', { url })
+  // Any non-cancellation fetch failure (404, 402, timeout, provider error, unreadable page) keeps the
+  // search excerpts. callOfficialTool already threw for an aborted parent, so cancellation stays intact.
+  if (fetched.kind !== 'ok') return { kind: 'used', excerpts }
+  const status = statusOf(fetched.value)
+  if (status === 402 || status === 404) return { kind: 'used', excerpts }
+  const body = textOf(fetched.value.body && typeof fetched.value.body === 'object' ? (fetched.value.body as { content?: unknown }).content : undefined)
+  return { kind: 'used', excerpts: collectExcerpts(...excerpts, body) }
 }
 
 /** Read official excerpts frozen into a settings research prompt. @param prompt - Stored research prompt. */
@@ -128,15 +124,24 @@ function modelSelection(agent: NonNullable<ToolExecution['agent']>): ModelSelect
 
 type OfficialCall = { readonly kind: 'ok'; readonly value: Record<string, unknown> } | { readonly kind: 'stop'; readonly outcome: SettingsOfficialRetrieval }
 
-async function callOfficialTool(ctx: Context, exec: ToolExecution, toolSet: Awaited<ReturnType<Context['tools']['resolve']>>, name: 'web_search' | 'web_fetch', args: object): Promise<OfficialCall> {
+function agentCanCall(ctx: Context, agent: NonNullable<ToolExecution['agent']>, name: 'web_search' | 'web_fetch'): boolean {
+  try {
+    return ctx.tools.get(name, agent) !== undefined
+  } catch (error) {
+    if (error instanceof ToolRegistryUnavailableError) return false
+    throw error
+  }
+}
+
+async function callOfficialTool(ctx: Context, exec: ToolExecution, name: 'web_search' | 'web_fetch', args: object): Promise<OfficialCall> {
   exec.signal.throwIfAborted()
   const agent = exec.agent
-  if (agent === undefined) return { kind: 'stop', outcome: { kind: 'skipped', reason: 'unavailable' } }
+  if (agent === undefined || !agentCanCall(ctx, agent, name)) return { kind: 'stop', outcome: { kind: 'skipped', reason: 'unavailable' } }
   let batch: Awaited<ReturnType<Context['tools']['execute']>>
   try {
     batch = await ctx.tools.execute({
       calls: [{ type: 'tool-call', id: brandString<ToolCallId>(`settings-official-${randomUUID()}`), name, arguments: JSON.stringify(args) }],
-      agent, signal: exec.signal, toolSet,
+      agent, signal: exec.signal,
     })
   } catch (cause) {
     exec.signal.throwIfAborted()

@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis'
 import { once } from 'node:events'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,10 +8,16 @@ import * as JsonStorage from '@deepseek-ai/dsh-storage-json'
 import * as DomainStorage from '@deepseek-ai/dsh-storage-domain'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import * as ToolPresent from '@deepseek-ai/dsh-tool-present'
-import { appendPluginRecord, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord } from '@deepseek-ai/dsh-session-store'
 import { expect, it } from 'vitest'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
+
+/** Replay the durable log through the 0.3.0 projection read, the replacement for `sessionProjections.restore`. */
+async function replayDeliveries(ctx: Context, sessionId: SessionId) {
+  const data = await ctx.sessionData.open(sessionId, { mode: 'read' })
+  return ctx.sessionProjections.getProjections(data)
+}
 import { legacyArtifactMarkdown } from '../src/artifact-markdown.ts'
 import { parseRequestId } from '../src/contracts.ts'
 import { openWritingService } from '../src/service.ts'
@@ -65,8 +72,8 @@ it('publishes a complete immutable version and durable native delivery before th
       expect(events.some(event => event.type === 'tool/result' && event.data.message.source.callId === exec.callId)).toBe(false)
       expect(events.filter(event => event.type === 'deliverables/presented')).toHaveLength(1)
       expect(events.filter(event => event.type === 'tool/call')).toHaveLength(1)
-      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
-      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(projection)
+      const replay = await replayDeliveries(ctx, parent.session.id)
+      expect(replay.values['story-stage-deliveries']).toEqual(projection)
     } finally { await handle.close() }
   })
   expect(outcome.status).toBe('fulfilled')
@@ -112,12 +119,8 @@ it('keeps a user-edited stage file and presents a separate current projection', 
     expect(await readFile(current.path, 'utf8')).toBe(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text)
     expect(service.getNovel(actor, novel.id)).toEqual(novel)
     expect(service.getArtifact(actor, { novelId: novel.id, artifactId: novel.brief.id }).text).toContain('Full chapter source.')
-    const handle = await ctx.sessionPersistence.open(parent.session.id, 'read')
-    try {
-      const { events } = await handle.read()
-      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
-      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(delivered)
-    } finally { await handle.close() }
+    const replay = await replayDeliveries(ctx, parent.session.id)
+    expect(replay.values['story-stage-deliveries']).toEqual(delivered)
   })
   if (outcome.status === 'rejected') throw outcome.reason
 })
@@ -303,8 +306,8 @@ it('records live progress on the owning call and keeps it when deliveries arrive
     try {
       const { events } = await handle.read()
       expect(events.filter(event => (event.type as string) === RUN_PROGRESS_RECORD_TYPE)).toHaveLength(2)
-      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
-      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(advanced)
+      const replay = await replayDeliveries(ctx, parent.session.id)
+      expect(replay.values['story-stage-deliveries']).toEqual(advanced)
     } finally { await handle.close() }
   })
   if (outcome.status === 'rejected') throw outcome.reason
@@ -324,12 +327,8 @@ it('records a clean paused run as awaiting approval and replays it with its chap
     // A paused run keeps its planned chapter instead of reporting it failed.
     expect(reported.calls[0]!.progress!.chapters).toEqual([{ chapterNumber: 1, status: 'outline', stepLabel: '第1章章纲' }])
     await ctx.sessions.flush(parent.session)
-    const handle = await ctx.sessionPersistence.open(parent.session.id, 'read')
-    try {
-      const { events } = await handle.read()
-      const replay = ctx.sessionProjections.restore({}, events, SessionLogOffset(0), handle.header, SessionLogOffset(0))
-      expect(replay.snapshot.values['story-stage-deliveries']).toEqual(reported)
-    } finally { await handle.close() }
+    const replay = await replayDeliveries(ctx, parent.session.id)
+    expect(replay.values['story-stage-deliveries']).toEqual(reported)
   })
   if (outcome.status === 'rejected') throw outcome.reason
 })

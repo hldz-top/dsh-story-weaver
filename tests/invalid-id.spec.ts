@@ -183,11 +183,11 @@ it('keeps valid novel and run ids and turns malformed ones into WritingError inv
 
 it('rejects a malformed novelId or runId from every tool without a zod dump', async () => {
   const { ctx, execute } = await setup()
-  const names = (key: 'novelId' | 'runId') => ctx.tools.schemas().flatMap(schema => parameterNames(schema).includes(key) ? [schema.name] : []).sort()
+  const names = (key: 'novelId' | 'runId') => ctx.tools.getAll().flatMap(schema => parameterNames(schema).includes(key) ? [schema.name] : []).sort()
   expect(names('novelId')).toEqual([...novelTools].sort())
   expect(names('runId')).toEqual([...runTools].sort())
   const propertiesOf = (name: string) => {
-    const schema = ctx.tools.schemas().find(item => item.name === name)
+    const schema = ctx.tools.getAll().find(item => item.name === name)
     if (schema === undefined) throw new Error(`missing tool ${name}`)
     const properties = schema.parameters.properties
     if (typeof properties !== 'object' || properties === null) throw new Error(`${name} has no properties`)
@@ -297,7 +297,7 @@ it('rejects every schema id field without a raw zod error', async () => {
     findings: [{ questionId: 'genre', callIds: [], conclusion: '悬疑。', adequate: true, selections: [] }],
   }
   const kinds = Object.keys(idFormatMessage)
-  const pairs = ctx.tools.schemas().flatMap(schema => {
+  const pairs = ctx.tools.getAll().flatMap(schema => {
     const properties = schema.parameters.properties
     if (typeof properties !== 'object' || properties === null) return []
     return Object.keys(properties).flatMap(key => kinds.includes(key) ? [[schema.name, key as ToolIdParam] as const] : [])
@@ -340,7 +340,7 @@ it('does not treat a wrong-type constructor parameter as an admitted id', async 
 
 it('requires every top-level *Id parameter to be admitted or explicitly allowed', async () => {
   const { ctx } = await setup()
-  const uncovered = ctx.tools.schemas().flatMap(schema => {
+  const uncovered = ctx.tools.getAll().flatMap(schema => {
     const properties = schema.parameters.properties
     if (typeof properties !== 'object' || properties === null) return []
     return Object.keys(properties).flatMap(key => {
@@ -563,8 +563,8 @@ it('rejects malformed nested research ids from the tools without a raw zod error
   const { ctx, actor, execute } = await setup()
   const created = await ctx.story.createNovel(actor, { requestId: parseRequestId('nested-id-novel'), title: '潮汐城', brief: '守塔人找到了失踪日志。' })
   const novelId = created.id
-  const startSchema = ctx.tools.schemas().find(schema => schema.name === 'story_start_research')
-  const completeSchema = ctx.tools.schemas().find(schema => schema.name === 'story_complete_research')
+  const startSchema = ctx.tools.getAll().find(schema => schema.name === 'story_start_research')
+  const completeSchema = ctx.tools.getAll().find(schema => schema.name === 'story_complete_research')
   const questions = startSchema?.parameters.properties
   const findings = completeSchema?.parameters.properties
   const questionIdSchema = questions !== null && typeof questions === 'object' && 'questions' in questions ? questions.questions : undefined

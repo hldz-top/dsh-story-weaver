@@ -246,7 +246,8 @@ it.each(['outputSchema', 'depthLimit'] as const)('rejects providers without %s b
   let providerStarts = 0
   fixture.ctx.effect(() => fixture.ctx.subagents.registerProvider({
     name: 'unsupported', capabilities: { ...native.capabilities, [capability]: false }, inheritsParentContext: native.inheritsParentContext,
-    prepareContinuable() { providerStarts += 1; return Promise.resolve({}) },
+    continuable: true,
+    start() { providerStarts += 1; return Promise.reject(new Error('must not start')) },
   }))
   const outcome = await fixture.run(exec => executeStage(fixture.ctx, exec, {
     attemptId: 'attempt-unsupported', prompt: 'Require native capabilities.', outputSchema, onStarted: async () => {},

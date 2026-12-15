@@ -5,7 +5,8 @@ import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
-import { appendPluginRecord, pluginRecordOf, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
 import type {} from '@deepseek-ai/dsh-session-projection'
 import { z } from 'zod'
@@ -61,6 +62,19 @@ function readIdentity(callId: string): DeliveryIdentity | undefined {
     throw error
   }
 }
+/**
+ * The path `present` will commit. DSH 0.3.0 records `fs.processPath` (the execution-world path),
+ * which can differ from a display path when the workspace path contains a symlink.
+ */
+async function hostPresentPath(ctx: Context, exec: ToolExecution, path: string): Promise<string> {
+  const agent = exec.agent
+  if (agent === undefined) return path
+  const directory = ctx.get('workingDirectory') as { ensure?(agent: NonNullable<ToolExecution['agent']>, signal: AbortSignal): Promise<string> } | undefined
+  const cwd = typeof directory?.ensure === 'function' ? await directory.ensure(agent, exec.signal) : agent.session.header.cwd
+  const target = await ctx.fs.resolve(path, { ...(cwd === undefined ? {} : { cwd }), signal: exec.signal })
+  return ctx.fs.processPath(target)
+}
+
 function deliveryEvent(event: SessionEvent) {
   if (event.type !== 'deliverables/presented') return undefined
   const identity = readIdentity(event.data.callId)
@@ -266,9 +280,11 @@ export class StageDeliveries {
     // ownEvents() is the append log, oldest first (Session.snapshotEvents slices this.log).
     // The first historical receipt would still name the pre-migration path and call present again.
     // The folded projection applies that log in order and keeps the latest path for this source.
+    // 0.3.0 present records `fs.processPath`, not the display path projection returns. Compare and send that path.
+    const recordedPath = await hostPresentPath(this.ctx, exec, path)
     const previous = recorded.calls.find(call => call.callId === identity.callId)
       ?.deliveries.find(entry => entry.runId === identity.runId && sameSource(entry.source, identity.source))
-    if (previous !== undefined && previous.path === path && previous.description === description) {
+    if (previous !== undefined && previous.path === recordedPath && previous.description === description) {
       await this.ctx.sessions.flush(session)
       exec.signal.throwIfAborted()
       return
@@ -282,7 +298,7 @@ export class StageDeliveries {
     const callId = invocationId(identity)
     const fromSeq = session.seq
     const presented = await this.ctx.tools.execute({
-      calls: [{ type: 'tool-call', id: callId, name: 'present', arguments: JSON.stringify({ files: [{ path, description }] }) }],
+      calls: [{ type: 'tool-call', id: callId, name: 'present', arguments: JSON.stringify({ files: [{ path: recordedPath, description }] }) }],
       agent, signal: exec.signal,
     })
     const result = presented.results.find(item => item.callId === callId)?.result
@@ -293,7 +309,7 @@ export class StageDeliveries {
     const event = events[0]!
     if (event.type !== 'deliverables/presented' || event.data.turn !== turn.lastTurn) throw new Error('Native present recorded a different writing turn')
     const committed = deliveryEvent(event)
-    if (committed === undefined || committed.path !== path || committed.description !== description) throw new Error('Native present recorded a different writing-stage document')
+    if (committed === undefined || committed.path !== recordedPath || committed.description !== description) throw new Error('Native present recorded a different writing-stage document')
     await this.ctx.sessions.flush(session)
     exec.signal.throwIfAborted()
   }

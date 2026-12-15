@@ -209,7 +209,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
 test('apply mounts the settings page when configForms arrives later and reads a late remote', async () => {
   const registrations: Registration[] = []
   let forms: { get: (id: string) => { id: string }; whileServed?: undefined } | undefined
-  let remote: { session: { modelCatalog: () => Promise<{ ok: boolean; value?: unknown }> } } | undefined
+  let remote: { models: { catalog: () => Promise<{ ok: boolean; value?: unknown }> } } | undefined
   let pending: ((child: unknown) => void) | undefined
   const slots = {
     inject: (_name: string, callback: () => (() => void) | void) => {
@@ -224,7 +224,7 @@ test('apply mounts the settings page when configForms arrives later and reads a 
   const ctx = {
     effect: (callback: () => (() => void) | void) => callback(),
     on: () => () => {},
-    get: (name: string) => name === 'configForms' ? forms : name === 'remote' ? remote : undefined,
+    get: (name: string) => name === 'configForms' ? forms : name === 'remote.models' ? remote?.models : name === 'remote' ? remote : undefined,
     locale: { register: () => () => {}, bind: () => (key: string) => key },
     slots,
     inject: (deps: readonly string[], callback: (child: unknown) => void) => {
@@ -241,7 +241,7 @@ test('apply mounts the settings page when configForms arrives later and reads a 
   if (loadCatalog === undefined) throw new Error('delayed settings section did not inject loadCatalog')
   expect(registrations.filter(item => item.name === 'settings.section.icon')).toHaveLength(1)
   await expect(loadCatalog()).resolves.toBeUndefined()
-  remote = { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } }
+  remote = { models: { catalog: async () => ({ ok: true, value: catalog }) } }
   await expect(loadCatalog()).resolves.toEqual(catalog)
 })
 
@@ -367,7 +367,7 @@ test('loadCatalog unwraps a remote result and leaves a failure undefined', async
   await expect(failedLoad()).resolves.toBeUndefined()
 })
 
-test('a real Cordis context mounts the settings page and loads the catalog from remote.session', async () => {
+test('a real Cordis context mounts the settings page and loads the catalog from remote.models', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const registrations: Registration[] = []
@@ -376,9 +376,9 @@ test('a real Cordis context mounts the settings page and loads the catalog from 
   await provideService(ctx, 'locale', realLocale())
   await provideService(ctx, 'uiSession', {})
   await provideService(ctx, 'configForms', realConfigForms(served))
-  await provideService(ctx, 'remote.session', { modelCatalog: async () => ({ ok: true, value: catalog }) })
-  // The compatibility fallback must lose to the real sub-service, so its failure cannot supply the value.
-  await provideService(ctx, 'remote', { session: { modelCatalog: async () => ({ ok: false, error: { code: 'unavailable' } }) } })
+  await provideService(ctx, 'remote.models', { catalog: async () => ({ ok: true, value: catalog }) })
+  // The aggregate fallback must lose to the namespace service, so its failure cannot supply the value.
+  await provideService(ctx, 'remote', { models: { catalog: async () => ({ ok: false, error: { code: 'unavailable' } }) } })
 
   // Strict injection is live in this context: an undeclared direct read throws inside a plugin fiber.
   await ctx.plugin({
@@ -399,7 +399,7 @@ test('a real Cordis context mounts the settings page and loads the catalog from 
   await expect(loadCatalog()).resolves.toEqual(catalog)
 })
 
-test('a real Cordis context waits for a late configForms and reads remote.session absence through remote', async () => {
+test('a real Cordis context waits for a late configForms and reads a missing remote.models service through remote', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   const registrations: Registration[] = []
@@ -408,7 +408,7 @@ test('a real Cordis context waits for a late configForms and reads remote.sessio
   await provideService(ctx, 'locale', realLocale())
   await provideService(ctx, 'uiSession', {})
   // Only the older aggregate service exists here, so the catalog proves the fallback path.
-  await provideService(ctx, 'remote', { session: { modelCatalog: async () => ({ ok: true, value: catalog }) } })
+  await provideService(ctx, 'remote', { models: { catalog: async () => ({ ok: true, value: catalog }) } })
 
   await ctx.plugin({ inject, apply })
   expect(registrations.map(item => item.name)).toEqual(Array.from({ length: 5 }, () => 'tool.call.toolview'))
@@ -493,7 +493,7 @@ function settingsHarness(options: { forms: boolean; whileServed: boolean; catalo
       listeners.set(event, list)
       return () => {}
     },
-    get: (name: string) => name === 'configForms' ? configForms : name === 'remote' ? remote : undefined,
+    get: (name: string) => name === 'configForms' ? configForms : name === 'remote.models' ? remote.models : name === 'remote' ? remote : undefined,
     locale: {
       register: () => () => {},
       bind: (namespace: string) => {
@@ -508,8 +508,8 @@ function settingsHarness(options: { forms: boolean; whileServed: boolean; catalo
     slots,
   }
   const remote = {
-    session: {
-      modelCatalog: async () => options.catalog ?? { ok: true, value: catalog },
+    models: {
+      catalog: async () => options.catalog ?? { ok: true, value: catalog },
     },
   }
   return {

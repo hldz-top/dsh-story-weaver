@@ -1,22 +1,22 @@
 /**
  * Host package version range this plugin may load on. The gate is the release family, not one package version:
- * anything from `0.2.2-rc.3` below `0.3.0-0` is accepted, so a host patch or prerelease bump no longer has to
+ * anything from `0.3.0-rc.2` below `0.4.0-0` is accepted, so a host patch or prerelease bump no longer has to
  * ship a new plugin release. `VERIFIED_DSH_SUBAGENT_VERSIONS` stays as the actively tested baselines, never as
  * the loading gate. The comparison is handwritten semver (no dependency) and orders prereleases correctly:
- * `0.2.2-rc.3 < 0.2.2-rc.5 < 0.2.2 < 0.2.3-alpha.1 < 0.2.3 < 0.3.0-alpha.1 < 0.3.0`.
+ * `0.3.0-rc.2 < 0.3.0-rc.3 < 0.3.0 < 0.3.1 < 0.4.0-0 < 0.4.0`.
  */
 import { createRequire } from 'node:module'
 
 /** The first `@deepseek-ai/dsh-subagent` version this plugin supports. */
-export const MIN_DSH_SUBAGENT_VERSION = '0.2.2-rc.3'
+export const MIN_DSH_SUBAGENT_VERSION = '0.3.0-rc.2'
 
-/** The first version outside the supported family: `0.3.0-0` and everything above it is rejected. */
-const MAX_DSH_SUBAGENT_VERSION_EXCLUSIVE = '0.3.0-0'
+/** The first version outside the supported family: `0.4.0-0` and everything above it is rejected. */
+const MAX_DSH_SUBAGENT_VERSION_EXCLUSIVE = '0.4.0-0'
 
-export const VERIFIED_DSH_SUBAGENT_VERSION = '0.2.2-rc.3'
+export const VERIFIED_DSH_SUBAGENT_VERSION = '0.3.0-rc.2'
 
 /** Every host package version actually exercised by the test or release acceptance run, newest last. */
-export const VERIFIED_DSH_SUBAGENT_VERSIONS: readonly string[] = [VERIFIED_DSH_SUBAGENT_VERSION, '0.2.3-alpha.2']
+export const VERIFIED_DSH_SUBAGENT_VERSIONS: readonly string[] = [VERIFIED_DSH_SUBAGENT_VERSION]
 
 const require = createRequire(import.meta.url)
 
@@ -86,8 +86,8 @@ function compareSemver(left: Semver, right: Semver): number {
 }
 
 /**
- * Decide whether a resolved host package version is inside the supported `>=0.2.2-rc.3 <0.3.0-0` range.
- * @param version - A package version string, for example `0.2.2-rc.5`.
+ * Decide whether a resolved host package version is inside the supported `>=0.3.0-rc.2 <0.4.0-0` range.
+ * @param version - A package version string, for example `0.3.0-rc.2`.
  * @returns `true` only for a valid semver inside the range.
  */
 export function isSupportedDshHostVersion(version: string): boolean {

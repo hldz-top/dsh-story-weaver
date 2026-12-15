@@ -122,6 +122,8 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
   // the child's OWN scope (for example a per-Agent delegation tool installed when the child is created), so the stage
   // boundary re-checks visibility before every model request and admission before every tool execution.
   const permittedTools = new Set([...config.allowedTools, STRUCTURED_OUTPUT_TOOL])
+  // `getAll(agent)` is the 0.3.0 replacement for `tools.schemas(agent)`: the entries the child's selected root declares.
+  const visibleToolNames = (): readonly string[] => childAgent === undefined ? [] : ctx.tools.getAll(childAgent).map(tool => tool.name)
   // The child's own turn/end reason carries the exact model failure; the run's coarse stopReason discards it.
   let turnFailure: LlmFailure | undefined
   // Whether the child's turn ended normally; the in-process driver reports a normal end without a capture as 'error'.
@@ -144,7 +146,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
     if (childId !== undefined && options.sessionId === childId) {
       await admission.promise
       signal.throwIfAborted()
-      const exposed = childAgent === undefined ? [] : ctx.tools.schemas(childAgent).map(tool => tool.name).filter(name => !permittedTools.has(name) && name !== RUN_CODE_TOOL)
+      const exposed = visibleToolNames().filter(name => !permittedTools.has(name) && name !== RUN_CODE_TOOL)
       if (exposed.length > 0) {
         const error = new StageExecutionError('stage-tool-scope', `Writing stage child can see tools outside its allow list (${exposed.join(', ')}); no model request was sent. Writing stages must not see or call tools that dispatch further subagents.`)
         controller.abort(error)
@@ -167,7 +169,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
         // A name the child was never shown (for example `bash`, suggested by the harness system prompt) is a model
         // hallucination with nothing behind it: deny just that call as an ordinary tool error so the child can continue,
         // within a small budget. A tool that IS mounted in the child's scope outside the allow list still ends the stage.
-        const visible = childAgent !== undefined && ctx.tools.schemas(childAgent).some(tool => tool.name === execution.name)
+        const visible = visibleToolNames().includes(execution.name)
         if (!visible && unmountedCalls < MAX_UNMOUNTED_TOOL_CALLS) {
           unmountedCalls += 1
           throw new Error(`Tool ${execution.name} is not available in this writing stage. Use only the listed tools (${[...permittedTools].join(', ')}); draft the text yourself and return it with ${STRUCTURED_OUTPUT_TOOL}.`)

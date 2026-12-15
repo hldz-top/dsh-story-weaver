@@ -4,7 +4,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { ConfigForm, ConfigForms } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ModelCatalog, RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
+import type { RemoteResult } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { StoryPreview } from './StoryPreview.tsx'
 import { StoryRun } from './StoryRun.tsx'
@@ -15,13 +16,13 @@ import { en, NS, zh } from './locales.ts'
 export const inject = ['slots', 'locale', 'uiSession']
 
 /** The Client Remote namespace this page reads the host model catalog from. */
-interface RemoteSession {
-  readonly modelCatalog?: () => Promise<RemoteResult<ModelCatalog>>
+interface ModelsRemote {
+  readonly catalog?: () => Promise<RemoteResult<ModelCatalog>>
 }
 
-/** Only `remote` is optional here: `configForms` and `remote.session` are read by name through `ctx.get`. */
+/** Only `remote` is optional here: `configForms` and `remote.models` are read by name through `ctx.get`. */
 interface SettingsHost {
-  readonly remote?: { readonly session?: RemoteSession }
+  readonly remote?: { readonly models?: ModelsRemote }
 }
 
 /**
@@ -58,7 +59,7 @@ function registerSettingsSection(ctx: Context): void {
 
 function mountSettings(ctx: Context, configForms: ConfigForms): void {
   const loadCatalog = async (): Promise<ModelCatalog | undefined> => {
-    const call = readRemoteSession(ctx)?.modelCatalog
+    const call = readModelsRemote(ctx)?.catalog
     if (call === undefined) return undefined
     const result = await call()
     return result.ok ? result.value : undefined
@@ -103,13 +104,13 @@ function readConfigForms(ctx: Context): ConfigForms | undefined {
 }
 
 /** Read the model-catalog call without touching the `remote` accessor directly. */
-function readRemoteSession(ctx: Context): RemoteSession | undefined {
-  // Real Desktop registers `remote.session` as its own Client service.
-  const session = ctx.get('remote.session') as RemoteSession | undefined
-  if (session !== undefined) return session
-  // Compatibility for hosts and unit-test stubs that only serve `remote`.
+function readModelsRemote(ctx: Context): ModelsRemote | undefined {
+  // 0.3.0 mounts each Remote namespace as `remote.<namespace>`. `models/catalog` takes no arguments.
+  const models = ctx.get('remote.models') as ModelsRemote | undefined
+  if (models !== undefined) return models
+  // The aggregate `ctx.remote.models` is the same namespace when a host or test only serves `remote`.
   try {
-    return (ctx.get('remote') as SettingsHost['remote'] | undefined)?.session
+    return (ctx.get('remote') as SettingsHost['remote'] | undefined)?.models
   } catch {
     return undefined
   }

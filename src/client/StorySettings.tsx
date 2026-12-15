@@ -1,7 +1,7 @@
 /** Native settings page for per-stage writing models, effort and execution limits. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 import type { ConfigForm, SettingsSectionIconOwnerProps, SettingsSectionOwnerProps } from '@deepseek-ai/dsh-client-ui-settings/client'
-import type { ModelCatalog } from '@deepseek-ai/dsh-api-remotes/client'
+import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/types'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { NS, StoryPreviewKey } from './locales.ts'
 import type { OutlineReviewPause } from '../outline-pause.ts'
