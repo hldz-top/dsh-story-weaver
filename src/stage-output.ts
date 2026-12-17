@@ -178,12 +178,28 @@ export const bookOutlineSchemaV7 = inputsSchema.extend({
   contentMarkdown: text, ending: text, characterArcs: bookArc,
   chapters: z.array(z.strictObject(bookChapter)).nonempty(),
 })
-/** Admission accepts a historical `targetWords` and a version-7 outline that omits it. */
+/**
+ * Prompt version 24 market-hook card. Every field is optional so a partial card still admits; the prompt asks for all
+ * five, and a review may advise on a gap without blocking. Versions 1–23 never publish this object.
+ */
+export const bookOutlinePitchSchema = z.strictObject({
+  titleOptions: z.array(text).nonempty().optional().describe('Three hook-driven candidate book titles with contrast or concrete conflict; never generic literary abstractions.'),
+  oneLineHook: text.optional().describe('One-sentence high-contrast premise hook (about 30–80 Chinese characters) opening with immediate trouble or reversal instead of worldbuilding exposition.'),
+  cheatExamples: z.array(text).nonempty().optional().describe('Two to three concrete, visualizable demonstrations of how the protagonist’s cheat, edge or signature move works in action.'),
+  coreRelationLock: text.optional().describe('Concrete mutual leverage, survival lock or fatal information gap binding the protagonist to a key ally, rival or faction.'),
+  mustSeeScenes: z.array(text).nonempty().optional().describe('Three signature payoff or reversal scenes readers eagerly wait to see land.'),
+})
+/** Reader-facing market hook card published on prompt version 24. */
+export type BookOutlinePitch = z.infer<typeof bookOutlinePitchSchema>
+/** Version 24 publication: the version-7 outline plus the optional pitch card. Versions 1–23 never publish `pitch`. */
+export const bookOutlineSchemaV24 = bookOutlineSchemaV7.extend({ pitch: bookOutlinePitchSchema.optional().describe('Reader-facing market hook pitch card for prompt version 24+: candidate titles, one-line hook, concrete edge demos, core relationship lock and must-see scenes.') })
+/** Admission accepts a historical `targetWords`, a version-7 outline that omits it, and an optional version-24 pitch card. */
 const bookOutlineSchema = inputsSchema.extend({
   contentMarkdown: text, ending: text, characterArcs: bookArc,
   chapters: z.array(z.strictObject({
     chapterNumber: bookChapter.chapterNumber, title: bookChapter.title, purpose: bookChapter.purpose, targetWords: targetWords.optional(), obligations: bookChapter.obligations,
   })).nonempty(),
+  pitch: bookOutlinePitchSchema.optional(),
 })
 const sceneCastShape = {
   cast: z.array(text).nonempty().optional().describe('Names present in this scene.'),

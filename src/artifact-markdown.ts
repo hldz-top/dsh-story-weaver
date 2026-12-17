@@ -5,7 +5,7 @@ import { assembleBody, countStoryWords } from './body-text.ts'
 import { settingsCollectionSchema } from './manuscript-records.ts'
 import { shortStoryId, WritingError, type Artifact, type ResearchOutcome } from './contracts.ts'
 import { researchEvidenceContentSchema, researchPlanContentSchema } from './research.ts'
-import { parseStoredReview, StageOutputSchemas, type EvidenceCitation, type ReviewCategory } from './stage-output.ts'
+import { parseStoredReview, StageOutputSchemas, type BookOutlinePitch, type EvidenceCitation, type ReviewCategory } from './stage-output.ts'
 import { literalTextBlock, quotedText, readableList, readableText } from './readable-markdown.ts'
 
 /** How recorded text, quotations and provenance entries become Markdown blocks. */
@@ -29,6 +29,44 @@ const reviewCategories: Record<ReviewCategory, string> = {
   continuity: 'Continuity', length: 'Chapter length', style: 'Style', pov: 'Point of view', character: 'Character',
 }
 const classifications = { internal: 'Internal context', creative: 'Creative decision', external: 'External research' }
+
+/** @param value - One recorded pitch line. @returns The trimmed line, or nothing when it is blank. */
+function pitchLine(value: string | undefined): string | undefined {
+  const text = value?.trim()
+  return text === undefined || text.length === 0 ? undefined : text
+}
+
+/** @param values - Recorded pitch lines. @returns The non-blank ones, in order. */
+function pitchLines(values: readonly string[] | undefined): string[] {
+  return (values ?? []).flatMap(item => {
+    const text = pitchLine(item)
+    return text === undefined ? [] : [text]
+  })
+}
+
+/**
+ * Version 24 hook card. Only fields that carry text are rendered, in a fixed order, so an absent or empty card adds
+ * no bytes to the historical projection.
+ * @param style - How recorded text becomes a Markdown block.
+ * @param pitch - Optional market-hook card.
+ * @returns The `## Hook pitch` section, or nothing.
+ */
+function hookPitchSections(style: BlockStyle, pitch: BookOutlinePitch | undefined): string[] {
+  if (pitch === undefined) return []
+  const blocks: string[] = []
+  const titles = pitchLines(pitch.titleOptions)
+  if (titles.length > 0) blocks.push('Candidate titles', style.text(titles.join('\n')))
+  const hook = pitchLine(pitch.oneLineHook)
+  if (hook !== undefined) blocks.push('One-line hook', style.text(hook))
+  const cheats = pitchLines(pitch.cheatExamples)
+  if (cheats.length > 0) blocks.push('Concrete edge demos', style.text(cheats.join('\n')))
+  const lock = pitchLine(pitch.coreRelationLock)
+  if (lock !== undefined) blocks.push('Core relationship lock', style.text(lock))
+  const scenes = pitchLines(pitch.mustSeeScenes)
+  if (scenes.length > 0) blocks.push('Must-see scenes', style.text(scenes.join('\n')))
+  if (blocks.length === 0) return []
+  return ['## Hook pitch', ...blocks]
+}
 
 function evidenceSections(style: BlockStyle, citations: readonly EvidenceCitation[], show: (id: string) => string): string[] {
   return citations.flatMap((citation, index) => [
@@ -161,7 +199,8 @@ function renderArtifact(artifact: Artifact, style: BlockStyle, imported = false,
     }
   } else if (artifact.kind === 'book-outline') {
     const outline = parseContent(StageOutputSchemas['book-outline'], artifact.text)
-    sections.push('# Book outline', style.text(outline.contentMarkdown), '## Ending', style.text(outline.ending))
+    // Version 24 inserts the hook card only when it carries text. An outline without one keeps the historical bytes.
+    sections.push('# Book outline', ...hookPitchSections(style, outline.pitch), style.text(outline.contentMarkdown), '## Ending', style.text(outline.ending))
     for (const arc of outline.characterArcs) sections.push('## Character arc', 'Character', style.text(arc.character), 'Development', style.text(arc.development))
     for (const chapter of outline.chapters) {
       sections.push(`## Chapter ${chapter.chapterNumber}`, 'Title', style.text(chapter.title), 'Purpose', style.text(chapter.purpose))

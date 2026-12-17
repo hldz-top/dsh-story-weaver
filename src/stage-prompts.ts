@@ -81,15 +81,22 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * hands, buckling legs, rushed apology or absurd over-thinking to the hilt, never a cold one-line "a flicker crossed the
  * eyes") and the high-density opening rule (cut straight into the conflict, no weather, travel or sitting interiority as
  * padding, no book title in character documents or lines). Versions 1–22 keep their prompt bytes and published schemas.
+ * Version 24, for new runs only, is the chart-level 3-second hook engine for the whole-book outline. The story overview
+ * opens on a dead end, a sharp reversal or a 2–4 line high-energy exchange, never on worldbuilding; the cheat is 2–3
+ * pictures a reader can see; the core relationship is a lock or a fatal information gap; the ending is a must-click
+ * suspense. Chapter beats name the concrete emotion and the closing hook, with a stage payoff every 3–5 chapters. The
+ * structured `pitch` card carries candidate titles, the one-line hook, concrete edge demos, the relationship lock and
+ * must-see scenes, all in plain speech. Its review records those attractiveness gaps as advisory style and never
+ * blocks. Versions 1–23 keep their prompt bytes and published schemas.
  * The optional body-polish stage (`polish`) is a brand-new stage kind, not a revision of an existing one, so it needs no
- * version bump: versions 1–22 rebuild byte-identical prompts for every stage kind that already existed, and only a run
+ * version bump: versions 1–23 rebuild byte-identical prompts for every stage kind that already existed, and only a run
  * with polish enabled records `polish` attempts.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 23
+export const CURRENT_PROMPT_VERSION: PromptVersion = 24
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'polish' | 'continuity' | 'continuity-snapshot'
@@ -354,6 +361,8 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   if (version >= 20 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V20)
   // Version 22 adds the advisory plain-language story note to a book-outline review; it never blocks.
   if (version >= 22 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V22)
+  // Version 24 adds the advisory chart-hook note after the version-22 plain-language note; it never blocks.
+  if (version >= 24 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V24)
   // Version 23 adds the fourth editor-in-chief check: a chapter with no confrontation and no perceptible payoff.
   if (version >= 23 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V23)
   return lines
@@ -447,6 +456,16 @@ const REVIEW_BOOK_OUTLINE_V22 = [
 ]
 
 /**
+ * Version 24 book-outline reviews add one advisory attractiveness note. It compares `contentMarkdown` with `pitch` and
+ * records a slow opening, an abstract cheat, a solo protagonist or a flat upgrade log as style advice. Each note quotes
+ * the weak passage and offers a rewrite. It never blocks, never rejects the outline and never starts a hard repair.
+ * Versions 1–23 keep the version-22 review text only.
+ */
+const REVIEW_BOOK_OUTLINE_V24 = [
+  '对照 contentMarkdown 与结构化 pitch，检查 4 项网文吸引力缺陷：①「## 故事简介」首段是否为百科科普或慢热世界观交代，缺少 3 秒抓人的死局、错位或反差；②金手指或核心破局优势是否写得抽象空洞，缺少一眼能脑补的具体画面；③核心人物关系是否主角孤立单刷，缺少利益互锁或信息差；④「## 分章剧情梗概」是否平铺直叙的升级流水账，缺少每章具体情绪看点与每 3–5 章一次把局势掀翻的阶段小高潮。发现哪一项，就记一条 category 为 style、severity 为 advisory 的问题，必须引用具体段落，并给出可执行的改写建议。这些只是建议，severity 必须为 advisory，永远不得判 blocking，也不得因此拒收大纲或触发硬返修。',
+]
+
+/**
  * Version 23 book outlines are planned for density, not for a slow literary approach. The opening must collide with an
  * opponent or a concrete trouble immediately; the first two chapters may not be spent on an opponent-free misery
  * transition, solo running, pure backstory or a polite hall meeting. Every chapter designs at least one memorable hook,
@@ -457,6 +476,17 @@ const REVIEW_BOOK_OUTLINE_V22 = [
 const BOOK_OUTLINE_V23 = [
   '开篇即撞冲突：第一章就让主角撞上具体的对手、麻烦或正面交锋，前两章严禁拿来铺没有对手戏的苦情过渡、独自跑酷、纯背景介绍或大殿上的礼貌开会。',
   '每章必须设计至少 1 个让读者记得住的核心看点、爽点、反转或喜剧包袱，并写清它如何当众兑现或在正面交锋里落地。关键反转与高光优先落在有人在场见证或正面硬碰的现场，严禁全丢给事后复盘或独角戏，避免平铺直叙的流水账。',
+]
+
+/**
+ * Version 24 book outlines are written to the 3-second hook standard of the top web-novel charts. The story overview
+ * opens on immediate trouble, the cheat is shown as pictures, the core relationship is a lock, and the structured
+ * `pitch` card carries the same promises in plain speech. Versions 1–23 keep the version-6/18/20/22/23 text only.
+ */
+const BOOK_OUTLINE_V24 = [
+  '按头部网文榜单的 3 秒钩子标准改写「## 故事简介」。第一句必须直接砸进开局死局、强烈错位反差，或 2–4 行高能反差对话/名场面，严禁以世界观科普、时代背景介绍或百科词条开篇。主角的金手指或核心破局优势必须写成 2–3 个一眼能脑补的具体玩法画面，严禁空泛的「获得神秘系统」或「逆天机缘」。明确写出主角与核心搭档、对手或关键势力的利益互锁或致命信息差。结尾抛出一句让读者非点下一章不可的追更悬念。',
+  '改写「## 分章剧情梗概」：严禁「去 A 地 → 打 B → 拿宝物升级」的平铺流水账。每章 2–3 句白话必须点明这一章让读者爽、笑或揪心的具体看点，以及章末卡在哪个迫在眉睫的钩子或危机上。每 3–5 章必须安排一次把局势掀翻的阶段小高潮兑现。',
+  '结构化 pitch 字段必须用鲜活大白话完整填写，严禁结构黑话或机器编号：titleOptions 给 3 个高吸睛候选书名，要带反差、具体冲突或直白爽感结果，禁用《问道长生》《青云纪》这类空洞抽象词；oneLineHook 写 30–80 字的一句话核心错位钩子，直接抛开局死局或荒诞反差，禁止先科普背景；cheatExamples 给 2–3 个具象玩法或破局杀手锏画面，例如「瘸腿放进去立马正常，一颗丹药掰开放进去变两颗」这种一眼看懂的具体场景；coreRelationLock 写主角与核心搭档、对手或关键势力的利益互锁或致命信息差，拒绝单刷工具人关系；mustSeeScenes 给 3 个读者最期待看到的必看名场面或情绪承诺，把打脸、反转、虐渣或身份曝光具象成观众正在等的那一幕。',
 ]
 
 /**
@@ -594,6 +624,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if ((request.promptVersion ?? 1) >= 22) lines.push(...BOOK_OUTLINE_V22)
       // Version 23 appends the opening collision and per-chapter density rules after the reader document rules.
       if ((request.promptVersion ?? 1) >= 23) lines.push(...BOOK_OUTLINE_V23)
+      // Version 24 appends the chart-hook rewrite and the structured pitch card after the version-23 density rules.
+      if ((request.promptVersion ?? 1) >= 24) lines.push(...BOOK_OUTLINE_V24)
       return lines
     }
     case 'chapter-outline': {

@@ -28,12 +28,12 @@ const frozenV21 = {
   'review-book-outline': 'a30003407922081da024259f709fed73f6c9c781c76d60ca7f333849bfb62816',
 } as const
 
-describe('version 22 stays rebuildable while version 23 is the new run version', () => {
-  it('records version 22 for new runs and keeps every earlier version rebuildable', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(23)
+describe('version 22 stays rebuildable while version 24 is the new run version', () => {
+  it('records version 24 for new runs and keeps every earlier version rebuildable', () => {
+    expect(CURRENT_PROMPT_VERSION).toBe(24)
     expect(PROMPT_VERSIONS).toContain(21)
     expect(PROMPT_VERSIONS).toContain(22)
-    expect(PROMPT_VERSIONS.at(-1)).toBe(23)
+    expect(PROMPT_VERSIONS.at(-1)).toBe(24)
     expect([...PROMPT_VERSIONS]).toEqual([...PROMPT_VERSIONS].sort((left, right) => left - right))
     expect(new Set(PROMPT_VERSIONS).size).toBe(PROMPT_VERSIONS.length)
   })

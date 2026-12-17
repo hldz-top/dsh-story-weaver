@@ -2,7 +2,7 @@
 import { assertObjectJsonSchema, type ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { openChecklistModelSchema, type OpenChecklistCode } from './open-dimension-checklist.ts'
-import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, chapterOutlineSchemaV20, chapterOutlineSchemaV20Cast, chapterOutlineSchemaV20Hook, chapterOutlineSchemaV20HookCast, chapterOutlineSchemaV23, chapterOutlineSchemaV23Cast, chapterOutlineSchemaV23Hook, chapterOutlineSchemaV23HookCast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
+import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, bookOutlineSchemaV24, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, chapterOutlineSchemaV20, chapterOutlineSchemaV20Cast, chapterOutlineSchemaV20Hook, chapterOutlineSchemaV20HookCast, chapterOutlineSchemaV23, chapterOutlineSchemaV23Cast, chapterOutlineSchemaV23Hook, chapterOutlineSchemaV23HookCast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
 import { ARTIFACT_ID_PATTERN, LEGACY_ARTIFACT_ID_PATTERN } from './contracts.ts'
 
@@ -104,6 +104,7 @@ function withLegacyArtifactIdPattern(value: unknown, requireDigest = true): Obje
  * Either switch false omits that field. Versions 1–14 never publish `plants` or `hookType`.
  * Version 20 adds the optional `pressure`, `turn`, `valueShift` and `cliffhanger` fields. Version 23 additionally
  * publishes the optional scene `payoff`; versions 1–22 keep their exact published bytes.
+ * Version 24 publishes optional `pitch` on book outlines; versions 1–23 keep their exact published book-outline bytes.
  * @returns An object-root schema; the caller must still run canonical admission.
  */
 export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: PromptVersion = CURRENT_PROMPT_VERSION, options?: { readonly plantLedger?: boolean; readonly hookRotation?: boolean; readonly sceneCast?: boolean; readonly characterReview?: boolean; readonly legacyReferenceDigest?: boolean }): ObjectJsonSchema {
@@ -120,7 +121,7 @@ export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: Pr
   const continuityPublished = plantsOn && hookOn ? StageOutputSchemas.continuity : plantsOn ? continuitySchemaPlants : hookOn ? continuitySchemaHook : continuitySchemaV14
   const snapshotPublished = plantsOn && hookOn ? StageOutputSchemas['continuity-snapshot'] : plantsOn ? continuitySnapshotSchemaPlants : hookOn ? continuitySnapshotSchemaHook : continuitySnapshotSchemaV14
   const schema = kind === 'book-outline'
-    ? promptVersion >= 7 ? bookOutlineSchemaV7 : bookOutlineSchemaLegacy
+    ? promptVersion >= 24 ? bookOutlineSchemaV24 : promptVersion >= 7 ? bookOutlineSchemaV7 : bookOutlineSchemaLegacy
     : kind === 'chapter-outline'
       ? promptVersion >= 23 ? chapterOutlinePublishedV23
         : promptVersion >= 20 ? chapterOutlinePublishedV20

@@ -26,7 +26,7 @@ import { batchDimensionKind, dimensionDocument, parseSettingsBatch, parseSetting
 import { StageValidationRejection } from './stage-rejection.ts'
 import { missingRequiredSettings, planSettings } from './settings-plan.ts'
 import { settingsCatalog, type SettingsDimension, type SettingsDimensionKind } from './settings-catalog.ts'
-import { blockingIssueCount, EvidenceRejection, MAX_SNAPSHOT_NOTE_CHARS, parseContinuitySnapshot, StageOutputSchemas, type BodyOutput, type ContinuityOutput, type ReviewAdmission, type ReviewCategory, type StageInputRef } from './stage-output.ts'
+import { blockingIssueCount, EvidenceRejection, MAX_SNAPSHOT_NOTE_CHARS, parseContinuitySnapshot, StageOutputSchemas, type BodyOutput, type BookOutlineOutput, type ContinuityOutput, type ReviewAdmission, type ReviewCategory, type StageInputRef } from './stage-output.ts'
 import { projectContinuitySnapshot } from './continuity-snapshot.ts'
 import { assembleTieredMemory } from './memory-budget.ts'
 import { attachContinuityHook, repeatedHookInstruction } from './hook-type.ts'
@@ -818,8 +818,10 @@ export class WritingRunner {
     if (head === undefined) throw new WritingError('corrupt-artifact', 'Applied book outline is missing after its review')
     await this.syncArchive(inv)
     const outline = this.parseBookOutline(inv, head.artifact.id)
+    const story = bookOutlineStory(outline)
+    const pitchCard = formatBookOutlinePitch(outline.pitch)
     return this.pauseForApproval(inv, 'book-outline', [head.artifact.id],
-      bookOutlineStory(outline), bookOutlineNextStep(inv.run.id, head.artifact.id))
+      pitchCard === undefined ? story : `${pitchCard}\n\n${story}`, bookOutlineNextStep(inv.run.id, head.artifact.id))
   }
 
   /**
@@ -862,12 +864,15 @@ export class WritingRunner {
     return paused
   }
 
-  /** @param inv - Invocation owning the applied outline. @param artifactId - Exact applied book-outline artifact. @returns Its admitted value. */
-  private parseBookOutline(inv: Invocation, artifactId: ArtifactId): { readonly contentMarkdown: string; readonly ending: string } {
+  /** @param inv - Invocation owning the applied outline. @param artifactId - Exact applied book-outline artifact. @returns Its admitted value, including a version-24 pitch card when one was stored. */
+  private parseBookOutline(inv: Invocation, artifactId: ArtifactId): { readonly contentMarkdown: string; readonly ending: string; readonly pitch?: BookOutlineOutput['pitch'] } {
     const text = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId }).text
     const parsed = StageOutputSchemas['book-outline'].safeParse(JSON.parse(text) as unknown)
     if (!parsed.success) throw new WritingError('corrupt-artifact', 'Applied book outline cannot be read for its approval summary')
-    return { contentMarkdown: parsed.data.contentMarkdown, ending: parsed.data.ending }
+    return {
+      contentMarkdown: parsed.data.contentMarkdown, ending: parsed.data.ending,
+      ...(parsed.data.pitch === undefined ? {} : { pitch: parsed.data.pitch }),
+    }
   }
 
   /** @param inv - Invocation owning the applied outline. @param artifactId - Exact applied chapter-outline artifact. @returns Its admitted value. */
@@ -2961,7 +2966,11 @@ function uniqueRefs(refs: readonly ArtifactRef[]): ArtifactRef[] {
   return [...new Map(refs.map(({ id, kind, revision, chars, bytes }) => [id, { id, kind, revision, chars, bytes }])).values()]
 }
 
-/** Longest plain story summary kept on a paused run, so the run JSON stays small even for an unusually long outline. */
+/**
+ * Longest plain story summary kept on a paused run, so the run JSON stays small even for an unusually long outline.
+ * A version-24 pitch card is a few hundred characters and is prepended, so this budget still shows the hook card, the
+ * story overview and a substantial run of chapter beats. Longer text is cut from the end, which keeps the card on screen.
+ */
 const MAX_APPROVAL_SUMMARY_CHARS = 3600
 /** Most chapter-outline identities named in one approval hint; the rest stay readable through story_get_manuscript. */
 const MAX_HINT_ARTIFACTS = 40
@@ -3013,6 +3022,42 @@ function markdownSection(markdown: string, heading: string): string | undefined 
  * author reads both the story and its chapter beats. Without `## 故事简介` it returns the whole reader-facing Markdown,
  * so an outline written on an older prompt style still gives the author something to read.
  */
+/** @param value - One recorded pitch line. @returns The trimmed line, or nothing when it is blank. */
+function pitchLine(value: string | undefined): string | undefined {
+  const text = value?.trim()
+  return text === undefined || text.length === 0 ? undefined : text
+}
+
+/** @param values - Recorded pitch lines. @returns The non-blank ones, in order. */
+function pitchLines(values: readonly string[] | undefined): string[] {
+  return (values ?? []).flatMap(item => {
+    const text = pitchLine(item)
+    return text === undefined ? [] : [text]
+  })
+}
+
+/**
+ * @param pitch - Optional version-24 market-hook card.
+ * @returns The plain-language 「## 卖点与钩子」 block, or nothing when the card is absent or every field is blank.
+ * An absent result leaves {@link bookOutlineStory} as the whole approval summary, byte for byte.
+ */
+function formatBookOutlinePitch(pitch: BookOutlineOutput['pitch']): string | undefined {
+  if (pitch === undefined) return undefined
+  const lines: string[] = []
+  const titles = pitchLines(pitch.titleOptions)
+  if (titles.length > 0) lines.push(`候选书名\n${titles.join('\n')}`)
+  const hook = pitchLine(pitch.oneLineHook)
+  if (hook !== undefined) lines.push(`一句话钩子\n${hook}`)
+  const cheats = pitchLines(pitch.cheatExamples)
+  if (cheats.length > 0) lines.push(`核心玩法画面\n${cheats.join('\n')}`)
+  const lock = pitchLine(pitch.coreRelationLock)
+  if (lock !== undefined) lines.push(`核心关系互锁\n${lock}`)
+  const scenes = pitchLines(pitch.mustSeeScenes)
+  if (scenes.length > 0) lines.push(`必看名场面\n${scenes.join('\n')}`)
+  if (lines.length === 0) return undefined
+  return `## 卖点与钩子\n\n${lines.join('\n\n')}`
+}
+
 function bookOutlineStory(outline: { readonly contentMarkdown: string; readonly ending: string }): string {
   const story = markdownSection(outline.contentMarkdown, '故事简介')
   if (story !== undefined) {
@@ -3038,7 +3083,7 @@ function clampApprovalSummary(text: string): string {
  * @returns Chinese instructions the parent Agent follows: present the story, invite a revision, then resume.
  */
 function bookOutlineNextStep(runId: RunId, artifactId: ArtifactId): string {
-  return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的故事简介与分章剧情梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后请用户确认：如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
+  return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的卖点与钩子（若有）、故事简介与分章剧情梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后请用户确认：如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
 }
 
 /**

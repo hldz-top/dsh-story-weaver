@@ -72,11 +72,12 @@ const PAYOFF_MARKERS = ['scenes[i].payoff', 'payoff：', '看点与反应：', '
 /** Version-23 body-brief wording. */
 const PUNCH_MARKERS = ['文艺哑剧', '眼底掠过一丝什么', '反注水', '微表情崩坏'] as const
 
-describe('version 23 is the new run version and version 22 stays frozen', () => {
-  it('records version 23 for new runs and keeps every earlier version rebuildable', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(23)
+describe('version 23 stays rebuildable while version 24 is the new run version', () => {
+  it('records version 24 for new runs and keeps version 23 rebuildable', () => {
+    expect(CURRENT_PROMPT_VERSION).toBe(24)
     expect(PROMPT_VERSIONS).toContain(23)
-    expect(PROMPT_VERSIONS.at(-1)).toBe(23)
+    expect(PROMPT_VERSIONS).toContain(24)
+    expect(PROMPT_VERSIONS.at(-1)).toBe(24)
     expect([...PROMPT_VERSIONS]).toEqual([...PROMPT_VERSIONS].sort((left, right) => left - right))
     expect(new Set(PROMPT_VERSIONS).size).toBe(PROMPT_VERSIONS.length)
   })
@@ -276,7 +277,8 @@ describe('host version-23 payoff gate', () => {
         return withoutPayoff(output)
       },
     })
-    const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
+    // Pinned to version 23 so this gate stays an exact version-23 proof after version 24 becomes the new-run default.
+    const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, promptVersion: 23, chapterCount: 1, throughChapter: 1 }))
     if (outcome.status === 'rejected') throw outcome.reason
     expect(outcome.value.status, outcome.value.error ?? '').toBe('completed')
     expect(outcome.value.promptVersion).toBe(23)

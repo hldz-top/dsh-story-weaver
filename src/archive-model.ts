@@ -91,6 +91,17 @@ export interface ArchiveScene {
   readonly payoff: string
 }
 
+/**
+ * Version-24 market hook card. Every field is optional; an outline written before that prompt omits the whole card.
+ */
+export interface ArchiveBookOutlinePitch {
+  readonly titleOptions?: readonly string[]
+  readonly oneLineHook?: string
+  readonly cheatExamples?: readonly string[]
+  readonly coreRelationLock?: string
+  readonly mustSeeScenes?: readonly string[]
+}
+
 /** Applied book outline, or null when that stage has not been adopted. */
 export interface ArchiveBookOutline {
   readonly revision: number
@@ -107,6 +118,8 @@ export interface ArchiveBookOutline {
   readonly obligations: readonly ArchiveObligation[]
   readonly styleDirectives: readonly ArchiveStyleCard[]
   readonly avoidList: readonly string[]
+  /** Version-24 market hook card. Omitted when the outline did not record one. */
+  readonly pitch?: ArchiveBookOutlinePitch
 }
 
 /** One adopted chapter outline. Optional dramatic blocks are null when the schema did not carry them. */
@@ -220,6 +233,8 @@ export interface ArchiveBookOutlineInput {
   readonly targetWords?: number
   readonly minWords?: number
   readonly maxWords?: number
+  /** Version-24 market hook card. Omitted when the stored outline has none. */
+  readonly pitch?: ArchiveBookOutlinePitch
 }
 
 /** Loose chapter outline, including optional dramatic blocks the frozen schemas omit. */
@@ -564,6 +579,7 @@ function parseBook(text: string, revision: number): ArchiveBookOutlineInput {
   const value = readJson(text)
   const parsed = StageOutputSchemas['book-outline'].safeParse(value)
   if (parsed.success) {
+    const pitch = readPitch(parsed.data.pitch)
     return {
       revision,
       contentMarkdown: parsed.data.contentMarkdown,
@@ -574,9 +590,11 @@ function parseBook(text: string, revision: number): ArchiveBookOutlineInput {
         ...(chapter.targetWords === undefined ? {} : { targetWords: chapter.targetWords }),
       })),
       ...styleFromMarkdown(parsed.data.contentMarkdown),
+      ...(pitch === undefined ? {} : { pitch }),
     }
   }
   const record = asRecord(value)
+  const pitch = readPitch(record?.pitch)
   return {
     revision,
     contentMarkdown: asText(record?.contentMarkdown) ?? '',
@@ -595,6 +613,7 @@ function parseBook(text: string, revision: number): ArchiveBookOutlineInput {
       return [{ chapterNumber, title: asText(row?.title) ?? `第 ${chapterNumber} 章`, purpose: asText(row?.purpose) ?? '', ...(targetWords === undefined ? {} : { targetWords }), obligations: readObligations(row?.obligations) }]
     }),
     ...styleFromMarkdown(asText(record?.contentMarkdown) ?? ''),
+    ...(pitch === undefined ? {} : { pitch }),
   }
 }
 
@@ -703,6 +722,7 @@ function normalizeBook(input: ArchiveBookOutlineInput, satisfied: ReadonlySet<st
     const development = clean(item.development)
     return character.length === 0 || development.length === 0 ? [] : [{ character, development }]
   })
+  const pitch = readPitch(input.pitch)
   return {
     revision: asInt(input.revision) ?? 1,
     synopsis: firstParagraph(markdown),
@@ -718,6 +738,7 @@ function normalizeBook(input: ArchiveBookOutlineInput, satisfied: ReadonlySet<st
     obligations,
     styleDirectives: normalizeCards(input.styleDirectives, parsed.styleDirectives),
     avoidList: (input.avoidList ?? parsed.avoidList).map(clean).filter(item => item.length > 0),
+    ...(pitch === undefined ? {} : { pitch }),
   }
 }
 
@@ -1407,6 +1428,30 @@ function asRecord(value: unknown): Record<string, unknown> | undefined {
 
 function asArray(value: unknown): unknown[] {
   return Array.isArray(value) ? value : []
+}
+
+/** @param value - A stored or loosely supplied pitch card. @returns The non-blank fields, or nothing when the card is absent or empty. */
+function readPitch(value: unknown): ArchiveBookOutlinePitch | undefined {
+  const record = asRecord(value)
+  if (record === undefined) return undefined
+  const titleOptions = pitchList(record.titleOptions)
+  const cheatExamples = pitchList(record.cheatExamples)
+  const mustSeeScenes = pitchList(record.mustSeeScenes)
+  const oneLineHook = clean(asText(record.oneLineHook))
+  const coreRelationLock = clean(asText(record.coreRelationLock))
+  const pitch: ArchiveBookOutlinePitch = {
+    ...(titleOptions.length === 0 ? {} : { titleOptions }),
+    ...(oneLineHook.length === 0 ? {} : { oneLineHook }),
+    ...(cheatExamples.length === 0 ? {} : { cheatExamples }),
+    ...(coreRelationLock.length === 0 ? {} : { coreRelationLock }),
+    ...(mustSeeScenes.length === 0 ? {} : { mustSeeScenes }),
+  }
+  return Object.keys(pitch).length === 0 ? undefined : pitch
+}
+
+/** @param value - A loosely typed list of pitch lines. @returns The non-blank lines, in order. */
+function pitchList(value: unknown): string[] {
+  return asArray(value).map(item => clean(asText(item))).filter(item => item.length > 0)
 }
 
 function asText(value: unknown): string | undefined {
