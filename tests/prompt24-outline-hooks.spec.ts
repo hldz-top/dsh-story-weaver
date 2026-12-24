@@ -63,10 +63,11 @@ const admittedBook = {
   chapters: [{ chapterNumber: 1, title: 'Fog', purpose: 'Find the manifest.', obligations: [{ id: 'manifest', description: 'Recover the hidden manifest.' }] }],
 }
 
-it('records version 24 for new runs and keeps every earlier version rebuildable', () => {
-  expect(CURRENT_PROMPT_VERSION).toBe(24)
+it('records version 25 for new runs and keeps every earlier version rebuildable', () => {
+  expect(CURRENT_PROMPT_VERSION).toBe(25)
   expect(PROMPT_VERSIONS).toContain(24)
-  expect(PROMPT_VERSIONS.at(-1)).toBe(24)
+  expect(PROMPT_VERSIONS).toContain(25)
+  expect(PROMPT_VERSIONS.at(-1)).toBe(25)
   expect([...PROMPT_VERSIONS]).toEqual([...PROMPT_VERSIONS].sort((left, right) => left - right))
   expect(new Set(PROMPT_VERSIONS).size).toBe(PROMPT_VERSIONS.length)
 })

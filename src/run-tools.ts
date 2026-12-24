@@ -8,6 +8,7 @@ import { planSettings, summarizeSettingsCatalog } from './settings-plan.ts'
 import type { ManuscriptCandidateView } from './manuscript.ts'
 import type { SettingsCandidateView } from './settings.ts'
 import { artifactIdParameter, artifactProperties, attemptIdParameter, defineStoryTool, expectedAppliedIdParameter, novelIdParameter, parseToolAttemptId, parseToolBaseArtifactId, parseToolBriefArtifactId, parseToolExpectedAppliedId, parseToolNovelId, parseToolRequestId, parseToolRunId, requestIdParameter, runIdParameter, writingActor } from './tools.ts'
+import { storyWorkflowGuidance } from './workflow-guidance.ts'
 
 const text = { type: 'string', required: true } as const
 const integer = { type: 'integer', required: true } as const
@@ -34,7 +35,7 @@ const runSchema = {
     } },
     approvedCheckpoints: { type: 'array', items: { type: 'string', enum: ['settings', 'book-outline', 'chapter-outline'] } },
     revision: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: { baseArtifactId: text, instructions: text } }, { type: 'null' }] },
-    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24] },
+    startedBy: text, lastResumedBy: text, error: nullableText, promptVersion: { type: 'integer', enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25] },
     limits: { type: 'object', required: true, additionalProperties: false, properties: { maxAttempts: integer, maxOutputBytes: integer } },
     serviceLimits: { required: true, oneOf: [{ type: 'object', additionalProperties: false, properties: {
       maxArtifactBytes: integer, maxReadChars: integer, maxResearchQuestions: integer, maxResearchCalls: integer,
@@ -143,6 +144,8 @@ export function registerRunTools(ctx: Context, service: WritingService, runner: 
       name: `story_${mode}`, description: mode === 'write'
         ? 'Write the explicit chapter range using the exact current creative brief and selected settings roots. Runs research, generation, review and bounded repair, then optional body polish, returning terminal progress. Reuse requestId only for an identical request.'
         : 'Explicitly authorize updating the requested chapter range after upstream changes. Retains historical versions and returns terminal run progress. Reuse requestId only for an identical request.',
+      // story_write and story_create_novel share one guidance object. story_update does not open a new book.
+      ...(mode === 'write' ? storyWorkflowGuidance(ctx) : {}),
       parameters: writeParameters, output: { schema: runSchema, render: renderJson },
       async execute(args, exec) {
         return runValue(await runner.start(exec, { ...args, novelId: parseToolNovelId(args.novelId), briefArtifactId: parseToolBriefArtifactId(args.briefArtifactId),

@@ -72,12 +72,12 @@ const PAYOFF_MARKERS = ['scenes[i].payoff', 'payoff：', '看点与反应：', '
 /** Version-23 body-brief wording. */
 const PUNCH_MARKERS = ['文艺哑剧', '眼底掠过一丝什么', '反注水', '微表情崩坏'] as const
 
-describe('version 23 stays rebuildable while version 24 is the new run version', () => {
-  it('records version 24 for new runs and keeps version 23 rebuildable', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(24)
+describe('version 23 stays rebuildable while version 25 is the new run version', () => {
+  it('records version 25 for new runs and keeps version 23 rebuildable', () => {
+    expect(CURRENT_PROMPT_VERSION).toBe(25)
     expect(PROMPT_VERSIONS).toContain(23)
     expect(PROMPT_VERSIONS).toContain(24)
-    expect(PROMPT_VERSIONS.at(-1)).toBe(24)
+    expect(PROMPT_VERSIONS.at(-1)).toBe(25)
     expect([...PROMPT_VERSIONS]).toEqual([...PROMPT_VERSIONS].sort((left, right) => left - right))
     expect(new Set(PROMPT_VERSIONS).size).toBe(PROMPT_VERSIONS.length)
   })

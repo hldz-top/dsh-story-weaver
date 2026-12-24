@@ -1085,6 +1085,8 @@ export class WritingRunner {
         'If task.validationError is present, it is the host guardrail that rejected the previous polish reply: fix exactly those violations and return the complete chapter.',
       ],
       promptVersion,
+      pacingPreset: effectivePacingPreset(inv.run),
+      chapterCount: inv.run.chapterCount,
     })
     return this.capture(inv, key, prompt, refs, nativeStageOutputSchema('polish', promptVersion), [], undefined, 'prose', undefined, stageWritingRole('polish'), true)
   }
@@ -2312,6 +2314,7 @@ export class WritingRunner {
         ...(sameDefectNote === undefined ? {} : { sameDefectNote }),
         ...(typeof memoryBrief === 'string' && memoryBrief.trim().length > 0 ? { memoryBrief } : {}),
         promptVersion,
+        pacingPreset: effectivePacingPreset(inv.run),
       })
       return this.capture(inv, key, prosePrompt, servedRefs, schema, [], undefined, 'stored', undefined, stageWritingRole('body'), true, undefined, undefined, this.bodyProseChannel(task, refs))
     }
@@ -2352,6 +2355,8 @@ export class WritingRunner {
       ...(settingsDimensionCode === undefined ? {} : { settingsDimensionCode }), promptVersion,
       ...(kind === 'review' && reviewedKind === 'body' && promptVersion < 7 && aiToneBlockingOf(inv.run) ? { aiToneBlocking: true } : {}),
       ...(kind === 'review' && reviewedKind === 'body' && promptVersion >= 13 ? { aiToneRepairFloor: aiToneRepairFloorOf(inv.run) } : {}),
+      pacingPreset: effectivePacingPreset(inv.run),
+      chapterCount: inv.run.chapterCount,
       ...(promptVersion >= 15 && this.options.plantLedger === false ? { plantLedger: false as const } : {}),
       ...(promptVersion >= 15 && this.options.hookRotation === false ? { hookRotation: false as const } : {}),
       ...(promptVersion >= 15 && this.options.openingIn50 === false ? { openingIn50: false as const } : {}),
@@ -3162,8 +3167,40 @@ function formatBookOutlinePitch(pitch: BookOutlineOutput['pitch']): string | und
   if (lock !== undefined) lines.push(`核心关系互锁\n${lock}`)
   const scenes = pitchLines(pitch.mustSeeScenes)
   if (scenes.length > 0) lines.push(`必看名场面\n${scenes.join('\n')}`)
+  const genes = formatStoryGenes(pitch.storyGenes)
+  if (genes !== undefined) lines.push(genes)
+  const openings = formatOpeningOptions(pitch.openingOptions)
+  if (openings !== undefined) lines.push(openings)
   if (lines.length === 0) return undefined
   return `## 卖点与钩子\n\n${lines.join('\n\n')}`
+}
+
+/** @param genes - Optional version-25 story-gene anchors. @returns The 「作品基因」 block, or nothing when every field is blank. */
+function formatStoryGenes(genes: NonNullable<BookOutlineOutput['pitch']>['storyGenes']): string | undefined {
+  if (genes === undefined) return undefined
+  const lines: string[] = []
+  const tags = pitchLines(genes.emotionTags)
+  if (tags.length > 0) lines.push(`情绪标签\n${tags.join('、')}`)
+  const keywords = pitchLines(genes.keywordPool)
+  if (keywords.length > 0) lines.push(`关键词\n${keywords.join('、')}`)
+  const hook = pitchLine(genes.ultimateHook)
+  if (hook !== undefined) lines.push(`终极钩子\n${hook}`)
+  if (lines.length === 0) return undefined
+  return `作品基因\n${lines.join('\n')}`
+}
+
+/** @param options - Optional golden-opening candidates. @returns The 「黄金开篇候选（三选一）」 block, or nothing when none carry text. */
+function formatOpeningOptions(options: NonNullable<BookOutlineOutput['pitch']>['openingOptions']): string | undefined {
+  if (options === undefined || options.length === 0) return undefined
+  const lines = options.flatMap(option => {
+    const style = pitchLine(option.style)
+    const preview = pitchLine(option.preview)
+    if (style === undefined && preview === undefined) return []
+    const line = style !== undefined && preview !== undefined ? `${style}\n${preview}` : style ?? preview
+    return line === undefined ? [] : [line]
+  })
+  if (lines.length === 0) return undefined
+  return `黄金开篇候选（三选一）\n${lines.join('\n\n')}`
 }
 
 function bookOutlineStory(outline: { readonly contentMarkdown: string; readonly ending: string }): string {
@@ -3252,7 +3289,7 @@ function settingsNextStep(runId: RunId, dimensions: readonly { readonly code: st
 }
 
 function bookOutlineNextStep(runId: RunId, artifactId: ArtifactId): string {
-  return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的卖点与钩子（若有）、故事简介与分章剧情梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后请用户确认：如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
+  return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的卖点与钩子（卖点卡）、作品基因、黄金开篇三选一（若有）、故事简介与分章梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后主动询问用户选哪版开篇，或要调整哪些情节，优先使用 ask_user_question 或清晰选项。如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
 }
 
 /**

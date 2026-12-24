@@ -9,6 +9,7 @@ import { parseAttemptId, parseRunId, type AttemptId, type RunId } from './run-st
 import { findingQuestionIdMessage, researchQuestionIdMessage } from './research.ts'
 import type { WritingService } from './service.ts'
 import { projectPublishedArtifact } from './projection.ts'
+import { storyWorkflowGuidance } from './workflow-guidance.ts'
 
 const uuidValue = (prefix: string) => `${prefix}_ plus a lowercase UUID, copied exactly from a previous tool result`
 
@@ -213,6 +214,7 @@ export function registerWritingTools(ctx: Context, service: WritingService, prev
   ctx.effect(() => ctx.tools.register(defineStoryTool({
     name: 'story_create_novel',
     description: 'Create a novel and save its initial creative brief. Reuse the same requestId only for the same request. Creation does not change the selected novel.',
+    ...storyWorkflowGuidance(ctx),
     parameters: {
       requestId: requestIdParameter,
       title: { type: 'string', required: true },

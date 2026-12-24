@@ -191,15 +191,45 @@ export const bookOutlinePitchSchema = z.strictObject({
 })
 /** Reader-facing market hook card published on prompt version 24. */
 export type BookOutlinePitch = z.infer<typeof bookOutlinePitchSchema>
+/**
+ * Prompt version 25 story-gene anchors. Every field is optional so a partial card still admits. Versions 1–24 never
+ * publish this object.
+ */
+export const storyGenesSchema = z.strictObject({
+  emotionTags: z.array(text).nonempty().optional().describe('Two to four core emotion tags, such as 逆袭打脸, 反差喜剧 or 悬疑智斗.'),
+  keywordPool: z.array(text).nonempty().optional().describe('Three to six genre, persona or payoff keywords that keep the book from drifting.'),
+  ultimateHook: text.optional().describe('The book-long suspense hook that makes a reader follow through to the last chapter.'),
+})
+/** One golden-opening candidate. The author picks one style when confirming the book outline. */
+export const openingOptionSchema = z.strictObject({
+  style: text.describe('Opening style, such as 强冲突版, 强反差版 or 强情绪版.'),
+  preview: text.describe('50–120 characters of the opening picture or dialogue. No weather, waking up, a mirror, a résumé or an encyclopedia.'),
+})
+/** Story-gene anchors published on prompt version 25. */
+export type BookOutlineStoryGenes = z.infer<typeof storyGenesSchema>
+/** One golden-opening candidate published on prompt version 25. */
+export type BookOutlineOpeningOption = z.infer<typeof openingOptionSchema>
+/**
+ * Version 25 pitch card. It keeps every version-24 field and adds optional story genes and golden-opening candidates.
+ * The version-24 schema object is not this object.
+ */
+export const bookOutlinePitchSchemaV25 = bookOutlinePitchSchema.extend({
+  storyGenes: storyGenesSchema.optional().describe('Story-gene anchors that keep the book from drifting: emotion tags, a keyword pool and the ultimate hook.'),
+  openingOptions: z.array(openingOptionSchema).nonempty().optional().describe('Three golden opening candidates. The author picks one when confirming the book outline.'),
+})
+/** Reader-facing pitch card published on prompt version 25. */
+export type BookOutlinePitchV25 = z.infer<typeof bookOutlinePitchSchemaV25>
 /** Version 24 publication: the version-7 outline plus the optional pitch card. Versions 1–23 never publish `pitch`. */
 export const bookOutlineSchemaV24 = bookOutlineSchemaV7.extend({ pitch: bookOutlinePitchSchema.optional().describe('Reader-facing market hook pitch card for prompt version 24+: candidate titles, one-line hook, concrete edge demos, core relationship lock and must-see scenes.') })
-/** Admission accepts a historical `targetWords`, a version-7 outline that omits it, and an optional version-24 pitch card. */
+/** Version 25 publication: the version-7 outline plus the version-25 pitch card. Version 24 keeps {@link bookOutlineSchemaV24}. */
+export const bookOutlineSchemaV25 = bookOutlineSchemaV7.extend({ pitch: bookOutlinePitchSchemaV25.optional().describe('Reader-facing market hook pitch card for prompt version 25: the version-24 hook fields plus optional story genes and three golden opening candidates.') })
+/** Admission accepts a historical `targetWords`, a pitch-free outline, a version-24 pitch card, and a version-25 pitch card. */
 const bookOutlineSchema = inputsSchema.extend({
   contentMarkdown: text, ending: text, characterArcs: bookArc,
   chapters: z.array(z.strictObject({
     chapterNumber: bookChapter.chapterNumber, title: bookChapter.title, purpose: bookChapter.purpose, targetWords: targetWords.optional(), obligations: bookChapter.obligations,
   })).nonempty(),
-  pitch: bookOutlinePitchSchema.optional(),
+  pitch: bookOutlinePitchSchemaV25.optional(),
 })
 const sceneCastShape = {
   cast: z.array(text).nonempty().optional().describe('Names present in this scene.'),

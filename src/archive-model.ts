@@ -94,12 +94,29 @@ export interface ArchiveScene {
 /**
  * Version-24 market hook card. Every field is optional; an outline written before that prompt omits the whole card.
  */
+/** Version-25 story-gene anchors. Omitted entirely when the outline did not record any of them. */
+export interface ArchiveStoryGenes {
+  readonly emotionTags?: readonly string[]
+  readonly keywordPool?: readonly string[]
+  readonly ultimateHook?: string
+}
+
+/** One version-25 golden-opening candidate. */
+export interface ArchiveOpeningOption {
+  readonly style: string
+  readonly preview: string
+}
+
 export interface ArchiveBookOutlinePitch {
   readonly titleOptions?: readonly string[]
   readonly oneLineHook?: string
   readonly cheatExamples?: readonly string[]
   readonly coreRelationLock?: string
   readonly mustSeeScenes?: readonly string[]
+  /** Version-25 story genes. Omitted when the outline did not record any. */
+  readonly storyGenes?: ArchiveStoryGenes
+  /** Version-25 golden openings. Omitted when the outline did not record any. */
+  readonly openingOptions?: readonly ArchiveOpeningOption[]
 }
 
 /** Applied book outline, or null when that stage has not been adopted. */
@@ -1439,14 +1456,46 @@ function readPitch(value: unknown): ArchiveBookOutlinePitch | undefined {
   const mustSeeScenes = pitchList(record.mustSeeScenes)
   const oneLineHook = clean(asText(record.oneLineHook))
   const coreRelationLock = clean(asText(record.coreRelationLock))
+  const storyGenes = readStoryGenes(record.storyGenes)
+  const openingOptions = readOpeningOptions(record.openingOptions)
   const pitch: ArchiveBookOutlinePitch = {
     ...(titleOptions.length === 0 ? {} : { titleOptions }),
     ...(oneLineHook.length === 0 ? {} : { oneLineHook }),
     ...(cheatExamples.length === 0 ? {} : { cheatExamples }),
     ...(coreRelationLock.length === 0 ? {} : { coreRelationLock }),
     ...(mustSeeScenes.length === 0 ? {} : { mustSeeScenes }),
+    ...(storyGenes === undefined ? {} : { storyGenes }),
+    ...(openingOptions === undefined ? {} : { openingOptions }),
   }
   return Object.keys(pitch).length === 0 ? undefined : pitch
+}
+
+/** @param value - A stored story-gene object. @returns The non-blank fields, or nothing when every field is blank. */
+function readStoryGenes(value: unknown): ArchiveStoryGenes | undefined {
+  const record = asRecord(value)
+  if (record === undefined) return undefined
+  const emotionTags = pitchList(record.emotionTags)
+  const keywordPool = pitchList(record.keywordPool)
+  const ultimateHook = clean(asText(record.ultimateHook))
+  const genes: ArchiveStoryGenes = {
+    ...(emotionTags.length === 0 ? {} : { emotionTags }),
+    ...(keywordPool.length === 0 ? {} : { keywordPool }),
+    ...(ultimateHook.length === 0 ? {} : { ultimateHook }),
+  }
+  return Object.keys(genes).length === 0 ? undefined : genes
+}
+
+/** @param value - A stored opening-candidate list. @returns Candidates that have both a style and a preview. */
+function readOpeningOptions(value: unknown): readonly ArchiveOpeningOption[] | undefined {
+  const options = asArray(value).flatMap(item => {
+    const record = asRecord(item)
+    if (record === undefined) return []
+    const style = clean(asText(record.style))
+    const preview = clean(asText(record.preview))
+    if (style.length === 0 || preview.length === 0) return []
+    return [{ style, preview }]
+  })
+  return options.length === 0 ? undefined : options
 }
 
 /** @param value - A loosely typed list of pitch lines. @returns The non-blank lines, in order. */

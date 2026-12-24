@@ -7,9 +7,10 @@
  * parses that text into the same {@link BodyOutput} the JSON path produced, so storage, resume, review, continuity and
  * preview keep reading one body schema. Older prompt versions never call this module, so their bytes stay frozen.
  */
+import type { PacingPreset } from './pacing-preset.ts'
 import type { CastCard, MisreadMapEntry } from './scene-cast.ts'
 import { StageExecutionError } from './stage-executor.ts'
-import type { PromptVersion } from './stage-prompts.ts'
+import { bodyPacingLines, type PromptVersion } from './stage-prompts.ts'
 import type { BodyOutput, StageInputRef } from './stage-output.ts'
 
 /** System message of the plain-prose body stage. Chinese, direct, and free of the JSON capture protocol. */
@@ -101,6 +102,11 @@ export interface BodyProseInput {
    * when present it is served as one compact reference material instead of the full snapshot text.
    */
   readonly memoryBrief?: string
+  /**
+   * Version 25 chapter rhythm. Omitted, `custom`, or any version before 25 adds no sentence, so earlier briefs stay
+   * byte-identical.
+   */
+  readonly pacingPreset?: PacingPreset
 }
 
 /** Material section order of the reference block. A kind outside this list joins the last section. */
@@ -228,6 +234,7 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     ...BODY_CRAFT_V19,
     ...(drama ? BODY_DRAMA_V20 : []),
     ...(version >= 23 ? BODY_PUNCH_V23 : []),
+    ...bodyPacingLines(input.promptVersion, input.pacingPreset),
     cast.length === 0 ? null : '## 人物与误读',
     ...cast,
   ])

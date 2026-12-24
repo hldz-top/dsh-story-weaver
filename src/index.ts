@@ -36,6 +36,7 @@ export type { PolishGuardrailInput, PolishGuardrailResult } from './body-polish.
 export { DEFAULT_PACING_PRESET, PACING_PRESET_WORD_RANGES, isPacingPreset } from './pacing-preset.ts'
 export type { PacingPreset } from './pacing-preset.ts'
 export { pausePolicyIncludes } from './outline-pause.ts'
+export { STORY_WORKFLOW_GUIDANCE } from './workflow-guidance.ts'
 export type { ApprovalCheckpoint, OutlineReviewPause } from './outline-pause.ts'
 export type * from './run-store.ts'
 export { appendPacingAdvisory, chapterPacingAdvisory, diagnoseNovelPacing, pacingGrade } from './platform-diagnostics.ts'

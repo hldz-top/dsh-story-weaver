@@ -5,6 +5,7 @@ import { CHARACTER_SHEET_PROMPT_VERSION, DEFAULT_MAX_CHARACTERS } from './charac
 import { SCENE_CAST_PROMPT_VERSION } from './scene-cast.ts'
 import { hookTypePromptLine } from './hook-type.ts'
 import { isOpenChecklistCode, openChecklistItems, type OpenChecklistCode } from './open-dimension-checklist.ts'
+import type { PacingPreset } from './pacing-preset.ts'
 import type { SettingsDimensionKind } from './settings-catalog.ts'
 import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS_FACTS } from './stage-output.ts'
 
@@ -88,15 +89,18 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * structured `pitch` card carries candidate titles, the one-line hook, concrete edge demos, the relationship lock and
  * must-see scenes, all in plain speech. Its review records those attractiveness gaps as advisory style and never
  * blocks. Versions 1–23 keep their prompt bytes and published schemas.
+ * Version 25, for new runs only, adds the pacing-preset engine, deeper character function, story-gene anchors, three
+ * golden openings and long-book volume notes. `pacingPreset` and `chapterCount` are ignored before version 25, so
+ * versions 1–24 rebuild byte-identical prompts and published schemas even when those fields are supplied.
  * The optional body-polish stage (`polish`) is a brand-new stage kind, not a revision of an existing one, so it needs no
- * version bump: versions 1–23 rebuild byte-identical prompts for every stage kind that already existed, and only a run
+ * version bump: versions 1–24 rebuild byte-identical prompts for every stage kind that already existed, and only a run
  * with polish enabled records `polish` attempts.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 24
+export const CURRENT_PROMPT_VERSION: PromptVersion = 25
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'polish' | 'continuity' | 'continuity-snapshot'
@@ -166,6 +170,16 @@ export interface StagePromptRequest {
    * Not stored on the run.
    */
   readonly characterReview?: boolean
+  /**
+   * Version 25 pacing preset. `custom` and omission add no extra constraint. Ignored before version 25, so a version
+   * 1–24 prompt stays byte-identical even when the caller supplies one.
+   */
+  readonly pacingPreset?: PacingPreset
+  /**
+   * Requested book length. Version 25 book outlines of 30 chapters or more also plan natural volumes. Ignored before
+   * version 25.
+   */
+  readonly chapterCount?: number
 }
 
 /** Versions 1–6. Version 7 drops the scene-allocation clause; the per-scene ceiling rule stays, because that is the host rule already in this sentence. */
@@ -363,6 +377,8 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   if (version >= 22 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V22)
   // Version 24 adds the advisory chart-hook note after the version-22 plain-language note; it never blocks.
   if (version >= 24 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V24)
+  // Version 25 adds the advisory opening, story-gene and pacing-match note. It never blocks.
+  if (version >= 25 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V25)
   // Version 23 adds the fourth editor-in-chief check: a chapter with no confrontation and no perceptible payoff.
   if (version >= 23 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V23)
   return lines
@@ -464,6 +480,61 @@ const REVIEW_BOOK_OUTLINE_V22 = [
 const REVIEW_BOOK_OUTLINE_V24 = [
   '对照 contentMarkdown 与结构化 pitch，检查 4 项网文吸引力缺陷：①「## 故事简介」首段是否为百科科普或慢热世界观交代，缺少 3 秒抓人的死局、错位或反差；②金手指或核心破局优势是否写得抽象空洞，缺少一眼能脑补的具体画面；③核心人物关系是否主角孤立单刷，缺少利益互锁或信息差；④「## 分章剧情梗概」是否平铺直叙的升级流水账，缺少每章具体情绪看点与每 3–5 章一次把局势掀翻的阶段小高潮。发现哪一项，就记一条 category 为 style、severity 为 advisory 的问题，必须引用具体段落，并给出可执行的改写建议。这些只是建议，severity 必须为 advisory，永远不得判 blocking，也不得因此拒收大纲或触发硬返修。',
 ]
+
+/** People dimensions that receive the version-25 function and relationship deepening. */
+const PEOPLE_SETTINGS_CODES = new Set(['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
+
+/**
+ * Version 25 character-function deepening. e5/e6 keep the version-15 double-table headers; the new facts fold into
+ * those columns and the sentence beside the table. e1–e4 use plain Chinese subsections. Versions 1–24 never receive it.
+ */
+const SETTINGS_PEOPLE_V25 = [
+  '每个主要角色（主角、分阶段反派、一生之敌、助攻、核心配角）都必须写清四件事，删掉「只是存在」的工具人。一句话传播标签：身份 + 反差点 + 核心欲望。叙事功能定位要明确，例如导师、盟友、搞笑、查证、竞争、叛徒或阶段反派。动机必须合理：反派相信自己有理，不写无脑降智靶子；同时写清核心欲望、最大恐惧与致命缺陷。与主角要有深层利益互锁，并写出关系怎么变：初期、中段转折、后期。',
+  'e1、e2、e3、e4 用自然可读的中文小节写上述要素，不要改成机器字段或编号表。e5、e6 继续使用既有双表，列头和顺序一个字都不要改：内核表仍是「角色、身份、欲望、恐惧、缺陷、误读框架、反差、出场章」，声纹表仍是「角色、句式、专属词、称呼主角、自称、身体签、禁语」。功能定位写进「身份」或表格紧邻的一句说明，关系张力写进「欲望」「反差」或紧邻说明，不要为它们新开一列。',
+]
+
+/**
+ * Version 25 book outlines keep the version-24 hook card and add story genes plus three golden openings.
+ * Versions 1–24 keep the version-24 text only.
+ */
+const BOOK_OUTLINE_V25 = [
+  '在结构化 pitch 里补充填写 storyGenes，作为全书防跑偏的作品基因。emotionTags 给 2–4 个核心情绪标签，例如「逆袭打脸」「反差喜剧」「悬疑智斗」。keywordPool 给 3–6 个题材、人设或爽点核心关键词。ultimateHook 写贯穿全书、让读者追到最后的终极悬念钩子。用鲜活大白话，不要空泛形容词。',
+  '在结构化 pitch 里补充填写 openingOptions，作为黄金开篇三选一。分别给「强冲突版」「强反差版」「强情绪版」各一条：style 写风格名，preview 用 50–120 字直给开篇画面或对白，供作者在确认全书大纲时直接拍板开篇路线。严禁天气描写、睡醒开场、照镜子描外貌、简历式自我介绍、世界观百科科普。',
+]
+
+/** Version 25 book outlines of 30 chapters or more also name natural volume breaks in reader-facing prose. */
+const BOOK_OUTLINE_VOLUME_V25 = '本书章数不少于 30。在 contentMarkdown 里按每 30–50 章找自然分卷点，用读者能读懂的话写清本卷核心目标、阶段高潮节点和伏笔回收窗口。保持自然人话，禁用结构黑话。'
+
+/**
+ * Version 25 book-outline reviews check opening pitfalls, vague story genes and a mismatch with the selected pacing
+ * preset. Style and advisory only. Versions 1–24 keep the version-24 review text only.
+ */
+const REVIEW_BOOK_OUTLINE_V25 = [
+  '对照 pitch.openingOptions、pitch.storyGenes 与当前所选节奏预设，检查三项：①黄金开篇候选是否踩了开篇雷区（天气描写、睡醒开场、照镜子描外貌、简历式自我介绍、世界观百科科普）；②作品基因是否空泛，情绪标签、关键词或终极钩子说了等于没说；③大纲节奏是否对不上当前所选节奏预设。发现哪一项，就记一条 category 为 style、severity 为 advisory 的问题，指出具体段落和改法。这些只是建议，severity 必须为 advisory，永远不得判 blocking，也不得因此拒收大纲或触发硬返修。',
+]
+
+const PACING_REVIEW_CLOSE = '记一条 category 为 style、severity 为 advisory 的问题，指出具体段落和改法。这条只是建议，severity 必须为 advisory，永远不得判 blocking，也不得因此拒收或触发硬返修。'
+
+const PACING_FAST_PAYOFF = {
+  'book-outline': '当前节奏预设是 fast-payoff（快节奏爽文）。第 1 章必须内含首次小打脸或小反转闭环，不把爆点憋到后面。每章遵循「受欺压迫 → 即时打脸/反转 → 跨章强悬念钩子」（欺-打-悬），杜绝纯铺垫章。每 3 章叠一次递增的里程碑爆点。',
+  'chapter-outline': '当前节奏预设是 fast-payoff（快节奏爽文）。开篇 50 字见人、见事、见冲突，杜绝天气、睡醒、照镜子或简历式开场。单章短铺垫，中段即时兑现爽点，结尾留跨章强钩子，并在信息差、危机逼近、关系转折之间轮换。严禁小结式收尾。',
+  body: '当前节奏预设是 fast-payoff（快节奏爽文）。短句有力，强对话、强冲突，画面具备短剧可视化感。在打脸或反转高潮处自然落 1 句可独立转述的高能金句，不硬拗说教。',
+  review: `若第 1 章纯铺垫、没有小反转，或出现没有爽点的水章，或用平淡小结收尾，${PACING_REVIEW_CLOSE}`,
+} as const
+
+const PACING_CONCEPT_SERIAL = {
+  'book-outline': '当前节奏预设是 concept-serial（脑洞连载）。强设定反差，金手指或系统玩法规则要具象，写明代价边界并保持逻辑自洽。每章有具象的设定兑现，或喜剧、智斗包袱。每 3–5 章掀翻一次局势。配角按自身利益逻辑行事，严禁降智。',
+  'chapter-outline': '当前节奏预设是 concept-serial（脑洞连载）。本章要兑现一条具象的设定、系统规则或喜剧/智斗包袱，并守住已写明的代价边界。配角按自身利益逻辑行事，严禁降智。不要连续安排没有设定兑现的水场。',
+  body: '当前节奏预设是 concept-serial（脑洞连载）。把设定反差和金手指规则写成读者能看见的动作与代价，逻辑自洽。配角按自己的利益行事，不降智捧哏。本章至少落地一处具象设定兑现，或一个喜剧/智斗包袱。',
+  review: `若系统或金手指规则模糊、违背已写明的设定代价，或连续出现水章，${PACING_REVIEW_CLOSE}`,
+} as const
+
+const PACING_SUSPENSE_DRAMA = {
+  'book-outline': '当前节奏预设是 suspense-drama（悬疑正剧 / 群像长篇）。强信息差递进，群像立场要碰撞，人物动机要有张力。可以写更深的人物和悬念层次，但仍严禁纯开会水章。每章至少一次认知颠覆或局势翻转，每 5 章完成一次核心线索收束。',
+  'chapter-outline': '当前节奏预设是 suspense-drama（悬疑正剧 / 群像长篇）。本章至少安排一次认知颠覆或局势翻转，用信息差和立场碰撞推进主悬念。群像按各自动机行事，不要写成工具人。严禁整章开会、没有新信息。',
+  body: '当前节奏预设是 suspense-drama（悬疑正剧 / 群像长篇）。用人物能感知的信息差往前推，群像各说各的利益，不把配角写成递线索的工具。本章至少一次认知颠覆或局势翻转，不要用开会水掉主悬念。',
+  review: `若信息差提前泄气、群像被写成工具人，或连续多章没有推进主悬念，${PACING_REVIEW_CLOSE}`,
+} as const
 
 /**
  * Version 23 book outlines are planned for density, not for a slow literary approach. The opening must collide with an
@@ -608,12 +679,87 @@ const REVIEW_BODY_V18 = [
 /** The version-2 financial-metaphor sentence, kept verbatim for versions 1–15. */
 const BODY_FINANCIAL_V2 = 'Do not use technical or financial metaphors, such as 「这条路的气密性比我的信用评级还差。」, even where a setting or outline asks for them.'
 
+/**
+ * Whether a settings task names a people dimension (e1–e6).
+ * Batch tasks carry `codes`; a single dimension carries `dimensionCode` or `catalog.code`.
+ * @param task - The stage task string, or the object it was stringified from.
+ * @returns True when any people dimension is assigned.
+ */
+export function hasPeopleSettingsDimension(task: string | object): boolean {
+  const value = typeof task === 'string' ? parseTaskRecord(task) : task
+  if (value === null || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  if (isPeopleCode(record.dimensionCode)) return true
+  if (Array.isArray(record.codes) && record.codes.some(code => isPeopleCode(code))) return true
+  const catalog = record.catalog
+  return catalog !== null && typeof catalog === 'object' && isPeopleCode((catalog as { code?: unknown }).code)
+}
+
+function isPeopleCode(value: unknown): boolean {
+  return typeof value === 'string' && PEOPLE_SETTINGS_CODES.has(value)
+}
+
+function parseTaskRecord(task: string): object | undefined {
+  try {
+    const value = JSON.parse(task) as unknown
+    return value !== null && typeof value === 'object' ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/** @param chapterCount - Requested book length. @returns The volume-planning sentence, or none below 30 chapters. */
+function volumePlanningLines(chapterCount: number | undefined): readonly string[] {
+  return chapterCount !== undefined && chapterCount >= 30 ? [BOOK_OUTLINE_VOLUME_V25] : []
+}
+
+/**
+ * Version-25 pacing sentences for the stage being prompted.
+ * `custom` and omission add nothing. Versions before 25 add nothing, even when a preset is supplied.
+ * Review lines are style advice and never blocking.
+ * @param request - The stage being prompted.
+ * @returns The preset's sentences, or none.
+ */
+export function pacingLines(request: StagePromptRequest): readonly string[] {
+  if ((request.promptVersion ?? 1) < 25) return []
+  const preset = request.pacingPreset
+  if (preset === undefined || preset === 'custom') return []
+  const table = preset === 'fast-payoff' ? PACING_FAST_PAYOFF : preset === 'concept-serial' ? PACING_CONCEPT_SERIAL : PACING_SUSPENSE_DRAMA
+  if (request.kind === 'review') {
+    const reviewed = request.reviewedKind
+    if (reviewed !== 'book-outline' && reviewed !== 'chapter-outline' && reviewed !== 'body') return []
+    return [table.review]
+  }
+  if (request.kind !== 'book-outline' && request.kind !== 'chapter-outline' && request.kind !== 'body') return []
+  return [table[request.kind]]
+}
+
+/**
+ * Body-channel copy of the version-25 pacing rule. Empty unless the preset adds one, so a version 19–24 prose brief
+ * stays byte-identical even when the caller passes a preset.
+ * @param promptVersion - The run's prompt version.
+ * @param pacingPreset - The run's rhythm preset.
+ * @returns The body pacing sentence, or none.
+ */
+export function bodyPacingLines(promptVersion: PromptVersion | undefined, pacingPreset: PacingPreset | undefined): readonly string[] {
+  return pacingLines({
+    kind: 'body',
+    novelId: 'novel_00000000-0000-4000-8000-000000000000' as NovelId, inputs: [], task: '', requirements: [],
+    ...(promptVersion === undefined ? {} : { promptVersion }),
+    ...(pacingPreset === undefined ? {} : { pacingPreset }),
+  })
+}
+
 /** @param request - The stage being prompted. @returns Version-6 sentences for that stage, or none before version 6. */
 function qualityParagraphs(request: StagePromptRequest): readonly string[] {
   if ((request.promptVersion ?? 1) < 6) return []
   switch (request.kind) {
-    case 'settings':
-      return [request.settingsDimensionKind !== undefined && ENUM_SETTINGS_KINDS.has(request.settingsDimensionKind) ? SETTINGS_CLASSIFICATION_BOUND : SETTINGS_PEOPLE, SETTINGS_READER, REVISION_SCOPE]
+    case 'settings': {
+      const lines = [request.settingsDimensionKind !== undefined && ENUM_SETTINGS_KINDS.has(request.settingsDimensionKind) ? SETTINGS_CLASSIFICATION_BOUND : SETTINGS_PEOPLE, SETTINGS_READER, REVISION_SCOPE]
+      // Version 25 deepens people dimensions only. A classification or world dimension such as b1 stays on the version-6 text.
+      if ((request.promptVersion ?? 1) >= 25 && hasPeopleSettingsDimension(request.task)) lines.push(...SETTINGS_PEOPLE_V25)
+      return lines
+    }
     case 'book-outline': {
       const lines = [BOOK_MOTIVE, REVISION_SCOPE]
       // Version 18 appends its outcome-level obligation rules after the version-6 sentences.
@@ -626,6 +772,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if ((request.promptVersion ?? 1) >= 23) lines.push(...BOOK_OUTLINE_V23)
       // Version 24 appends the chart-hook rewrite and the structured pitch card after the version-23 density rules.
       if ((request.promptVersion ?? 1) >= 24) lines.push(...BOOK_OUTLINE_V24)
+      // Version 25 adds story genes, three golden openings, and volume notes only when the book is long enough.
+      if ((request.promptVersion ?? 1) >= 25) lines.push(...BOOK_OUTLINE_V25, ...volumePlanningLines(request.chapterCount))
       return lines
     }
     case 'chapter-outline': {
@@ -815,6 +963,7 @@ export function buildStagePrompt(request: StagePromptRequest): string {
     ...aiToneLines(request),
     ...aiToneWritingLines(request),
     ...qualityParagraphs(request),
+    ...pacingLines(request),
     ...reviewConstraintLines(request),
     ...metricsLines(request),
     ...characterSheetLines(request),

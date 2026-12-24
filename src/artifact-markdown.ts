@@ -5,7 +5,7 @@ import { assembleBody, countStoryWords } from './body-text.ts'
 import { settingsCollectionSchema } from './manuscript-records.ts'
 import { shortStoryId, WritingError, type Artifact, type ResearchOutcome } from './contracts.ts'
 import { researchEvidenceContentSchema, researchPlanContentSchema } from './research.ts'
-import { parseStoredReview, StageOutputSchemas, type BookOutlinePitch, type EvidenceCitation, type ReviewCategory } from './stage-output.ts'
+import { parseStoredReview, StageOutputSchemas, type BookOutlineOpeningOption, type BookOutlinePitchV25, type BookOutlineStoryGenes, type EvidenceCitation, type ReviewCategory } from './stage-output.ts'
 import { literalTextBlock, quotedText, readableList, readableText } from './readable-markdown.ts'
 
 /** How recorded text, quotations and provenance entries become Markdown blocks. */
@@ -51,7 +51,7 @@ function pitchLines(values: readonly string[] | undefined): string[] {
  * @param pitch - Optional market-hook card.
  * @returns The `## Hook pitch` section, or nothing.
  */
-function hookPitchSections(style: BlockStyle, pitch: BookOutlinePitch | undefined): string[] {
+function hookPitchSections(style: BlockStyle, pitch: BookOutlinePitchV25 | undefined): string[] {
   if (pitch === undefined) return []
   const blocks: string[] = []
   const titles = pitchLines(pitch.titleOptions)
@@ -64,8 +64,37 @@ function hookPitchSections(style: BlockStyle, pitch: BookOutlinePitch | undefine
   if (lock !== undefined) blocks.push('Core relationship lock', style.text(lock))
   const scenes = pitchLines(pitch.mustSeeScenes)
   if (scenes.length > 0) blocks.push('Must-see scenes', style.text(scenes.join('\n')))
+  blocks.push(...storyGeneBlocks(style, pitch.storyGenes), ...openingOptionBlocks(style, pitch.openingOptions))
   if (blocks.length === 0) return []
   return ['## Hook pitch', ...blocks]
+}
+
+/** @param genes - Optional story-gene anchors. @returns The Story genes blocks, or nothing when every field is blank. */
+function storyGeneBlocks(style: BlockStyle, genes: BookOutlineStoryGenes | undefined): string[] {
+  if (genes === undefined) return []
+  const blocks: string[] = []
+  const tags = pitchLines(genes.emotionTags)
+  if (tags.length > 0) blocks.push('Emotion tags', style.text(tags.join('\n')))
+  const keywords = pitchLines(genes.keywordPool)
+  if (keywords.length > 0) blocks.push('Keyword pool', style.text(keywords.join('\n')))
+  const hook = pitchLine(genes.ultimateHook)
+  if (hook !== undefined) blocks.push('Ultimate hook', style.text(hook))
+  if (blocks.length === 0) return []
+  return ['Story genes', ...blocks]
+}
+
+/** @param options - Optional golden openings. @returns The Opening options blocks, or nothing when none carry text. */
+function openingOptionBlocks(style: BlockStyle, options: readonly BookOutlineOpeningOption[] | undefined): string[] {
+  if (options === undefined || options.length === 0) return []
+  const lines = options.flatMap(option => {
+    const name = pitchLine(option.style)
+    const preview = pitchLine(option.preview)
+    if (name === undefined && preview === undefined) return []
+    const line = name !== undefined && preview !== undefined ? `${name}\n${preview}` : name ?? preview
+    return line === undefined ? [] : [line]
+  })
+  if (lines.length === 0) return []
+  return ['Opening options', style.text(lines.join('\n\n'))]
 }
 
 function evidenceSections(style: BlockStyle, citations: readonly EvidenceCitation[], show: (id: string) => string): string[] {
