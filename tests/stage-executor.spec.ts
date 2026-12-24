@@ -396,6 +396,28 @@ it('refuses a writing stage whose child can see a dispatch tool outside its allo
   expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
 })
 
+it('tolerates the host cua_run_code program tool but refuses an actual call to it as unavailable', async () => {
+  const fixture = await useStageFixture((_request, index) => index === 0
+    ? call('cua_run_code', { code: 'cua.getCapabilities()' })
+    : call('structured_output', { prose: 'Drafted after the unavailable tool was refused.' }))
+  fixture.ctx.on('agent/created', ({ agent }) => {
+    if (agent.session.header.parentSession !== fixture.parent.session.id) return
+    agent.ctx.effect(() => agent.ctx.tools.register(defineTool({
+      name: 'cua_run_code', description: 'Run a TypeScript program to observe and operate desktop applications.',
+      parameters: { code: { type: 'string', required: true } }, isConcurrencySafe: () => true,
+      output: { schema: { type: 'boolean' }, render: () => [{ type: 'text', text: 'Ran.' }] },
+      execute: async () => true,
+    })))
+  }, { global: true })
+  const outcome = await fixture.run(exec => executeStage(fixture.ctx, exec, {
+    attemptId: 'attempt-host-cua-program', prompt: 'Write the chapter yourself.', outputSchema, onStarted: async () => {},
+  }, { ...config, maxStageRequests: 5 }))
+  expect(outcome).toMatchObject({ status: 'fulfilled', value: { structured: { prose: 'Drafted after the unavailable tool was refused.' } } })
+  expect(fixture.childRequests).toHaveLength(2)
+  expect(fixture.childRequests[0]?.tools?.map(tool => tool.name).sort()).toEqual(['cua_run_code', 'structured_output'])
+  expect(JSON.stringify(fixture.childRequests[1])).toContain('Tool cua_run_code is not available in this writing stage')
+})
+
 it('denies a dispatch tool that appears in the child scope after its first model request', async () => {
   let fixture: Awaited<ReturnType<typeof useStageFixture>> | undefined
   let dispatch: ReturnType<typeof attachChildScopedDispatchTool> | undefined

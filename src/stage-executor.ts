@@ -47,6 +47,10 @@ const STRUCTURED_OUTPUT_TOOL = 'structured_output'
 // ToolRuntime's reserved programmatic-calling transport. It only sub-dispatches tools that are themselves visible to the
 // caller, and each nested call passes through the same per-child execution admission below.
 const RUN_CODE_TOOL = 'run_code'
+// DSH 0.3.0-rc.5 registers Computer Use's standalone program tool in every Agent's own scope, including this
+// writing-stage child. An inherited-tool allow list cannot hide the child's own inclusions, so its visibility is
+// expected here. It is not a writing tool: an actual call is still refused by the admission below as unavailable.
+const CUA_PROGRAM_TOOL = 'cua_run_code'
 /** Calls to tool names the child was never shown that are denied as tool errors before such a call ends the stage. */
 export const MAX_UNMOUNTED_TOOL_CALLS = 3
 // Provider-neutral failure codes an adapter may use for a declined or safety-filtered response.
@@ -146,7 +150,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
     if (childId !== undefined && options.sessionId === childId) {
       await admission.promise
       signal.throwIfAborted()
-      const exposed = visibleToolNames().filter(name => !permittedTools.has(name) && name !== RUN_CODE_TOOL)
+      const exposed = visibleToolNames().filter(name => !permittedTools.has(name) && name !== RUN_CODE_TOOL && name !== CUA_PROGRAM_TOOL)
       if (exposed.length > 0) {
         const error = new StageExecutionError('stage-tool-scope', `Writing stage child can see tools outside its allow list (${exposed.join(', ')}); no model request was sent. Writing stages must not see or call tools that dispatch further subagents.`)
         controller.abort(error)
@@ -169,7 +173,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
         // A name the child was never shown (for example `bash`, suggested by the harness system prompt) is a model
         // hallucination with nothing behind it: deny just that call as an ordinary tool error so the child can continue,
         // within a small budget. A tool that IS mounted in the child's scope outside the allow list still ends the stage.
-        const visible = visibleToolNames().includes(execution.name)
+        const visible = execution.name !== CUA_PROGRAM_TOOL && visibleToolNames().includes(execution.name)
         if (!visible && unmountedCalls < MAX_UNMOUNTED_TOOL_CALLS) {
           unmountedCalls += 1
           throw new Error(`Tool ${execution.name} is not available in this writing stage. Use only the listed tools (${[...permittedTools].join(', ')}); draft the text yourself and return it with ${STRUCTURED_OUTPUT_TOOL}.`)
