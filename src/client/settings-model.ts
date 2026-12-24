@@ -1,6 +1,7 @@
 /** Pure settings draft, catalog linkage and atomic configForms operations. No React. */
 import type { SettingsPathOpView } from '@deepseek-ai/dsh-api-remotes/client'
 import { OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause } from '../outline-pause.ts'
+import { DEFAULT_PACING_PRESET, isPacingPreset, PACING_PRESET_WORD_RANGES, type PacingPreset } from '../pacing-preset.ts'
 
 /** Writing stages the settings page can route independently, including the optional body-polish stage. */
 export const SETTINGS_STAGE_ROLES = ['settings', 'planning', 'body', 'polish', 'review', 'continuity'] as const
@@ -19,6 +20,8 @@ export interface StorySettingsDraft {
   readonly maxParallelStages: number
   /** Where a new run pauses for the author. Default `all`: settings, book outline, then chapter outlines. */
   readonly outlineReviewPause: OutlineReviewPause
+  /** Chapter-rhythm preset. `custom` keeps the manual word bounds. */
+  readonly pacingPreset: PacingPreset
   /** Run the optional sixth stage on new runs. Default true. */
   readonly polishEnabled: boolean
   readonly aiToneRepairFloor: 'hint' | 'notice' | 'heavy'
@@ -61,7 +64,7 @@ const MODEL_KEY_SEPARATOR = '\u0000'
 const REPAIR_FLOORS = ['hint', 'notice', 'heavy'] as const
 const MANAGED_FIELDS = [
   'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-  'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+  'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'pacingPreset', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
   'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
   'characterReview', 'bodyPatchFallback', 'previewDirectory',
 ] as const
@@ -84,6 +87,7 @@ export const DEFAULT_STORY_SETTINGS: StorySettingsDraft = {
   maxRepairAttempts: 2,
   maxParallelStages: 3,
   outlineReviewPause: 'all',
+  pacingPreset: DEFAULT_PACING_PRESET,
   polishEnabled: true,
   aiToneRepairFloor: 'heavy',
   aiToneBlocking: true,
@@ -116,6 +120,7 @@ export function draftFromConfig(raw: unknown): StorySettingsDraft {
     maxRepairAttempts: finiteOr(record.maxRepairAttempts, DEFAULT_STORY_SETTINGS.maxRepairAttempts),
     maxParallelStages: finiteOr(record.maxParallelStages, DEFAULT_STORY_SETTINGS.maxParallelStages),
     outlineReviewPause: outlineReviewPauseOf(record.outlineReviewPause),
+    pacingPreset: pacingPresetOf(record.pacingPreset),
     polishEnabled: booleanOr(record.polishEnabled, true),
     aiToneRepairFloor: REPAIR_FLOORS.includes(record.aiToneRepairFloor as typeof REPAIR_FLOORS[number]) ? record.aiToneRepairFloor as StorySettingsDraft['aiToneRepairFloor'] : 'heavy',
     aiToneBlocking: booleanOr(record.aiToneBlocking, true),
@@ -191,6 +196,7 @@ export function validateStorySettingsDraft(draft: StorySettingsDraft): string | 
   if (!Number.isSafeInteger(draft.maxRepairAttempts) || draft.maxRepairAttempts < 0 || draft.maxRepairAttempts > 10) return 'settings.error.repair'
   if (!Number.isSafeInteger(draft.maxParallelStages) || draft.maxParallelStages < 1 || draft.maxParallelStages > 10) return 'settings.error.parallel'
   if (!isOutlineReviewPause(draft.outlineReviewPause)) return 'settings.error.outlineReviewPause'
+  if (!isPacingPreset(draft.pacingPreset)) return 'settings.error.pacingPreset'
   if (unsafePreviewDirectory(draft.previewDirectory)) return 'settings.error.directory'
   return null
 }
@@ -224,6 +230,7 @@ export function buildSettingsMutationOps(draft: StorySettingsDraft, base: StoryS
     ['maxRepairAttempts', 'maxRepairAttempts', draft.maxRepairAttempts],
     ['maxParallelStages', 'maxParallelStages', draft.maxParallelStages],
     ['outlineReviewPause', 'outlineReviewPause', draft.outlineReviewPause],
+    ['pacingPreset', 'pacingPreset', draft.pacingPreset],
     ['polishEnabled', 'polishEnabled', draft.polishEnabled],
     ['aiToneRepairFloor', 'aiToneRepairFloor', draft.aiToneRepairFloor],
     ['aiToneBlocking', 'aiToneBlocking', draft.aiToneBlocking],
@@ -248,6 +255,19 @@ export function buildSettingsMutationOps(draft: StorySettingsDraft, base: StoryS
 /** Clear every field this panel owns so the host composition defaults return. */
 export function buildResetSettingsOps(): SettingsPathOpView[] {
   return MANAGED_FIELDS.map(field => ({ op: 'unset', path: [field] }))
+}
+
+/**
+ * Switch the rhythm preset and, for a named platform rhythm, fill its recommended chapter bounds.
+ * `custom` only records the preset so a hand-tuned range survives.
+ * @param draft - The editor's current values.
+ * @param preset - The rhythm the author just chose.
+ * @returns The next draft. Word bounds change only when the preset publishes a range.
+ */
+export function applyPacingPreset(draft: StorySettingsDraft, preset: PacingPreset): StorySettingsDraft {
+  const range = PACING_PRESET_WORD_RANGES[preset]
+  if (range === undefined) return { ...draft, pacingPreset: preset }
+  return { ...draft, pacingPreset: preset, minChapterWords: range.minChapterWords, maxChapterWords: range.maxChapterWords }
 }
 
 function modelsFrom(value: unknown): StorySettingsDraft['models'] {
@@ -280,6 +300,11 @@ function effortsFrom(value: unknown): StorySettingsDraft['efforts'] {
 /** @param value - Untrusted stored policy. @returns It when it is one supported checkpoint policy, otherwise the plugin default. */
 function outlineReviewPauseOf(value: unknown): OutlineReviewPause {
   return isOutlineReviewPause(value) ? value : DEFAULT_STORY_SETTINGS.outlineReviewPause
+}
+
+/** @param value - Untrusted stored rhythm. @returns It when it is one supported preset, otherwise the plugin default. */
+function pacingPresetOf(value: unknown): PacingPreset {
+  return isPacingPreset(value) ? value : DEFAULT_PACING_PRESET
 }
 
 /** @param value - Untrusted value. @returns Whether it is one supported outline checkpoint policy. */

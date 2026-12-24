@@ -4,6 +4,7 @@ import type { UseProjection } from '@deepseek-ai/dsh-api-session-controller/clie
 import type { ToolCallOwnerProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import { APPROVAL_CHECKPOINT_VALUES, type ApprovalCheckpoint } from '../outline-pause.ts'
 import {
   parseStoryStageDeliveries,
   type StoryRunChapterStatus,
@@ -12,7 +13,7 @@ import {
   type StoryRunProgressStatus,
   type StoryStageDelivery,
 } from '../stage-delivery.ts'
-import { readStoryRunResult } from './run-result.ts'
+import { readStoryRunResult, type StoryRunResult } from './run-result.ts'
 import type { NS, StoryPreviewKey } from './locales.ts'
 
 /** Native Tool identity, Session projection subscription, file opener and localized controls. */
@@ -80,6 +81,21 @@ const CHAPTER_ICON: Readonly<Record<StoryRunChapterStatus, string>> = {
 const STATUS_LABEL: Readonly<Record<StoryRunProgressStatus, StoryPreviewKey>> = {
   running: 'run.progress.status.running', awaiting_approval: 'run.progress.status.awaiting_approval',
   completed: 'run.progress.status.completed', failed: 'run.progress.status.failed', stopped: 'run.progress.status.stopped',
+}
+const APPROVAL_STATE: Readonly<Record<ApprovalCheckpoint, StoryPreviewKey>> = {
+  settings: 'run.state.awaiting_approval.settings',
+  'book-outline': 'run.state.awaiting_approval.book-outline',
+  'chapter-outline': 'run.state.awaiting_approval.chapter-outline',
+}
+const APPROVAL_STATUS: Readonly<Record<ApprovalCheckpoint, StoryPreviewKey>> = {
+  settings: 'run.progress.status.awaiting_approval.settings',
+  'book-outline': 'run.progress.status.awaiting_approval.book-outline',
+  'chapter-outline': 'run.progress.status.awaiting_approval.chapter-outline',
+}
+const APPROVAL_HINT: Readonly<Record<ApprovalCheckpoint, StoryPreviewKey>> = {
+  settings: 'run.progress.awaiting-approval.settings',
+  'book-outline': 'run.progress.awaiting-approval.book-outline',
+  'chapter-outline': 'run.progress.awaiting-approval.chapter-outline',
 }
 type ProgressPhaseState = 'done' | 'active' | 'failed' | 'pending'
 
@@ -206,28 +222,45 @@ function chapterChipStyle(status: StoryRunChapterStatus): CSSProperties {
 }
 
 /**
+ * The checkpoint this card should name. The settled tool result wins; a live pause falls back to the reported phase.
+ * A phase that is not a checkpoint, or a pause that never recorded one, stays undefined so the generic copy remains.
+ * @param result - Settled tool result, when the call has one.
+ * @param progress - Live host progress, when the projection has one.
+ * @returns The checkpoint to render, or undefined for the historical fallback.
+ */
+function approvalCheckpointOf(result: StoryRunResult | undefined, progress: StoryRunProgress | undefined): ApprovalCheckpoint | undefined {
+  if (result?.checkpoint !== undefined) return result.checkpoint
+  if (progress?.status !== 'awaiting_approval') return undefined
+  return (APPROVAL_CHECKPOINT_VALUES as readonly string[]).includes(progress.phase) ? progress.phase as ApprovalCheckpoint : undefined
+}
+
+/**
  * The live progress panel: actual phase, actual chapter states and the actual running step.
  * It renders only from the host projection; a stalled run stops moving instead of inventing a percentage.
  * @param progress - Validated host progress of this exact call.
+ * @param checkpoint - Pause checkpoint already resolved for this card, if any.
  * @param t - Localized copy.
  * @returns The progress section.
  */
-function progressSection(progress: StoryRunProgress, t: StoryRunProps['t']): ReactElement {
+function progressSection(progress: StoryRunProgress, checkpoint: ApprovalCheckpoint | undefined, t: StoryRunProps['t']): ReactElement {
   const milestones = milestonesOf(progress)
   const completedChapters = progress.chapters.filter(chapter => chapter.status === 'completed').length
   const scope = progress.operation === 'revise'
     ? t('run.progress.scope.revise')
     : t('run.progress.scope.write', { from: progress.targetChapters[0] ?? 1, to: progress.targetChapters.at(-1) ?? 1 })
   const breakpoint = progress.status === 'failed' || progress.status === 'stopped'
+  const paused = progress.status === 'awaiting_approval'
+  const statusLabel = t(paused && checkpoint !== undefined ? APPROVAL_STATUS[checkpoint] : STATUS_LABEL[progress.status])
+  const approvalHint = paused ? t(checkpoint === undefined ? 'run.progress.awaiting-approval' : APPROVAL_HINT[checkpoint]) : undefined
   return <section data-progress="true" style={progressStyle}>
     <div style={progressRowStyle}>
       <strong>{scope}</strong>
       <span style={secondaryStyle}>{t('run.progress.chapters', { completed: completedChapters, total: progress.chapters.length })}</span>
-      <span data-progress-status={progress.status} style={statusTone(progress.status)}>{t(STATUS_LABEL[progress.status])}</span>
+      <span data-progress-status={progress.status} style={statusTone(progress.status)} {...(paused && checkpoint !== undefined ? { 'data-approval-checkpoint': checkpoint } : {})}>{statusLabel}</span>
     </div>
-    {progress.status === 'awaiting_approval' && <div data-progress-approval="true" style={{
+    {approvalHint !== undefined && <div data-progress-approval="true" style={{
       ...secondaryStyle, color: 'var(--dsw-alias-link)', borderInlineStart: '2px solid var(--dsw-alias-link)', paddingInlineStart: 8,
-    }}>{t('run.progress.awaiting-approval')}</div>}
+    }} {...(checkpoint === undefined ? {} : { 'data-approval-checkpoint': checkpoint })}>{approvalHint}</div>}
     <div data-progress-phases="true" style={chipRowStyle}>
       {milestones.map((milestone, index) => {
         const state = phaseState(progress, milestone, index)
@@ -277,6 +310,10 @@ export function StoryRun({ callId, toolName, block, useProjection, openFile, ins
   const settled = 'kind' in block
   const result = settled && !block.isError ? readStoryRunResult(block.content) : undefined
   const state = !settled ? 'running' : block.isError ? 'failed' : result === undefined ? 'invalid-result' : result.status
+  const approvalCheckpoint = approvalCheckpointOf(result, progress)
+  const stateKey = (approvalCheckpoint !== undefined && (state === 'awaiting_approval' || state === 'running')
+    ? APPROVAL_STATE[approvalCheckpoint]
+    : `run.state.${state}`) as StoryPreviewKey
   const deliveryState = value === undefined ? 'waiting' : projection === undefined ? 'invalid'
     : deliveries === undefined || deliveries.length === 0 ? 'empty' : 'ready'
   const rows = deliveries ?? []
@@ -318,11 +355,11 @@ export function StoryRun({ callId, toolName, block, useProjection, openFile, ins
 
   return <div data-tool={toolName} data-state={state} style={cardStyle}>
     <strong>{t('run.title')}</strong>
-    <div role="status" aria-live="polite" style={secondaryStyle}>{t(`run.state.${state}`)}</div>
+    <div role="status" aria-live="polite" style={secondaryStyle} {...(approvalCheckpoint === undefined ? {} : { 'data-approval-checkpoint': approvalCheckpoint })}>{t(stateKey)}</div>
     <div role="status" aria-live="polite" style={secondaryStyle}>
       {t(`run.deliveries.${deliveryState}`, { count: deliveries?.length ?? 0 })}
     </div>
-    {progress !== undefined && progressSection(progress, t)}
+    {progress !== undefined && progressSection(progress, approvalCheckpoint, t)}
     {archive !== undefined && <section data-archive="true" style={heroStyle}>
       <div style={secondaryStyle}>{t('run.archive.kicker')}</div>
       <strong>{title === undefined ? t('run.archive.untitled') : t('run.archive.title', { title })}</strong>

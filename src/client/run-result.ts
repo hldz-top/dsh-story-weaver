@@ -1,14 +1,26 @@
 /** Browser-safe status admission for the writing tools' logged JSON results. */
+import { APPROVAL_CHECKPOINT_VALUES, type ApprovalCheckpoint } from '../outline-pause.ts'
 
 /** Run fields needed to distinguish a finished request from a returned failure. */
 export interface StoryRunResult {
   readonly id: string
   readonly status: 'running' | 'interrupted' | 'awaiting_approval' | 'completed' | 'failed' | 'stopped'
   readonly error: string | null
+  /** Present only when a paused run names a supported checkpoint. Historical pauses omit it. */
+  readonly checkpoint?: ApprovalCheckpoint
 }
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+/** @param value - A logged run result. @returns The checkpoint when this pause names one the card can render. */
+function approvalCheckpointOf(value: Record<string, unknown>): ApprovalCheckpoint | undefined {
+  if (!record(value.awaitingApproval)) return undefined
+  const checkpoint = value.awaitingApproval.checkpoint
+  return typeof checkpoint === 'string' && (APPROVAL_CHECKPOINT_VALUES as readonly string[]).includes(checkpoint)
+    ? checkpoint as ApprovalCheckpoint
+    : undefined
 }
 
 /**
@@ -33,8 +45,13 @@ export function readStoryRunResult(content: unknown): StoryRunResult | undefined
     case 'running': case 'interrupted': case 'failed': case 'stopped':
       return { id: value.id, status: value.status, error: value.error }
     // A paused run finished its outline review cleanly, so it carries no error and continues on story_resume.
-    case 'completed': case 'awaiting_approval':
+    case 'completed':
       return value.error === null ? { id: value.id, status: value.status, error: null } : undefined
+    case 'awaiting_approval': {
+      if (value.error !== null) return undefined
+      const checkpoint = approvalCheckpointOf(value)
+      return { id: value.id, status: value.status, error: null, ...(checkpoint === undefined ? {} : { checkpoint }) }
+    }
     default: return undefined
   }
 }

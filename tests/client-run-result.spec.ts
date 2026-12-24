@@ -17,3 +17,17 @@ test.each([
 ])('refuses malformed or contradictory run result %j', value => {
   expect(readStoryRunResult(value)).toBeUndefined()
 })
+
+test.each(['settings', 'book-outline', 'chapter-outline'] as const)('reads the %s approval checkpoint and ignores a missing or foreign one', checkpoint => {
+  const approval = { checkpoint, artifactIds: ['artifact_22222222-2222-4222-8222-222222222222'], summary: '请确认', nextStepHint: '回复继续' }
+  expect(readStoryRunResult(content({ ...result, status: 'awaiting_approval', error: null, awaitingApproval: approval })))
+    .toEqual({ id: result.id, status: 'awaiting_approval', error: null, checkpoint })
+  expect(readStoryRunResult(content({ ...result, status: 'awaiting_approval', error: null }))).toEqual({
+    id: result.id, status: 'awaiting_approval', error: null,
+  })
+  expect(readStoryRunResult(content({
+    ...result, status: 'awaiting_approval', error: null, awaitingApproval: { ...approval, checkpoint: 'archive' },
+  }))).toEqual({ id: result.id, status: 'awaiting_approval', error: null })
+  expect(readStoryRunResult(content({ ...result, status: 'completed', error: null, awaitingApproval: approval })))
+    .toEqual({ id: result.id, status: 'completed', error: null })
+})

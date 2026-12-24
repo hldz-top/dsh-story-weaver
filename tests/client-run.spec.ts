@@ -254,6 +254,70 @@ test('a completed revision shows its own two milestones and completed chapters',
   expect(nodes(view).some(node => node.props['data-phase'] === 'settings')).toBe(false)
 })
 
+function awaiting(checkpoint?: 'settings' | 'book-outline' | 'chapter-outline'): ToolResult {
+  return {
+    kind: 'tool-result', seq: 30, time: 123, callId: 'write-call', name: 'story_write', args: PartialArguments.fromText('{}'),
+    call: { name: 'story_write', argsRaw: '{}' }, callTime: 120, isError: false, subCalls: [],
+    content: [{ type: 'text', text: JSON.stringify({
+      id: runId, status: 'awaiting_approval', error: null,
+      ...(checkpoint === undefined ? {} : { awaitingApproval: { checkpoint, artifactIds: [artifactA], summary: '请确认', nextStepHint: '回复继续' } }),
+    }) }],
+  }
+}
+
+test.each([
+  ['settings', 'run.state.awaiting_approval.settings', 'run.progress.status.awaiting_approval.settings', 'run.progress.awaiting-approval.settings'],
+  ['book-outline', 'run.state.awaiting_approval.book-outline', 'run.progress.status.awaiting_approval.book-outline', 'run.progress.awaiting-approval.book-outline'],
+  ['chapter-outline', 'run.state.awaiting_approval.chapter-outline', 'run.progress.status.awaiting_approval.chapter-outline', 'run.progress.awaiting-approval.chapter-outline'],
+] as const)('a %s pause names that checkpoint instead of a generic outline wait', (checkpoint, stateKey, statusKey, hintKey) => {
+  const progress = progressFixture({
+    status: 'awaiting_approval', phase: checkpoint, activeSteps: [], completedPhases: checkpoint === 'settings' ? [] : ['settings'],
+  })
+  const props = { ...fixture(withProgress(progress)), phase: 'result' as const, block: awaiting(checkpoint) }
+  const view = StoryRun(props)
+  expect(nodes(view)[0]?.props['data-state']).toBe('awaiting_approval')
+  const status = nodes(view).find(node => node.props.role === 'status' && node.props['data-approval-checkpoint'] === checkpoint)
+  expect(status?.props.children).toBe(zh[stateKey])
+  expect(nodes(view).some(node => node.props['data-progress-status'] === 'awaiting_approval' && node.props.children === zh[statusKey])).toBe(true)
+  expect(nodes(view).some(node => node.props['data-progress-approval'] === 'true' && node.props.children === zh[hintKey])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.awaiting_approval'])).toBe(false)
+  expect(nodes(view).some(node => node.props.children === zh['run.state.awaiting_approval'])).toBe(false)
+})
+
+test('a historical pause without a checkpoint keeps the generic outline copy', () => {
+  const progress = progressFixture({ status: 'awaiting_approval', phase: 'body', activeSteps: [], completedPhases: ['settings', 'book-outline'] })
+  const view = StoryRun({ ...fixture(withProgress(progress)), phase: 'result', block: awaiting() })
+  expect(nodes(view).some(node => node.props['data-approval-checkpoint'] !== undefined)).toBe(false)
+  expect(nodes(view).some(node => node.props.children === zh['run.state.awaiting_approval'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.awaiting_approval'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.awaiting-approval'])).toBe(true)
+})
+
+test('a live settings pause is inferred from the phase before the tool result arrives', () => {
+  const progress = progressFixture({ status: 'awaiting_approval', phase: 'settings', activeSteps: [], completedPhases: [] })
+  const view = StoryRun(fixture(withProgress(progress)))
+  expect(nodes(view)[0]?.props['data-state']).toBe('running')
+  expect(nodes(view).some(node => node.props['data-approval-checkpoint'] === 'settings' && node.props.children === zh['run.state.awaiting_approval.settings'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.awaiting_approval.settings'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.awaiting-approval.settings'])).toBe(true)
+})
+
+test('the settled checkpoint wins when live progress still names another phase', () => {
+  const progress = progressFixture({ status: 'awaiting_approval', phase: 'book-outline', activeSteps: [], completedPhases: ['settings'] })
+  const view = StoryRun({ ...fixture(withProgress(progress)), phase: 'result', block: awaiting('chapter-outline') })
+  expect(nodes(view).filter(node => node.props['data-approval-checkpoint'] !== undefined).every(node => node.props['data-approval-checkpoint'] === 'chapter-outline')).toBe(true)
+  expect(nodes(view).some(node => node.props.children === zh['run.progress.status.awaiting_approval.chapter-outline'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === en['run.progress.awaiting-approval.book-outline'])).toBe(false)
+})
+
+test('English approval copy names the book-outline checkpoint', () => {
+  const progress = progressFixture({ status: 'awaiting_approval', phase: 'book-outline', activeSteps: [], completedPhases: ['settings'] })
+  const view = StoryRun({ ...fixture(withProgress(progress)), t: translator(en), phase: 'result', block: awaiting('book-outline') })
+  expect(nodes(view).some(node => node.props.children === en['run.state.awaiting_approval.book-outline'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === en['run.progress.status.awaiting_approval.book-outline'])).toBe(true)
+  expect(nodes(view).some(node => node.props.children === en['run.progress.awaiting-approval.book-outline'])).toBe(true)
+})
+
 test('a projection without progress renders exactly the earlier card and English progress copy is complete', () => {
   const withoutProgress = StoryRun(fixture(withProgress(undefined)))
   expect(nodes(withoutProgress).some(node => node.props['data-progress'] === 'true')).toBe(false)

@@ -5,8 +5,9 @@ import type { ModelCatalog } from '@deepseek-ai/dsh-api-settings-controller/type
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { NS, StoryPreviewKey } from './locales.ts'
 import type { OutlineReviewPause } from '../outline-pause.ts'
+import type { PacingPreset } from '../pacing-preset.ts'
 import {
-  SETTINGS_STAGE_ROLES, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig,
+  SETTINGS_STAGE_ROLES, applyPacingPreset, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig,
   isDraftDirty, modelSelectionKey, parseModelSelectionKey, validateStorySettingsDraft,
   type EffortAvailability, type SettingsStageRole, type StoryModelCatalog, type StoryModelRoute, type StorySettingsDraft,
 } from './settings-model.ts'
@@ -66,17 +67,20 @@ const ROLE_COPY: Record<SettingsStageRole, { readonly title: StoryPreviewKey; re
 }
 
 /**
- * One-click chapter-length rhythms. Applying one only patches the draft.
- * Saved defaults stay 3000/5000; a hand-typed pair matches neither preset.
+ * Platform rhythms shown above the chapter-word inputs.
+ * A named preset fills its recommended bounds; `custom` leaves the typed range alone.
+ * Pressed state follows `pacingPreset`, so a later hand edit can keep the rhythm.
  */
-export const CHAPTER_LENGTH_PRESETS = [
-  { id: 'compact', minChapterWords: 2600, maxChapterWords: 3800, labelKey: 'settings.limits.presets.compact' },
-  { id: 'standard', minChapterWords: 3000, maxChapterWords: 5000, labelKey: 'settings.limits.presets.standard' },
+const PACING_PRESET_CARDS = [
+  { id: 'fast-payoff', titleKey: 'settings.limits.pacingPreset.fast-payoff', metaKey: 'settings.limits.pacingPreset.fast-payoff.meta', hintKey: 'settings.limits.pacingPreset.fast-payoff.hint' },
+  { id: 'concept-serial', titleKey: 'settings.limits.pacingPreset.concept-serial', metaKey: 'settings.limits.pacingPreset.concept-serial.meta', hintKey: 'settings.limits.pacingPreset.concept-serial.hint' },
+  { id: 'suspense-drama', titleKey: 'settings.limits.pacingPreset.suspense-drama', metaKey: 'settings.limits.pacingPreset.suspense-drama.meta', hintKey: 'settings.limits.pacingPreset.suspense-drama.hint' },
+  { id: 'custom', titleKey: 'settings.limits.pacingPreset.custom', metaKey: 'settings.limits.pacingPreset.custom.meta', hintKey: 'settings.limits.pacingPreset.custom.hint' },
 ] as const satisfies readonly {
-  readonly id: string
-  readonly minChapterWords: number
-  readonly maxChapterWords: number
-  readonly labelKey: StoryPreviewKey
+  readonly id: PacingPreset
+  readonly titleKey: StoryPreviewKey
+  readonly metaKey: StoryPreviewKey
+  readonly hintKey: StoryPreviewKey
 }[]
 
 const SWITCHES = [
@@ -280,8 +284,7 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
     <section style={cardStyle}>
       <h3 style={sectionTitle}>{t('settings.limits.title')}</h3>
       <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
-        <ChapterLengthPresets minChapterWords={draft.minChapterWords} maxChapterWords={draft.maxChapterWords} locked={locked}
-          onApply={update} t={t} />
+        <PacingPresets draft={draft} locked={locked} onChange={update} t={t} />
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: 12 }}>
           <NumberField label={t('settings.limits.minChapterWords')} hint={t('settings.limits.words.hint')} value={draft.minChapterWords} disabled={locked}
             onChange={value => update({ minChapterWords: value })} />
@@ -432,30 +435,34 @@ function RoleRow({ role, draft, catalog, locked, dimmed = false, onModel, onEffo
 }
 
 /**
- * Preset row sitting directly above the chapter word inputs.
- * A pill is pressed only when both bounds match that preset exactly.
- * @param props - Current draft bounds, lock state, localized copy and the draft patch applied on click.
- * @returns A wrapping row: a light label and two pill buttons.
+ * Rhythm cards sitting directly above the chapter word inputs.
+ * Clicking a card applies that preset. A later edit of the word fields does not clear the selection.
+ * @param props - Current draft, lock state, localized copy and the draft replacement applied on click.
+ * @returns A wrapping grid of four selectable cards.
  */
-export function ChapterLengthPresets({ minChapterWords, maxChapterWords, locked, onApply, t }: {
-  readonly minChapterWords: number
-  readonly maxChapterWords: number
+export function PacingPresets({ draft, locked, onChange, t }: {
+  readonly draft: StorySettingsDraft
   readonly locked: boolean
-  readonly onApply: (patch: { readonly minChapterWords: number; readonly maxChapterWords: number }) => void
+  readonly onChange: (draft: StorySettingsDraft) => void
   readonly t: StorySettingsProps['t']
 }): ReactElement {
-  return <div data-length-presets="true" style={lengthPresetRow}>
-    <span style={lengthPresetLabel}>{t('settings.limits.presets.label')}</span>
-    <span data-length-preset-actions="true" style={lengthPresetActions}>
-      {CHAPTER_LENGTH_PRESETS.map(preset => {
-        const pressed = minChapterWords === preset.minChapterWords && maxChapterWords === preset.maxChapterWords
-        return <button key={preset.id} type="button" data-preset={preset.id} aria-pressed={pressed} disabled={locked}
-          onClick={() => onApply({ minChapterWords: preset.minChapterWords, maxChapterWords: preset.maxChapterWords })}
-          style={lengthPresetButtonStyle(pressed, locked)}>
-          {t(preset.labelKey)}
+  return <div data-pacing-presets="true" style={{ display: 'grid', gap: 8, minWidth: 0 }}>
+    <div style={fieldLabel}>
+      <span style={fieldName}>{t('settings.limits.pacingPreset')}</span>
+      <span style={fieldHint}>{t('settings.limits.pacingPreset.hint')}</span>
+    </div>
+    <div data-pacing-preset-actions="true" style={pacingPresetGrid}>
+      {PACING_PRESET_CARDS.map(preset => {
+        const pressed = draft.pacingPreset === preset.id
+        return <button key={preset.id} type="button" data-pacing-preset={preset.id} aria-pressed={pressed} disabled={locked}
+          onClick={() => onChange(applyPacingPreset(draft, preset.id))}
+          style={pacingPresetCardStyle(pressed, locked)}>
+          <span style={pacingPresetTitle}>{t(preset.titleKey)}</span>
+          <span style={pacingPresetMeta(pressed)}>{t(preset.metaKey)}</span>
+          <span style={pacingPresetHint}>{t(preset.hintKey)}</span>
         </button>
       })}
-    </span>
+    </div>
   </div>
 }
 
@@ -520,24 +527,32 @@ function effortLabel(option: string, availability: EffortAvailability, t: StoryS
   return option
 }
 
-const lengthPresetRow: CSSProperties = {
-  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', minWidth: 0,
+const pacingPresetGrid: CSSProperties = {
+  display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 8, minWidth: 0,
 }
-const lengthPresetActions: CSSProperties = {
-  display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', minWidth: 0, maxWidth: '100%',
+const pacingPresetTitle: CSSProperties = {
+  fontSize: 13, lineHeight: '20px', fontWeight: 600, overflowWrap: 'anywhere',
 }
-const lengthPresetLabel: CSSProperties = {
-  flex: '1 1 auto', minWidth: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: 12, lineHeight: '16px',
+const pacingPresetHint: CSSProperties = {
+  color: 'var(--dsw-alias-label-tertiary)', fontSize: 12, lineHeight: '16px', whiteSpace: 'normal', overflowWrap: 'anywhere',
 }
 
-function lengthPresetButtonStyle(pressed: boolean, disabled: boolean): CSSProperties {
+function pacingPresetMeta(pressed: boolean): CSSProperties {
   return {
-    boxSizing: 'border-box', height: 28, maxWidth: '100%', padding: '0 10px', border: '0.5px solid',
-    borderColor: pressed ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-border-l4)', borderRadius: 999,
-    background: pressed ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-bg-layer-1)',
-    color: pressed ? 'var(--dsw-alias-label-primary-foreground)' : 'var(--dsw-alias-label-primary)',
-    font: 'inherit', fontSize: 12, lineHeight: '18px', cursor: disabled ? 'default' : 'pointer',
-    opacity: disabled ? 0.45 : 1, whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+    color: pressed ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)',
+    fontSize: 12, lineHeight: '16px', overflowWrap: 'anywhere',
+  }
+}
+
+function pacingPresetCardStyle(pressed: boolean, disabled: boolean): CSSProperties {
+  return {
+    boxSizing: 'border-box', display: 'grid', gap: 3, alignContent: 'start', minWidth: 0, width: '100%',
+    padding: '10px 12px', textAlign: 'left', borderRadius: 12, font: 'inherit',
+    border: pressed ? '1.5px solid var(--dsw-alias-brand-primary)' : '0.5px solid var(--dsw-alias-border-l4)',
+    background: pressed ? 'var(--dsw-alias-bg-layer-2)' : 'var(--dsw-alias-bg-layer-1)',
+    color: 'var(--dsw-alias-label-primary)',
+    boxShadow: pressed ? '0 0 0 1px var(--dsw-alias-brand-primary)' : 'none',
+    cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.45 : 1,
   }
 }
 

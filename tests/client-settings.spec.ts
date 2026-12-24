@@ -2,11 +2,13 @@
 import { isValidElement } from 'react'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, onTestFinished, test } from 'vitest'
-import { CHAPTER_LENGTH_PRESETS, ChapterLengthPresets, type StorySettingsProps } from '../src/client/StorySettings.tsx'
+import { PacingPresets, type StorySettingsProps } from '../src/client/StorySettings.tsx'
 import { apply, inject } from '../src/client/index.ts'
 import { en, zh } from '../src/client/locales.ts'
+import { OUTLINE_REVIEW_PAUSE_VALUES } from '../src/outline-pause.ts'
+import { PACING_PRESET_VALUES, PACING_PRESET_WORD_RANGES } from '../src/pacing-preset.ts'
 import {
-  SETTINGS_STAGE_ROLES, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig, isDraftDirty,
+  SETTINGS_STAGE_ROLES, applyPacingPreset, availableEffortsForRole, buildResetSettingsOps, buildSettingsMutationOps, draftFromConfig, isDraftDirty,
   modelSelectionKey, parseModelSelectionKey, validateStorySettingsDraft,
 } from '../src/client/settings-model.ts'
 
@@ -199,7 +201,7 @@ test('mutation ops never write an explicit effort for a follow-session role', ()
   ])
   expect(buildResetSettingsOps().map(op => op.path[0])).toEqual([
     'writingModel', 'stageReasoningEffort', 'minChapterWords', 'maxChapterWords', 'stageTimeoutMs',
-    'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
+    'maxRepairAttempts', 'maxParallelStages', 'outlineReviewPause', 'pacingPreset', 'polishEnabled', 'aiToneRepairFloor', 'aiToneBlocking', 'researchEnabled',
     'reuseSettingsSnapshot', 'plantLedger', 'hookRotation', 'openingIn50', 'characterSheet', 'sceneCast',
     'characterReview', 'bodyPatchFallback', 'previewDirectory',
   ])
@@ -251,70 +253,103 @@ test('zh and en settings dictionaries have the same keys', () => {
   expect(en['settings.nav']).toBe('Story Weaver')
   expect(zh['settings.title']).toBe('Dsh Story Weaver')
   expect(en['settings.title']).toBe('Dsh Story Weaver')
-  for (const key of ['settings.limits.presets.label', 'settings.limits.presets.compact', 'settings.limits.presets.standard'] as const) {
+  for (const key of [
+    'settings.limits.pacingPreset', 'settings.limits.pacingPreset.fast-payoff', 'settings.limits.pacingPreset.concept-serial',
+    'settings.limits.pacingPreset.suspense-drama', 'settings.limits.pacingPreset.custom', 'settings.error.pacingPreset',
+  ] as const) {
     expect(zh[key].length).toBeGreaterThan(0)
     expect(en[key].length).toBeGreaterThan(0)
     expect(zh[key]).not.toBe(en[key])
   }
 })
 
-test('chapter length presets apply 2600–3800 or 3000–5000 and press only the exact pair', () => {
-  expect(CHAPTER_LENGTH_PRESETS).toEqual([
-    { id: 'compact', minChapterWords: 2600, maxChapterWords: 3800, labelKey: 'settings.limits.presets.compact' },
-    { id: 'standard', minChapterWords: 3000, maxChapterWords: 5000, labelKey: 'settings.limits.presets.standard' },
-  ])
-  expect(zh['settings.limits.presets.label']).toBe('常用篇幅预设')
-  expect(en['settings.limits.presets.label']).toBe('Length presets')
-  expect(zh['settings.limits.presets.compact']).toBe('紧凑网文 (2600–3800)')
-  expect(en['settings.limits.presets.compact']).toBe('Tight web-novel (2600–3800)')
-  expect(zh['settings.limits.presets.standard']).toBe('标准长篇 (3000–5000)')
-  expect(en['settings.limits.presets.standard']).toBe('Standard novel (3000–5000)')
-  // A fresh draft keeps the historical default, so the standard pill is the only one pressed until the user opts in.
-  const defaults = draftFromConfig({})
-  expect(defaults.minChapterWords).toBe(3000)
-  expect(defaults.maxChapterWords).toBe(5000)
+test('pacing presets default to concept-serial, fill recommended bounds, and keep a hand-tuned custom range', () => {
+  const base = draftFromConfig({})
+  expect(base.pacingPreset).toBe('concept-serial')
+  expect(base.outlineReviewPause).toBe('all')
+  expect(base.minChapterWords).toBe(3000)
+  expect(base.maxChapterWords).toBe(5000)
+  expect(draftFromConfig({ pacingPreset: 'fast-payoff' }).pacingPreset).toBe('fast-payoff')
+  expect(draftFromConfig({ pacingPreset: 'never' }).pacingPreset).toBe('concept-serial')
+  expect(draftFromConfig({ outlineReviewPause: 'never' }).outlineReviewPause).toBe('all')
+  for (const pause of OUTLINE_REVIEW_PAUSE_VALUES) {
+    expect(draftFromConfig({ outlineReviewPause: pause }).outlineReviewPause).toBe(pause)
+    expect(validateStorySettingsDraft({ ...base, outlineReviewPause: pause })).toBeNull()
+  }
+  expect(OUTLINE_REVIEW_PAUSE_VALUES).toEqual(['all', 'settings', 'book-outline', 'chapter-outline', 'none'])
 
-  const applied: { minChapterWords: number; maxChapterWords: number }[] = []
-  const standard = presetButtons(ChapterLengthPresets({
-    minChapterWords: defaults.minChapterWords,
-    maxChapterWords: defaults.maxChapterWords,
+  for (const preset of PACING_PRESET_VALUES) {
+    const next = applyPacingPreset({ ...base, minChapterWords: 1800, maxChapterWords: 1900 }, preset)
+    const range = PACING_PRESET_WORD_RANGES[preset]
+    expect(next.pacingPreset).toBe(preset)
+    if (range === undefined) {
+      expect(next.minChapterWords).toBe(1800)
+      expect(next.maxChapterWords).toBe(1900)
+    } else {
+      expect(next).toMatchObject(range)
+    }
+  }
+  const fast = applyPacingPreset(base, 'fast-payoff')
+  expect(fast).toMatchObject({ pacingPreset: 'fast-payoff', minChapterWords: 2200, maxChapterWords: 3000 })
+  // A hand edit of the bounds keeps the selected rhythm instead of flipping the card to custom.
+  const tuned = { ...fast, minChapterWords: 2300 }
+  expect(tuned.pacingPreset).toBe('fast-payoff')
+  expect(validateStorySettingsDraft(tuned)).toBeNull()
+  expect(buildSettingsMutationOps(tuned, base)).toEqual([
+    { op: 'set', path: ['minChapterWords'], value: 2300 },
+    { op: 'set', path: ['maxChapterWords'], value: 3000 },
+    { op: 'set', path: ['pacingPreset'], value: 'fast-payoff' },
+  ])
+  const custom = applyPacingPreset(tuned, 'custom')
+  expect(custom).toMatchObject({ pacingPreset: 'custom', minChapterWords: 2300, maxChapterWords: 3000 })
+  expect(buildSettingsMutationOps(custom, tuned)).toEqual([{ op: 'set', path: ['pacingPreset'], value: 'custom' }])
+  expect(buildSettingsMutationOps(applyPacingPreset(base, 'concept-serial'), base)).toEqual([
+    { op: 'set', path: ['minChapterWords'], value: 2600 },
+    { op: 'set', path: ['maxChapterWords'], value: 3800 },
+  ])
+  expect(validateStorySettingsDraft({ ...base, pacingPreset: 'compact' as never })).toBe('settings.error.pacingPreset')
+  expect(validateStorySettingsDraft({ ...base, outlineReviewPause: 'never' as never })).toBe('settings.error.outlineReviewPause')
+  expect(buildResetSettingsOps().map(op => op.path[0])).toContain('pacingPreset')
+
+  expect(zh['settings.limits.pacingPreset.fast-payoff.hint']).toBe('开篇强冲突、单章欺-打-悬闭环、每3章爆点')
+  expect(zh['settings.limits.pacingPreset.concept-serial.hint']).toBe('强设定反差、具象金手指代价、逻辑自洽')
+  expect(zh['settings.limits.pacingPreset.suspense-drama.hint']).toBe('信息差递进、多线动机碰撞、每5章收束')
+  expect(zh['settings.limits.pacingPreset.custom.hint']).toBe('不附加平台节奏约束，沿用手动字数区间')
+
+  const applied: typeof base[] = []
+  const selected = presetButtons(PacingPresets({
+    draft: tuned,
     locked: false,
-    onApply: patch => { applied.push(patch) },
+    onChange: next => { applied.push(next) },
     t: translator(zh),
   }))
-  expect(standard.rowStyle).toMatchObject({ display: 'flex', flexWrap: 'wrap' })
-  expect(standard.actionsStyle).toMatchObject({ display: 'flex', flexWrap: 'wrap' })
-  expect(standard.buttons.map(button => button.props.children)).toEqual(['紧凑网文 (2600–3800)', '标准长篇 (3000–5000)'])
-  expect(standard.buttons.map(button => button.props['aria-pressed'])).toEqual([false, true])
-  expect(standard.buttons.every(button => button.props.disabled === false)).toBe(true)
-  const compactClick = standard.buttons[0]?.props.onClick
-  if (typeof compactClick !== 'function') throw new Error('missing compact preset action')
-  compactClick()
-  expect(applied).toEqual([{ minChapterWords: 2600, maxChapterWords: 3800 }])
+  expect(selected.actionsStyle).toMatchObject({ display: 'grid' })
+  expect(String(selected.actionsStyle && typeof selected.actionsStyle === 'object' ? selected.actionsStyle.gridTemplateColumns : '')).toContain('minmax')
+  expect(selected.buttons.map(button => button.props['data-pacing-preset'])).toEqual(['fast-payoff', 'concept-serial', 'suspense-drama', 'custom'])
+  expect(selected.buttons.map(button => button.props['aria-pressed'])).toEqual([true, false, false, false])
+  expect(buttonText(selected.buttons[0]?.props.children)).toContain('快节奏爽文')
+  expect(buttonText(selected.buttons[0]?.props.children)).toContain('七猫/番茄风 · 2200–3000 字')
+  expect(buttonText(selected.buttons[0]?.props.children)).toContain('开篇强冲突、单章欺-打-悬闭环、每3章爆点')
+  expect(buttonText(selected.buttons[1]?.props.children)).toContain('强设定反差、具象金手指代价、逻辑自洽')
+  expect(buttonText(selected.buttons[2]?.props.children)).toContain('信息差递进、多线动机碰撞、每5章收束')
+  expect(buttonText(selected.buttons[3]?.props.children)).toContain('不附加平台节奏约束，沿用手动字数区间')
+  clickPreset(selected.buttons[3])
+  expect(applied.at(-1)).toMatchObject({ pacingPreset: 'custom', minChapterWords: 2300, maxChapterWords: 3000 })
+  clickPreset(selected.buttons[1])
+  expect(applied.at(-1)).toMatchObject({ pacingPreset: 'concept-serial', minChapterWords: 2600, maxChapterWords: 3800 })
+  clickPreset(selected.buttons[2])
+  expect(applied.at(-1)).toMatchObject({ pacingPreset: 'suspense-drama', minChapterWords: 3000, maxChapterWords: 5000 })
 
-  const custom = presetButtons(ChapterLengthPresets({
-    minChapterWords: 3200,
-    maxChapterWords: 4500,
+  const locked = presetButtons(PacingPresets({
+    draft: { ...base, minChapterWords: 2400, maxChapterWords: 3600 },
     locked: true,
-    onApply: () => { throw new Error('locked preset click must stay on the disabled control') },
+    onChange: () => { throw new Error('locked preset click must stay on the disabled control') },
     t: translator(en),
   }))
-  expect(custom.buttons.map(button => button.props.children)).toEqual(['Tight web-novel (2600–3800)', 'Standard novel (3000–5000)'])
-  expect(custom.buttons.map(button => button.props['aria-pressed'])).toEqual([false, false])
-  expect(custom.buttons.every(button => button.props.disabled === true)).toBe(true)
-
-  const compact = presetButtons(ChapterLengthPresets({
-    minChapterWords: 2600,
-    maxChapterWords: 3800,
-    locked: false,
-    onApply: patch => { applied.push(patch) },
-    t: translator(zh),
-  }))
-  expect(compact.buttons.map(button => button.props['aria-pressed'])).toEqual([true, false])
-  const standardClick = compact.buttons[1]?.props.onClick
-  if (typeof standardClick !== 'function') throw new Error('missing standard preset action')
-  standardClick()
-  expect(applied.at(-1)).toEqual({ minChapterWords: 3000, maxChapterWords: 5000 })
+  expect(locked.buttons.map(button => button.props['aria-pressed'])).toEqual([false, true, false, false])
+  expect(locked.buttons.every(button => button.props.disabled === true)).toBe(true)
+  expect(buttonText(locked.buttons[0]?.props.children)).toContain('Fast payoff')
+  expect(buttonText(locked.buttons[3]?.props.children)).toContain('No platform rhythm constraint')
 })
 
 test('apply registers the settings section and refreshes its label when the locale changes', () => {
@@ -440,13 +475,23 @@ function elementNodes(node: unknown): { type: unknown; props: Record<string, unk
 
 function presetButtons(node: unknown) {
   const view = elementNodes(node)
-  const row = view.find(item => item.props['data-length-presets'] === 'true')
-  const actions = view.find(item => item.props['data-length-preset-actions'] === 'true')
+  const actions = view.find(item => item.props['data-pacing-preset-actions'] === 'true')
   return {
-    rowStyle: row?.props.style,
-    actionsStyle: actions?.props.style,
-    buttons: view.filter(item => item.type === 'button'),
+    actionsStyle: actions?.props.style as { display?: string; gridTemplateColumns?: string } | undefined,
+    buttons: view.filter(item => item.type === 'button' && item.props['data-pacing-preset'] !== undefined),
   }
+}
+
+function buttonText(node: unknown): string {
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(buttonText).join('')
+  if (!isValidElement<Record<string, unknown>>(node)) return ''
+  return buttonText(node.props.children)
+}
+
+function clickPreset(node: { props: Record<string, unknown> } | undefined) {
+  if (node === undefined || typeof node.props.onClick !== 'function') throw new Error('missing pacing preset action')
+  node.props.onClick()
 }
 
 interface Registration {

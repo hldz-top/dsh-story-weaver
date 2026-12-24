@@ -1,6 +1,6 @@
 /** Self-contained HTML archive. No network, no third-party runtime, no unsanitized injection. */
 import type {
-  ArchiveChapter, ArchiveChapterOutline, ArchiveObligation, ArchivePart, ArchivePerson, ArchiveSetting, ArchiveTheme, NovelArchiveModel,
+  ArchiveBookOutlinePitch, ArchiveChapter, ArchiveChapterOutline, ArchiveObligation, ArchiveOpeningOption, ArchivePart, ArchivePerson, ArchiveSetting, ArchiveStoryGenes, ArchiveTheme, NovelArchiveModel,
 } from './archive-model.ts'
 import type { NovelDiagnosticsReport, PacingGrade } from './platform-diagnostics.ts'
 import { WHALECHAN_GIF_DATA_URI } from './archive-mascot.ts'
@@ -492,6 +492,7 @@ function outlineSection(model: NovelArchiveModel): string {
   <div class="node" aria-hidden="true">二</div>
   <div class="stage-head"><h2>大纲</h2></div>
   <div class="flow"><span class="step">候选与裁决</span><span class="arrow">›</span><span class="step">分部大纲</span><span class="arrow">›</span><span class="step">伏笔义务台账</span><span class="arrow">›</span><span class="step">文风指令</span></div>
+  ${pitchPanel(book.pitch)}
   ${book.synopsis.length > 0 ? `<div class="panel"><div class="label">主线</div><p class="lead">${escapeHtml(book.synopsis)}</p></div>` : ''}
   ${parts}
   <div class="grid g2">${goals}${budget}</div>
@@ -501,6 +502,85 @@ function outlineSection(model: NovelArchiveModel): string {
   ${obligations}
   ${style}
 </section>`
+}
+
+/**
+ * Market hook card. A historical outline with no pitch contributes nothing, including no empty shell.
+ * @param pitch - Version-24/25 hook card, when the applied outline recorded one.
+ * @returns The panel markup, or an empty string when there is nothing to show.
+ */
+function pitchPanel(pitch: ArchiveBookOutlinePitch | undefined): string {
+  if (pitch === undefined) return ''
+  const titles = pitchTitles(pitch.titleOptions)
+  const hook = pitchQuote(pitch.oneLineHook)
+  const genes = pitchGenes(pitch.storyGenes)
+  const relation = pitchLock(pitch.coreRelationLock)
+  const duo = pitchDuo(pitch.cheatExamples, pitch.mustSeeScenes)
+  const openings = pitchOpenings(pitch.openingOptions)
+  const body = [titles, hook, genes, relation, duo, openings].filter(item => item.length > 0).join('')
+  if (body.length === 0) return ''
+  return `<div class="panel pitch-panel" id="pitch-card" data-pitch="true"><div class="label">卖点与钩子 · 市场卡</div>${body}</div>`
+}
+
+function pitchTitles(values: readonly string[] | undefined): string {
+  const titles = filledList(values)
+  if (titles.length === 0) return ''
+  return `<div class="pitch-block"><div class="label">候选书名</div><div class="pitch-titles">${titles.map(item => `<span class="pitch-title">${escapeHtml(item)}</span>`).join('')}</div></div>`
+}
+
+function pitchQuote(value: string | undefined): string {
+  const hook = filled(value)
+  return hook === undefined ? '' : `<blockquote class="pitch-hook">${escapeHtml(hook)}</blockquote>`
+}
+
+function pitchGenes(genes: ArchiveStoryGenes | undefined): string {
+  if (genes === undefined) return ''
+  const emotions = filledList(genes.emotionTags)
+  const keywords = filledList(genes.keywordPool)
+  const ultimate = filled(genes.ultimateHook)
+  if (emotions.length === 0 && keywords.length === 0 && ultimate === undefined) return ''
+  const emotionPills = emotions.length === 0 ? '' : `<div class="pitch-pills" data-pitch-emotions="true">${emotions.map(item => `<span class="pitch-pill">${escapeHtml(item)}</span>`).join('')}</div>`
+  const keywordPills = keywords.length === 0 ? '' : `<div class="pitch-pills" data-pitch-keywords="true">${keywords.map(item => `<span class="pitch-pill keyword">${escapeHtml(item)}</span>`).join('')}</div>`
+  const hook = ultimate === undefined ? '' : `<p class="pitch-ultimate"><span class="pitch-ultimate-k">终极钩子</span><span>${escapeHtml(ultimate)}</span></p>`
+  return `<div class="pitch-genes"><div class="label">作品基因</div>${emotionPills}${keywordPills}${hook}</div>`
+}
+
+function pitchLock(value: string | undefined): string {
+  const text = filled(value)
+  return text === undefined ? '' : `<div class="pitch-lock"><div class="label">核心关系互锁</div><p>${escapeHtml(text)}</p></div>`
+}
+
+function pitchDuo(cheats: readonly string[] | undefined, scenes: readonly string[] | undefined): string {
+  const cheatCard = pitchColumn('金手指玩法画面', cheats, 'pitch-cheats')
+  const sceneCard = pitchColumn('必看名场面', scenes, 'pitch-scenes')
+  if (cheatCard.length === 0 && sceneCard.length === 0) return ''
+  return `<div class="grid g2 pitch-duo">${cheatCard}${sceneCard}</div>`
+}
+
+function pitchColumn(label: string, values: readonly string[] | undefined, marker: string): string {
+  const items = filledList(values)
+  if (items.length === 0) return ''
+  return `<div class="pitch-col" data-${marker}="true"><div class="label">${label}</div><ol>${items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}</ol></div>`
+}
+
+function pitchOpenings(values: readonly ArchiveOpeningOption[] | undefined): string {
+  const openings = (values ?? []).flatMap(item => {
+    const style = filled(item.style)
+    const preview = filled(item.preview)
+    return style === undefined || preview === undefined ? [] : [{ style, preview }]
+  })
+  if (openings.length === 0) return ''
+  const cards = openings.map(item => `<article class="pitch-opening" data-opening-style="${escapeHtml(item.style)}"><span class="pitch-style">${escapeHtml(item.style)}</span><p>${escapeHtml(item.preview)}</p></article>`).join('')
+  return `<div class="pitch-block"><div class="label">黄金开篇候选（三选一）</div><div class="pitch-openings">${cards}</div></div>`
+}
+
+function filled(value: string | undefined): string | undefined {
+  const text = value?.trim() ?? ''
+  return text.length === 0 ? undefined : text
+}
+
+function filledList(values: readonly string[] | undefined): readonly string[] {
+  return (values ?? []).map(item => item.trim()).filter(item => item.length > 0)
 }
 
 function partBar(parts: readonly ArchivePart[]): string {
@@ -954,6 +1034,32 @@ details>summary::before{content:"";width:7px;height:7px;border-right:2px solid v
 .dx-table{font-size:12.5px}.dx-table th{position:sticky;top:0;background:var(--surface-2);z-index:1}
 .dx-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:baseline}
 .dx-dot.dx-good{background:var(--accent)}.dx-dot.dx-ok{background:var(--metal)}.dx-dot.dx-warn{background:var(--ink-3)}
+.pitch-panel{display:grid;gap:14px;position:relative;overflow:hidden;scroll-margin-top:calc(var(--toolbar-h,58px) + 16px)}
+.pitch-panel::before{content:"";position:absolute;inset:0 0 auto 0;height:3px;background:linear-gradient(90deg,var(--accent),var(--metal))}
+.pitch-block,.pitch-genes,.pitch-lock,.pitch-col{min-width:0}
+.pitch-block{display:grid;gap:8px}
+.pitch-titles,.pitch-pills{display:flex;flex-wrap:wrap;gap:8px;min-width:0}
+.pitch-title,.pitch-pill,.pitch-style{max-width:100%;overflow-wrap:anywhere}
+.pitch-title{display:inline-flex;align-items:center;padding:6px 12px;border-radius:999px;background:color-mix(in srgb,var(--accent-soft) 78%,var(--surface));color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 28%,var(--line));font-weight:650;line-height:1.45}
+.pitch-hook{margin:0;padding:12px 16px;border-left:3px solid var(--accent);border-radius:0 12px 12px 0;background:color-mix(in srgb,var(--accent-soft) 62%,var(--surface));color:var(--ink);font-size:17px;line-height:1.65;font-weight:650;overflow-wrap:anywhere}
+.pitch-genes{display:grid;gap:8px;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line)}
+.pitch-pill{display:inline-flex;align-items:center;padding:2px 10px;border-radius:999px;font-size:12px;line-height:1.6;background:var(--accent-soft);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 22%,transparent)}
+.pitch-pill.keyword{background:var(--metal-soft);color:var(--metal);border-color:color-mix(in srgb,var(--metal) 28%,transparent)}
+.pitch-ultimate{display:flex;flex-wrap:wrap;gap:6px 8px;align-items:baseline;margin:0;padding:8px 12px;border-left:3px solid var(--metal);border-radius:0 10px 10px 0;background:color-mix(in srgb,var(--metal-soft) 58%,var(--surface));color:var(--ink);font-size:14.5px;line-height:1.65;font-weight:650;overflow-wrap:anywhere}
+.pitch-ultimate-k{flex:none;font-size:11.5px;letter-spacing:.04em;color:var(--accent-ink);background:var(--accent-soft);border-radius:999px;padding:1px 8px}
+.pitch-lock{padding:12px 14px;border-radius:12px;background:color-mix(in srgb,var(--metal-soft) 42%,var(--surface));border:1px solid color-mix(in srgb,var(--metal) 28%,var(--line))}
+.pitch-lock p,.pitch-col li,.pitch-opening p{overflow-wrap:anywhere}
+.pitch-lock p{margin-top:6px;color:var(--ink)}
+.pitch-duo{min-width:0}
+.pitch-col{background:var(--surface-2);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.pitch-col ol{margin:8px 0 0;padding-left:1.2em;display:grid;gap:6px}
+.pitch-duo>.pitch-col:only-child{grid-column:1 / -1}
+.pitch-openings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;min-width:0}
+.pitch-opening{display:flex;flex-direction:column;gap:8px;min-width:0;padding:12px 14px;border-radius:12px;background:var(--surface-2);border:1px solid var(--line);border-top:3px solid var(--accent)}
+.pitch-opening:nth-child(3n+2){border-top-color:var(--metal)}
+.pitch-opening:nth-child(3n+3){border-top-color:color-mix(in srgb,var(--accent) 50%,var(--metal))}
+.pitch-style{align-self:flex-start;font-size:11.5px;line-height:1.6;padding:1px 8px;border-radius:999px;background:var(--accent);color:var(--on-accent);font-weight:650}
+.pitch-opening p{margin:0;color:var(--ink);font-size:13.5px;line-height:1.7}
 .outline-pop{margin-top:12px;padding:12px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:8px}.pop-link{display:inline-block;margin-top:8px;color:var(--accent-ink);font-size:13px}
 details.fulltext{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px 18px}.prose{font-size:16px;line-height:1.95;max-width:40em;margin:14px auto 0}.prose p{margin:0 0 .9em;text-indent:2em}.prose h4{font-size:16px;color:var(--accent-ink);margin:1.4em 0 .8em;text-align:center;letter-spacing:.2em}
 .collapse{display:block;margin:18px auto 4px}.avoid-label{margin-top:14px}
@@ -985,7 +1091,7 @@ html[data-mode="read"] .progress{display:block}
 @keyframes ds-spark-rise{0%,100%{opacity:.25;transform:translateY(5px) scale(.85)}50%{opacity:1;transform:translateY(-7px) scale(1.15)}}
 @keyframes ds-ripple-out{0%{opacity:.78;transform:scale(.7)}100%{opacity:0;transform:scale(2.8)}}
 @keyframes ds-edge-flow{from{stroke-dashoffset:0}to{stroke-dashoffset:-26}}
-@media (max-width:860px){.dx-golden{grid-template-columns:repeat(2,minmax(0,1fr))}.dx-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.bookhead-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.ds-hero-scene{margin-top:4px}.ds-stage-svg{max-width:240px}.explorer{grid-template-columns:1fr}.dimlist{flex-direction:row;flex-wrap:wrap;max-height:200px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.dimsep{display:none}.arcs,.stylecards,.g2,.pgrid{grid-template-columns:1fr}.segbar{flex-direction:column}.reader{grid-template-columns:1fr}.drawer{position:static;max-height:none}.drawer.is-collapsed{display:none}}
+@media (max-width:860px){.dx-golden{grid-template-columns:repeat(2,minmax(0,1fr))}.dx-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.bookhead-grid{grid-template-columns:1fr}.stats{grid-template-columns:repeat(3,minmax(0,1fr))}.ds-hero-scene{margin-top:4px}.ds-stage-svg{max-width:240px}.explorer{grid-template-columns:1fr}.dimlist{flex-direction:row;flex-wrap:wrap;max-height:200px;overflow:auto;border-right:0;border-bottom:1px solid var(--line)}.dimsep{display:none}.arcs,.stylecards,.g2,.pgrid,.pitch-openings{grid-template-columns:1fr}.segbar{flex-direction:column}.reader{grid-template-columns:1fr}.drawer{position:static;max-height:none}.drawer.is-collapsed{display:none}}
 @media (max-width:720px){:root{--toolbar-h:144px}.dx{padding:16px 14px}.dx-golden,.dx-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dx-head{flex-direction:column}.dx-overall{align-items:flex-start}.toolbar{flex-wrap:wrap;gap:6px 8px;padding:8px 12px}.ds-pill{display:none}.tools{width:100%;justify-content:flex-start}.search{flex:1 1 100%;min-width:0}.search input{min-width:0;width:100%}.bookhead.ds-hero{padding:20px 18px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.pipeline{grid-template-columns:1fr 1fr}.station:nth-child(2){border-right:0}.meridian{padding-left:40px}.meridian::before,.meridian-fill{left:14px}.node{left:-40px;width:30px;height:30px;font-size:14px}.book{font-size:38px}.reader-prose{padding:20px 18px}.rel{width:100%;min-width:0}.ds-top-btn{height:32px;padding:0 10px;font-size:12px;right:12px;bottom:12px}}
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*::before,*::after{animation:none!important;transition:none!important}.panel.is-reveal{opacity:1!important;transform:none!important}}
 `

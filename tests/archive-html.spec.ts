@@ -237,6 +237,89 @@ it('syncs the wrapped toolbar height into --toolbar-h so offsets never clip cont
   expect(() => new Function(script)).not.toThrow()
 })
 
+it('renders a v25 pitch card with escaped hooks and omits the card when a historical outline has none', () => {
+  const pitch = {
+    titleOptions: ['雾港夜航', '<script>alert(1)</script>'],
+    oneLineHook: '她推开舱门，<img src=x onerror=alert(1)>灯还亮着。',
+    cheatExamples: ['金手指：一枚会撒谎的罗盘'],
+    coreRelationLock: '林澜必须与仇人共用同一盏灯',
+    mustSeeScenes: ['甲板对峙', '"><script>alert(1)</script>'],
+    storyGenes: {
+      emotionTags: ['不甘', '<b>怒</b>'],
+      keywordPool: ['航标', '雾'],
+      ultimateHook: '航标指向的是她自己的名字',
+    },
+    openingOptions: [
+      { style: '强冲突版', preview: '刀已经架在脖子上。' },
+      { style: '强反差版', preview: '葬礼上有人鼓掌。' },
+      { style: '强情绪版"><script>', preview: '她没有哭，<script>alert(1)</script>' },
+    ],
+  }
+  const html = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '雾港',
+    bookOutline: { revision: 2, contentMarkdown: '林澜在雾港找回被偷走的航标。', pitch },
+  }))
+  const pitchAt = html.indexOf('id="pitch-card"')
+  const synopsisAt = html.indexOf('<div class="label">主线</div>')
+  expect(pitchAt).toBeGreaterThan(0)
+  expect(synopsisAt).toBeGreaterThan(pitchAt)
+  expect(html).toContain('data-pitch="true"')
+  expect(html).toContain('卖点与钩子 · 市场卡')
+  expect(html).toContain('候选书名')
+  expect(html).toContain('雾港夜航')
+  expect(html).toContain('class="pitch-hook"')
+  expect(html).toContain('作品基因')
+  expect(html).toContain('data-pitch-emotions="true"')
+  expect(html).toContain('data-pitch-keywords="true"')
+  expect(html).toContain('终极钩子')
+  expect(html).toContain('航标指向的是她自己的名字')
+  expect(html).toContain('核心关系互锁')
+  expect(html).toContain('林澜必须与仇人共用同一盏灯')
+  expect(html).toContain('data-pitch-cheats="true"')
+  expect(html).toContain('金手指玩法画面')
+  expect(html).toContain('data-pitch-scenes="true"')
+  expect(html).toContain('必看名场面')
+  expect(html).toContain('黄金开篇候选（三选一）')
+  expect(html).toContain('class="pitch-openings"')
+  expect(html).toContain('data-opening-style="强冲突版"')
+  expect(html).toContain('data-opening-style="强反差版"')
+  expect(html).toContain('data-opening-style="强情绪版&quot;&gt;&lt;script&gt;"')
+  expect(html).toContain('刀已经架在脖子上。')
+  expect(html).toContain('.pitch-panel{display:grid;gap:14px;position:relative;overflow:hidden;scroll-margin-top:calc(var(--toolbar-h,58px) + 16px)}')
+  expect(html).toContain('.pitch-openings{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')
+  expect(html).toContain('.pitch-openings{grid-template-columns:1fr}')
+  expect(html).toContain('var(--accent)')
+  expect(html).toContain('var(--ink)')
+  expect(html).toContain('var(--surface)')
+  expect(html).not.toContain('<script>alert')
+  expect(html).not.toMatch(/<img\b/u)
+  expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;')
+  expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;')
+  expect(html).toContain('&lt;b&gt;怒&lt;/b&gt;')
+
+  const historical = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '雾港',
+    bookOutline: { revision: 1, contentMarkdown: '林澜在雾港找回被偷走的航标。', chapters: [{ chapterNumber: 1, title: '夜航', purpose: '发现日志' }] },
+  }))
+  expect(historical).not.toContain('id="pitch-card"')
+  expect(historical).not.toContain('data-pitch="true"')
+  expect(historical).not.toContain('卖点与钩子 · 市场卡')
+  expect(historical).toContain('<div class="label">主线</div>')
+
+  const hookOnly = renderNovelArchiveHtml(assembleNovelArchive({
+    novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc',
+    title: '雾港',
+    bookOutline: { revision: 1, pitch: { oneLineHook: '只留一句钩子。', titleOptions: ['  '], openingOptions: [{ style: '强冲突版', preview: '  ' }] } },
+  }))
+  expect(hookOnly).toContain('id="pitch-card"')
+  expect(hookOnly).toContain('只留一句钩子。')
+  expect(hookOnly).not.toContain('候选书名')
+  expect(hookOnly).not.toContain('黄金开篇候选')
+  expect(hookOnly).not.toContain('class="pitch-openings"')
+})
+
 it('reserves bottom clearance so the floating back-to-top button never covers the pager or footer', () => {
   const html = renderNovelArchiveHtml(assembleNovelArchive({ novelId: 'novel_13941dc3-e4ab-41d8-bedb-a176bfafabbc', title: '雾港' }))
   expect(html).toMatch(/\.pager\{[^}]*padding-bottom:64px/u)
