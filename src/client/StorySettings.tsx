@@ -302,6 +302,8 @@ export function StorySettings({ configForm, loadCatalog, t }: StorySettingsProps
             ariaLabel={t('settings.limits.outlineReviewPause')}
             displayLabel={t(`settings.limits.outlineReviewPause.${draft.outlineReviewPause}`)}
             onChange={value => update({ outlineReviewPause: value as OutlineReviewPause })}>
+            <option value="all">{t('settings.limits.outlineReviewPause.all')}</option>
+            <option value="settings">{t('settings.limits.outlineReviewPause.settings')}</option>
             <option value="book-outline">{t('settings.limits.outlineReviewPause.book-outline')}</option>
             <option value="chapter-outline">{t('settings.limits.outlineReviewPause.chapter-outline')}</option>
             <option value="none">{t('settings.limits.outlineReviewPause.none')}</option>

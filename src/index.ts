@@ -8,6 +8,7 @@ import { openWritingService, type WritingService } from './service.ts'
 import { registerWritingTools } from './tools.ts'
 import { registerResearchTools } from './research-tools.ts'
 import { openRunStore, OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause, type RunExecutionLimits } from './run-store.ts'
+import { isPacingPreset, type PacingPreset } from './pacing-preset.ts'
 import type { StageReasoningEffort } from './stage-effort.ts'
 import { WritingRunner } from './writing-runner.ts'
 import { registerRunTools } from './run-tools.ts'
@@ -27,12 +28,15 @@ export { assembleTieredMemory, DEFAULT_ARCHIVE_CHARS, DEFAULT_RECENT_CHAPTERS, i
 export type { TieredMemory, TieredMemoryOptions, TieredMemorySnapshot, TieredMemoryStats } from './memory-budget.ts'
 export type * from './settings.ts'
 export type * from './manuscript.ts'
-export { WritingRunner, effectivePolishEnabled } from './writing-runner.ts'
+export { WritingRunner, effectiveOutlinePause, effectivePacingPreset, effectivePolishEnabled } from './writing-runner.ts'
 export { StageDeliveries, registerStageDeliveryProjection } from './stage-deliveries.ts'
-export { openRunStore, OUTLINE_REVIEW_PAUSE_VALUES } from './run-store.ts'
+export { openRunStore, APPROVAL_CHECKPOINT_VALUES, OUTLINE_REVIEW_PAUSE_VALUES, PACING_PRESET_VALUES } from './run-store.ts'
 export { POLISH_WORD_DRIFT_RATIO, scanAiTone, validatePolishedBody } from './body-polish.ts'
 export type { PolishGuardrailInput, PolishGuardrailResult } from './body-polish.ts'
-export type { OutlineReviewPause } from './outline-pause.ts'
+export { DEFAULT_PACING_PRESET, PACING_PRESET_WORD_RANGES, isPacingPreset } from './pacing-preset.ts'
+export type { PacingPreset } from './pacing-preset.ts'
+export { pausePolicyIncludes } from './outline-pause.ts'
+export type { ApprovalCheckpoint, OutlineReviewPause } from './outline-pause.ts'
 export type * from './run-store.ts'
 export { appendPacingAdvisory, chapterPacingAdvisory, diagnoseNovelPacing, pacingGrade } from './platform-diagnostics.ts'
 export type * from './platform-diagnostics.ts'
@@ -147,10 +151,17 @@ export interface Config extends ResearchLimits, Omit<RunExecutionLimits, 'writin
    */
   stageReasoningEffort?: StageReasoningEffort
   /**
-   * Where a new run pauses for the author after an outline passed system review. Default `book-outline`: the run
-   * pauses once after the whole book outline, so the plain-language story overview can be read and revised before any
-   * chapter is planned. `chapter-outline` pauses after each batch of chapter outlines, and `none` writes straight
-   * through. Frozen into each new run; a stored run without the field never pauses.
+   * Chapter-rhythm preset for a new run. Default `concept-serial`. `custom` keeps the manual word bounds.
+   * Frozen into each new run. A stored run without the field is `custom` and is not silently given a preset.
+   * A single tool call may override it with `pacingPreset` on `story_write` / `story_update`. The recommended
+   * word ranges live in {@link PACING_PRESET_WORD_RANGES}; this version records the choice and does not rewrite
+   * `minChapterWords` / `maxChapterWords`.
+   */
+  pacingPreset: PacingPreset
+  /**
+   * Where a new run pauses for the author. Default `all`: settings and characters, then the book outline, then each
+   * chapter-outline batch. `settings`, `book-outline` and `chapter-outline` pause at that one checkpoint. `none`
+   * writes straight through. Frozen into each new run; a stored run without the field never pauses.
    */
   outlineReviewPause: OutlineReviewPause
   /**
@@ -220,7 +231,8 @@ const configSchema = z.object({
   aiToneRepairFloor: z.union([z.const('hint'), z.const('notice'), z.const('heavy')]).default('heavy').volatile(),
   writingModel: z.any().default('inherit').volatile(),
   researchEnabled: z.boolean().default(false).volatile(),
-  outlineReviewPause: z.union([z.const('book-outline'), z.const('chapter-outline'), z.const('none')]).default('book-outline').volatile(),
+  pacingPreset: z.union([z.const('fast-payoff'), z.const('concept-serial'), z.const('suspense-drama'), z.const('custom')]).default('concept-serial').volatile(),
+  outlineReviewPause: z.union([z.const('all'), z.const('settings'), z.const('book-outline'), z.const('chapter-outline'), z.const('none')]).default('all').volatile(),
   polishEnabled: z.boolean().default(true).volatile(),
   researchBudgetFloor: z.number().default(1),
   maxResearchQuestions: z.number().default(12),
@@ -273,7 +285,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   normalizeWritingModel(initial.writingModel)
   if (!Number.isSafeInteger(initial.researchBudgetFloor) || initial.researchBudgetFloor < 0) throw new Error('researchBudgetFloor must be a finite nonnegative integer')
   if (typeof initial.researchEnabled !== 'boolean') throw new Error('researchEnabled must be a boolean')
-  if (!OUTLINE_REVIEW_PAUSE_VALUES.includes(initial.outlineReviewPause)) throw new Error('outlineReviewPause must be book-outline, chapter-outline, or none')
+  if (!isPacingPreset(initial.pacingPreset)) throw new Error('pacingPreset must be fast-payoff, concept-serial, suspense-drama, or custom')
+  if (!OUTLINE_REVIEW_PAUSE_VALUES.includes(initial.outlineReviewPause)) throw new Error('outlineReviewPause must be all, settings, book-outline, chapter-outline, or none')
   if (typeof initial.polishEnabled !== 'boolean') throw new Error('polishEnabled must be a boolean')
   assertVerifiedDshHost(resolvedSubagentPackageVersion(), ctx.get('subagents'), ctx.get('agents'))
   registerSettingsPresentation(ctx)
@@ -370,6 +383,16 @@ function assertStageReasoningEffort(value: StageReasoningEffort | undefined): vo
 /** Host logger surface a refused live setting is reported to. */
 interface LiveConfigLogger { warn(message: string, ...args: readonly unknown[]): void }
 
+function admittedPacingPreset(value: PacingPreset): PacingPreset {
+  if (!isPacingPreset(value)) throw new Error('pacingPreset must be fast-payoff, concept-serial, suspense-drama, or custom')
+  return value
+}
+
+function admittedOutlinePause(value: OutlineReviewPause): OutlineReviewPause {
+  if (!OUTLINE_REVIEW_PAUSE_VALUES.includes(value)) throw new Error('outlineReviewPause must be all, settings, book-outline, chapter-outline, or none')
+  return value
+}
+
 /** Every limit that is read as-is, without the two live-parsed route fields. */
 function scalarExecutionLimits(config: Config): Omit<RunExecutionLimits, 'writingModel' | 'stageReasoningEffort'> {
   return {
@@ -378,7 +401,7 @@ function scalarExecutionLimits(config: Config): Omit<RunExecutionLimits, 'writin
     maxParallelStages: config.maxParallelStages, settingsCandidateCount: config.settingsCandidateCount ?? 1,
     minChapterWords: config.minChapterWords, maxChapterWords: config.maxChapterWords,
     aiToneBlocking: config.aiToneBlocking, metricsBlocking: config.metricsBlocking, aiToneRepairFloor: config.aiToneRepairFloor,
-    researchEnabled: config.researchEnabled, outlineReviewPause: config.outlineReviewPause, researchBudgetFloor: config.researchBudgetFloor,
+    researchEnabled: config.researchEnabled, outlineReviewPause: admittedOutlinePause(config.outlineReviewPause), pacingPreset: admittedPacingPreset(config.pacingPreset), researchBudgetFloor: config.researchBudgetFloor,
     polishEnabled: config.polishEnabled,
   }
 }

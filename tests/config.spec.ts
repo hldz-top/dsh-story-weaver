@@ -54,8 +54,9 @@ it('keeps the default preview directory relative to the Session workspace', () =
   expect(new Story.Config().maxCastCardChars).toBe(1200)
   expect(new Story.Config().characterReview).toBe(true)
   expect(new Story.Config().bodyPatchFallback).toBe(false)
-  // A new run pauses once after the whole book outline unless the operator or a tool call says otherwise.
-  expect(new Story.Config().outlineReviewPause).toBe('book-outline')
+  // A new run pauses at settings, the book outline and each chapter-outline batch unless a call says otherwise.
+  expect(new Story.Config().outlineReviewPause).toBe('all')
+  expect(new Story.Config().pacingPreset).toBe('concept-serial')
   // The sixth writing stage is on for new runs; stored runs without the field stay off.
   expect(new Story.Config().polishEnabled).toBe(true)
 })
@@ -226,7 +227,8 @@ it.each([
   { override: { writingModel: 'pi-ai' }, message: 'writingModel must be inherit so writing stages use the configured parent model and subscription' },
   { override: { writingModel: { body: 'opencode-go' } }, message: 'writingModel opencode-go is not provided by this plugin. OpenCode Go is a host subscription. Set writingModel to inherit so writing stages use the parent model and subscription.' },
   { override: { researchBudgetFloor: -1 }, message: 'researchBudgetFloor must be a finite nonnegative integer' },
-  { override: { outlineReviewPause: 'never' }, message: 'outlineReviewPause must be book-outline, chapter-outline, or none' },
+  { override: { outlineReviewPause: 'never' }, message: 'outlineReviewPause must be all, settings, book-outline, chapter-outline, or none' },
+  { override: { pacingPreset: 'never' }, message: 'pacingPreset must be fast-payoff, concept-serial, suspense-drama, or custom' },
 ])('rejects an unsupported native runtime setting: $message', async ({ override, message }) => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })

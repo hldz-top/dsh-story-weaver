@@ -11,10 +11,12 @@ import type { StageInputRef } from './stage-output.ts'
 import { AI_TONE_REPAIR_FLOORS } from './ai-tone.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion } from './stage-prompts.ts'
 import { artifactIdSchema, novelIdSchema, requestIdSchema, type Actor, type NovelId } from './contracts.ts'
-import { OUTLINE_REVIEW_PAUSE_VALUES } from './outline-pause.ts'
+import { APPROVAL_CHECKPOINT_VALUES, OUTLINE_REVIEW_PAUSE_VALUES } from './outline-pause.ts'
+import { PACING_PRESET_VALUES } from './pacing-preset.ts'
 
 // Re-exported here so callers of the run store keep one import for its captured limits.
-export { OUTLINE_REVIEW_PAUSE_VALUES, type OutlineReviewPause } from './outline-pause.ts'
+export { APPROVAL_CHECKPOINT_VALUES, OUTLINE_REVIEW_PAUSE_VALUES, pausePolicyIncludes, type ApprovalCheckpoint, type OutlineReviewPause } from './outline-pause.ts'
+export { DEFAULT_PACING_PRESET, PACING_PRESET_VALUES, PACING_PRESET_WORD_RANGES, isPacingPreset, type PacingPreset } from './pacing-preset.ts'
 
 /** Opaque identity of one durable writing request. New runs carry the git-style short form; stored UUID runs stay readable. */
 export type RunId = Branded<'story-run'>
@@ -48,7 +50,7 @@ const writingModelRouteSchema = z.strictObject({
 const writingModelChoiceSchema = z.union([z.literal('inherit'), writingModelRouteSchema])
 const stageEffortValueSchema = z.string().refine(value => value.trim().length > 0, 'reasoning effort must be a non-blank string')
 /** One checkpoint a paused run can wait on; `none` is not a checkpoint. */
-const outlineCheckpointSchema = z.enum(['book-outline', 'chapter-outline'])
+const outlineCheckpointSchema = z.enum(APPROVAL_CHECKPOINT_VALUES)
 /** One checkpoint a run already approved by resuming from it. */
 export type OutlineCheckpoint = z.infer<typeof outlineCheckpointSchema>
 /**
@@ -72,6 +74,11 @@ const executionLimitsSchema = z.strictObject({
    * that pass none; those runs never pause (`none`), so history keeps its original one-pass behavior.
    */
   outlineReviewPause: z.enum(OUTLINE_REVIEW_PAUSE_VALUES).exactOptional(),
+  /**
+   * Chapter-rhythm preset captured at creation. Absent on runs stored before the field existed. Those runs are
+   * `custom` and keep whatever word bounds they already recorded; a missing preset is never back-filled.
+   */
+  pacingPreset: z.enum(PACING_PRESET_VALUES).exactOptional(),
   // Comparison drafts on a new settings batch, and first-pass candidates on a resumed per-dimension run.
   // Absent on runs stored before the field existed; those runs use 1. Layer width stays maxParallelStages.
   settingsCandidateCount: positive.exactOptional(),
@@ -203,7 +210,7 @@ const runSchema = z.strictObject({
   // Set while status is 'awaiting_approval'; cleared when the run resumes or reaches a terminal status.
   awaitingApproval: awaitingApprovalSchema.exactOptional(),
   // Checkpoints the author already approved by resuming from them, in approval order, each at most once.
-  approvedCheckpoints: z.array(outlineCheckpointSchema).max(2)
+  approvedCheckpoints: z.array(outlineCheckpointSchema).max(3)
     .refine(items => new Set(items).size === items.length, 'Duplicate approved checkpoint').exactOptional(),
   // Prompt text version fixed at creation so a resume rebuilds identical prompts; absent on runs created before versioning (= 1).
   promptVersion: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6), z.literal(7), z.literal(8), z.literal(9), z.literal(10), z.literal(11), z.literal(12), z.literal(13), z.literal(14), z.literal(15), z.literal(16), z.literal(17), z.literal(18), z.literal(19), z.literal(20), z.literal(21), z.literal(22), z.literal(23), z.literal(24)]).optional(),

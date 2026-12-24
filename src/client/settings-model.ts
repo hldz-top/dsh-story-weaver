@@ -17,7 +17,7 @@ export interface StorySettingsDraft {
   readonly stageTimeoutMinutes: number
   readonly maxRepairAttempts: number
   readonly maxParallelStages: number
-  /** Where a new run pauses for the author after an outline passed review. Default `book-outline`. */
+  /** Where a new run pauses for the author. Default `all`: settings, book outline, then chapter outlines. */
   readonly outlineReviewPause: OutlineReviewPause
   /** Run the optional sixth stage on new runs. Default true. */
   readonly polishEnabled: boolean
@@ -83,7 +83,7 @@ export const DEFAULT_STORY_SETTINGS: StorySettingsDraft = {
   stageTimeoutMinutes: 10,
   maxRepairAttempts: 2,
   maxParallelStages: 3,
-  outlineReviewPause: 'book-outline',
+  outlineReviewPause: 'all',
   polishEnabled: true,
   aiToneRepairFloor: 'heavy',
   aiToneBlocking: true,

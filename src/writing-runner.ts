@@ -8,12 +8,14 @@ import { reasoningEffortFor, replacementEffort } from './stage-effort.ts'
 import { checklistRepairDecision, isOpenChecklistCode, openChecklistItems, type OpenChecklistCode } from './open-dimension-checklist.ts'
 import { AiToneReviewBlockedError, aiTonePoisonRepairInstruction, aiToneRepairInstruction, ImportRefusedError, ImportReviewBlockedError, SettingsIncompleteError, WritingError, parseRequestId, type Actor, type ArtifactId, type ArtifactRef, type ImportItem } from './contracts.ts'
 import type { WritingService } from './service.ts'
+import { pausePolicyIncludes, type ApprovalCheckpoint } from './outline-pause.ts'
+import { type PacingPreset } from './pacing-preset.ts'
 import { RunLimitsError, RunStoreError, type AiToneBlockRecord, type AttemptFailureKind, type OutlineCheckpoint, type OutlineReviewPause, type RunLimitMismatch, type RunStore, type BeginRunInput, type RunExecutionLimits, type RunServiceLimits, type RunId, type WritingRun, type WritingAttempt } from './run-store.ts'
 import { executeDirectStage, type DirectPlainProse, type DirectStageInput } from './direct-stage.ts'
 import { executeStage, StageExecutionError, type StageRequest, type StageResult } from './stage-executor.ts'
 import { formatStageLabel } from './stage-label.ts'
 import { chapterNumberOfStageKey, keyRepairRound, RunProgressTracker } from './run-progress.ts'
-import { CharacterSheetRejection, DEFAULT_MAX_CHARACTERS, parseCharacterSheet } from './character-sheet.ts'
+import { CharacterSheetRejection, DEFAULT_MAX_CHARACTERS, parseCharacterSheet, type CharacterSheet } from './character-sheet.ts'
 import { applyCharacterSheetPatch, buildCharacterSheetRepairPrompt, CHARACTER_SHEET_PATCH_OUTPUT_SCHEMA, characterSheetPatchError } from './character-sheet-repair.ts'
 import { assertKnownCast, assertSceneCastFields, buildCastInjection, castTaskFields, DEFAULT_MAX_CAST_CARD_CHARS, mergeCharacterSheets, uniformMisreadNote, type CastCard, type MisreadMapEntry } from './scene-cast.ts'
 import { AI_TONE_ISSUE_PREFIX, buildStagePrompt, characterDimensionsForStage, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
@@ -54,14 +56,17 @@ import { inheritedWritingModel, stageWritingRole, writingModelFor, type WritingM
 
 /**
  * Author-selected scope; deployment execution limits are captured by the runner.
- * `pauseAfterOutline` lets one tool call override the plugin's outline approval pause for the run it starts, and
- * `polishEnabled` lets the same call switch the optional body-polish stage on or off for that run.
+ * `pauseAfterOutline` lets one tool call override the plugin's approval pauses for the run it starts,
+ * `polishEnabled` lets the same call switch the optional body-polish stage on or off for that run, and
+ * `pacingPreset` lets that call override the captured chapter-rhythm preset.
  */
 export type StartWritingInput = Omit<BeginRunInput, 'executionLimits' | 'serviceLimits' | 'revision' | 'mode'> & {
   readonly mode: 'write' | 'update'
   readonly pauseAfterOutline?: OutlineReviewPause
   /** One-call override of the run's body polish. Omitted keeps the deployment's `polishEnabled`. */
   readonly polishEnabled?: boolean
+  /** One-call override of the run's chapter-rhythm preset. Omitted keeps the deployment's `pacingPreset`. */
+  readonly pacingPreset?: PacingPreset
 }
 /** Operator-side runner settings; never reachable through tool arguments. */
 export interface WritingRunnerOptions {
@@ -267,7 +272,7 @@ export function gradedStageOf(key: string): GradedStage | undefined {
   if (/(?:^|\/)body\/\d+\/candidate\//.test(key)) return 'body'
   if (key.includes('/repair/')) return 'repair'
   // A batch draft and its extra comparison drafts are candidate generation. Their output-admission repairs already returned as repair.
-  if (/^settings\/batch\/[^/]+\/draft(?:\/candidate\/\d+)?$/.test(key)) return 'candidate'
+  if (/^settings\/batch\/[^/]+\/draft(?:\/in-[0-9a-f]+)?(?:\/candidate\/\d+)?$/.test(key)) return 'candidate'
   const candidate = /\/candidate\/(\d+)(?:\/|$)/.exec(key)
   if (candidate === null) return undefined
   return Number(candidate[1]) === 0 ? 'candidate' : 'repair'
@@ -359,12 +364,13 @@ export class WritingRunner {
     const actor = await writingActor(this.ctx, exec)
     this.admit(actor, input)
     this.requirePresentation(exec)
-    const { promptVersion, pauseAfterOutline, polishEnabled, ...request } = input
+    const { promptVersion, pauseAfterOutline, polishEnabled, pacingPreset, ...request } = input
     // A per-call override is captured on the run exactly like a configured value, so a resume keeps it.
     const executionLimits = {
       ...this.limits,
       ...(pauseAfterOutline === undefined ? {} : { outlineReviewPause: pauseAfterOutline }),
       ...(polishEnabled === undefined ? {} : { polishEnabled }),
+      ...(pacingPreset === undefined ? {} : { pacingPreset }),
     }
     return this.admission(async () => {
       const run = await this.runs.begin(actor, { ...request, revision: null, executionLimits, serviceLimits: this.serviceLimits() }, promptVersion)
@@ -697,6 +703,8 @@ export class WritingRunner {
       }
       await this.settings(inv)
       tracker.completePhase('settings')
+      // Settings are applied, so the author can read the core rules and the cast before any outline is planned.
+      if (this.pausesAt(inv, 'settings')) return await this.pauseAfterSettings(inv)
       tracker.setPhase('book-outline')
       await this.standalone(inv, { kind: 'book-outline', chapterCount: inv.run.chapterCount })
       tracker.completePhase('book-outline')
@@ -802,8 +810,62 @@ export class WritingRunner {
    * @param checkpoint - Checkpoint this call compares against the run's captured policy.
    * @returns Whether the run pauses here: the policy names this checkpoint and the author has not approved it yet.
    */
-  private pausesAt(inv: Invocation, checkpoint: OutlineCheckpoint): boolean {
-    return effectiveOutlinePause(inv.run) === checkpoint && !inv.run.approvedCheckpoints?.includes(checkpoint)
+  private pausesAt(inv: Invocation, checkpoint: ApprovalCheckpoint): boolean {
+    return pausePolicyIncludes(effectiveOutlinePause(inv.run), checkpoint) && !inv.run.approvedCheckpoints?.includes(checkpoint)
+  }
+
+  /**
+   * Pause after settings passed system review, before any outline is planned. The offline archive is refreshed first.
+   * The summary is plain Chinese: core rules, then the cast and what each person is for. It never includes raw JSON.
+   * @param inv - Invocation whose settings collection was just applied.
+   * @returns The paused run.
+   */
+  private async pauseAfterSettings(inv: Invocation): Promise<WritingRun> {
+    await this.syncArchive(inv)
+    const selected = [...planSettings(inv.run.settingsRoots).selectedCodes]
+    const applied = new Map(this.service.getSettings(inv.actor, inv.run.novelId).applied.map(item => [item.dimensionCode, item]))
+    const rows = selected.flatMap(code => {
+      const item = applied.get(code)
+      return item === undefined ? [] : [{ code, name: dimensionName(code), artifactId: item.artifact.id }]
+    })
+    if (rows.length === 0) throw new WritingError('corrupt-artifact', 'Applied settings are missing after their review')
+    return this.pauseForApproval(inv, 'settings', rows.map(row => row.artifactId), this.settingsApprovalSummary(inv, rows), settingsNextStep(inv.run.id, rows))
+  }
+
+  /**
+   * Plain-language settings overview for the author. Dimension names and readable prose only: no JSON and no field names.
+   * Character cards that parse become a cast table; a card that does not parse falls back to the same prose excerpt.
+   */
+  private settingsApprovalSummary(inv: Invocation, rows: readonly { readonly code: string; readonly name: string; readonly artifactId: ArtifactId }[]): string {
+    const character = new Set<string>(SETTINGS_CHARACTER_CODES)
+    const core = orderedDimensionCodes(rows.map(row => row.code).filter(code => !character.has(code)), SETTINGS_CORE_CODES)
+    const cast = SETTINGS_CHARACTER_CODES.filter(code => rows.some(row => row.code === code))
+    const sections: string[] = []
+    if (core.length > 0) sections.push(`## 核心设定与规则\n\n${core.map(code => this.settingsDimensionSummary(inv, code, rows)).join('\n\n')}`)
+    if (cast.length > 0) sections.push(`## 主要人物与作用\n\n${cast.map(code => this.settingsCharacterSummary(inv, code, rows)).join('\n\n')}`)
+    return sections.join('\n\n')
+  }
+
+  private settingsDimensionSummary(inv: Invocation, code: string, rows: readonly { readonly code: string; readonly name: string; readonly artifactId: ArtifactId }[]): string {
+    const row = rows.find(item => item.code === code)
+    if (row === undefined) return ''
+    return `### ${row.name}\n\n${settingsProseExcerpt(this.settingsDimensionText(inv, row.artifactId))}`
+  }
+
+  private settingsCharacterSummary(inv: Invocation, code: string, rows: readonly { readonly code: string; readonly name: string; readonly artifactId: ArtifactId }[]): string {
+    const row = rows.find(item => item.code === code)
+    if (row === undefined) return ''
+    const text = this.settingsDimensionText(inv, row.artifactId)
+    if (code === 'e5' || code === 'e6') {
+      const sheet = parsedCharacterSheet(text, this.options.maxCharacters ?? DEFAULT_MAX_CHARACTERS)
+      if (sheet !== undefined) return `### ${row.name}\n\n${formatCharacterSheet(sheet)}`
+    }
+    return `### ${row.name}\n\n${settingsProseExcerpt(text)}`
+  }
+
+  private settingsDimensionText(inv: Invocation, artifactId: ArtifactId): { readonly markdown: string; readonly facts: readonly string[] } {
+    const stored = StageOutputSchemas.settings.parse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId }).text))
+    return { markdown: stored.contentMarkdown, facts: stored.facts.map(fact => fact.statement) }
   }
 
   /**
@@ -1112,24 +1174,28 @@ export class WritingRunner {
     const brief = this.service.getNovel(inv.actor, inv.run.novelId).brief
     if (await this.reuseAppliedSettings(inv, plan, brief)) return
     this.stopOnStaleImport(inv)
+    // Computed before any refresh write, and stable across that refresh: regenerated descendants belong to this run.
+    const token = this.settingsRefreshToken(inv)
     const needed = this.settingsNeeded(inv, plan)
     const batchCodes = needed.filter(code => !isOpenChecklistCode(code))
-    if (batchCodes.length > 0) await this.draftSettings(inv, batchCodes, brief)
+    if (batchCodes.length > 0) await this.draftSettings(inv, batchCodes, brief, token)
     // g4 and g7 keep their own candidate lines. Their dependencies are ordinary dimensions and are already applied.
-    for (const code of needed) if (isOpenChecklistCode(code)) await this.dimension(inv, code, 0, [])
+    for (const code of needed) if (isOpenChecklistCode(code)) await this.dimension(inv, code, 0, [], undefined, token)
     const selected = [...plan.selectedCodes]
-    const collection = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, 'settings/collection/0') })
-    const issues = await this.reviewSettingsBatch(inv, plan, collection.artifact)
+    const collectionKey = refreshKey('settings/collection/0', token)
+    const collection = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, collectionKey) })
+    const issues = await this.reviewSettingsBatch(inv, plan, collection.artifact, collectionKey)
     if (issues.length > 0) {
-      await this.admitCollection(inv, collection, issues, 'settings/collection/0')
+      await this.admitCollection(inv, collection, issues, collectionKey)
       this.stopOnBlockedImport(inv)
       if (inv.run.executionLimits.maxRepairAttempts < 1) throw new WritingError('review-blocked', `Settings repair limit was exhausted for ${issues.map(issue => issue.dimension).join(', ')}`)
-      await this.repairSettings(inv, plan, issues, brief)
-      const repaired = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, 'settings/collection/1') })
-      await this.admitCollection(inv, repaired, [], 'settings/collection/1')
+      await this.repairSettings(inv, plan, issues, brief, token)
+      const repairedKey = refreshKey('settings/collection/1', token)
+      const repaired = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, repairedKey) })
+      await this.admitCollection(inv, repaired, [], repairedKey)
       await this.publishApplied(inv, repaired.artifact)
     } else {
-      await this.admitCollection(inv, collection, [], 'settings/collection/0')
+      await this.admitCollection(inv, collection, [], collectionKey)
       await this.publishApplied(inv, collection.artifact)
     }
     const head = this.head(inv, { kind: 'settings', selectedCodes: selected })
@@ -1150,9 +1216,10 @@ export class WritingRunner {
       return
     }
     this.stopOnStaleImport(inv)
+    const token = this.settingsRefreshToken(inv)
     let feedback: ArtifactRef[] = []
     for (let round = 0; round <= inv.run.executionLimits.maxRepairAttempts; round++) {
-      const previousReview = this.runs.get(inv.actor, inv.run.id).attempts.findLast(attempt => attempt.key.startsWith(`settings/collection/${round}/review`) && attempt.status === 'succeeded')
+      const previousReview = this.runs.get(inv.actor, inv.run.id).attempts.findLast(attempt => attempt.key.startsWith(`${refreshKey(`settings/collection/${round}`, token)}/review`) && attempt.status === 'succeeded')
       if (previousReview !== undefined) {
         const raw = JSON.parse(this.runs.readOutput(inv.actor, inv.run.id, previousReview.id).text) as { reviewed?: { artifactId?: string }; issues?: { severity?: string }[] }
         if (typeof raw.reviewed?.artifactId === 'string' && raw.issues?.some(issue => issue.severity === 'blocking') === true) {
@@ -1171,13 +1238,14 @@ export class WritingRunner {
       for (const layer of plan.layers) {
         const width = dimensionWidth(inv.run.executionLimits)
         for (let offset = 0; offset < layer.length; offset += width) {
-          const results = await Promise.allSettled(layer.slice(offset, offset + width).map(code => this.dimension(inv, code, round, feedback)))
+          const results = await Promise.allSettled(layer.slice(offset, offset + width).map(code => this.dimension(inv, code, round, feedback, undefined, token)))
           const failures = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : [])
           if (failures.length > 0) throw new AggregateError(failures, 'A settings layer could not complete')
         }
       }
-      const candidate = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, `settings/collection/${round}`) })
-      const reviewed = await this.reviewManuscript(inv, `settings/collection/${round}`, candidate, ['completeness', 'consistency'])
+      const collectionKey = refreshKey(`settings/collection/${round}`, token)
+      const candidate = await this.service.assembleSettings(inv.actor, { novelId: inv.run.novelId, selectedCodes: inv.run.settingsRoots, requestId: requestId(inv.run, collectionKey) })
+      const reviewed = await this.reviewManuscript(inv, collectionKey, candidate, ['completeness', 'consistency'])
       if (reviewed.status !== 'blocked' && reviewed.review !== null) {
         await this.service.applyManuscriptCandidate(inv.actor, { novelId: inv.run.novelId, candidateId: reviewed.artifact.id, reviewId: reviewed.review.id, expectedAppliedId: head?.artifact.id ?? null })
         await this.publishApplied(inv, reviewed.artifact)
@@ -1193,13 +1261,44 @@ export class WritingRunner {
     const selected = [...plan.selectedCodes]
     const head = this.head(inv, { kind: 'settings', selectedCodes: selected })
     const current = head !== undefined && !head.stale && head.target.kind === 'settings' && equalCodes(head.target.selectedCodes, selected)
-    const resumed = this.runs.get(inv.actor, inv.run.id).attempts.length > 0
+    const run = this.runs.get(inv.actor, inv.run.id)
+    // A snapshot reuse pauses with no attempts of its own. Approving that pause still means this run already passed
+    // settings, so a later revision must not be treated as a brand-new run that should restore the old snapshot.
+    const resumed = run.attempts.length > 0 || (run.approvedCheckpoints?.length ?? 0) > 0
     if (current && resumed) { await this.publishApplied(inv, head.artifact); return true }
+    // A story_revise during the settings pause makes this collection stale. Restoring the pre-revision snapshot would
+    // put the old descendant text back and then collide with the first-pass collection key. Regenerate instead.
+    if (resumed && head !== undefined && head.stale) return false
     if (this.options.reuseSettingsSnapshot === false) return false
     const snapshot = this.service.findSettingsSnapshot(inv.actor, inv.run.novelId, brief.id, [...inv.run.settingsRoots])
     if (snapshot === undefined) return false
     if (current && head.artifact.id === snapshot.artifactId) { await this.publishApplied(inv, head.artifact); return true }
     return this.rebindSettingsSnapshot(inv, plan, brief, snapshot.artifactId)
+  }
+
+  /**
+   * Stable suffix for a settings refresh after an external revision. Absent when the collection head is missing or
+   * still current, so an unchanged crash resume keeps the first-pass keys. The fingerprint names applied dimensions
+   * this run did not publish (a `story_revise`, or an import that replaced a cited head). Descendants regenerated
+   * during the refresh belong to this run, so a crash in the middle recomputes the same suffix.
+   */
+  private settingsRefreshToken(inv: Invocation): string | undefined {
+    // A new run, and a crash before this run's collection review, keep the first-pass keys. Only a run that already
+    // reviewed its collection and then saw that collection go stale (a story_revise during the settings pause) versions them.
+    const reviewedCollection = this.runs.get(inv.actor, inv.run.id).attempts.some(attempt => attempt.status === 'succeeded' && attempt.key.includes('settings/collection/') && attempt.key.includes('/review/'))
+    if (!reviewedCollection) return undefined
+    const plan = planSettings(inv.run.settingsRoots)
+    const head = this.head(inv, { kind: 'settings', selectedCodes: [...plan.selectedCodes] })
+    if (head === undefined || !head.stale || head.target.kind !== 'settings') return undefined
+    const ownChildren = new Set(this.runs.get(inv.actor, inv.run.id).attempts.flatMap(attempt => attempt.childSessionId === null ? [] : [attempt.childSessionId]))
+    const selected = new Set(plan.selectedCodes)
+    const external = this.service.getSettings(inv.actor, inv.run.novelId).applied.filter(item => {
+      if (item.stale || !selected.has(item.dimensionCode)) return false
+      if (item.origin === 'import') return !head.inputRefs.some(ref => ref.artifactId === item.artifact.id)
+      return !ownChildren.has(item.childSessionId)
+    })
+    const material = external.length === 0 ? `head:${head.artifact.id}` : external.map(item => `${item.dimensionCode}:${item.artifact.id}`).sort().join('|')
+    return createHash('sha256').update(material).digest('hex').slice(0, 12)
   }
 
   private settingsNeeded(inv: Invocation, plan: ReturnType<typeof planSettings>): string[] {
@@ -1210,7 +1309,7 @@ export class WritingRunner {
     })
   }
 
-  private async draftSettings(inv: Invocation, needed: readonly string[], brief: ArtifactRef): Promise<void> {
+  private async draftSettings(inv: Invocation, needed: readonly string[], brief: ArtifactRef, token: string | undefined): Promise<void> {
     const attempts = this.runs.get(inv.actor, inv.run.id).attempts
     const drafted = attempts.find(attempt => attempt.key.startsWith('settings/batch/') && attempt.status === 'succeeded')
     let excerpts: readonly string[] = []
@@ -1226,12 +1325,12 @@ export class WritingRunner {
     const planId = await this.ensureSettingsResearch(inv, brief)
     const groups = planSettingsBatches(needed, inv.run.limits.maxOutputBytes)
     for (const codes of groups) {
-      const captured = await this.captureSettingsDraft(inv, codes, excerpts)
-      await this.materializeSettings(inv, codes, captured.dimensions, planId, captured.childSessionId, code => `settings/batch/save/${codes.join('-')}/${code}`)
+      const captured = await this.captureSettingsDraft(inv, codes, excerpts, token)
+      await this.materializeSettings(inv, codes, captured.dimensions, planId, captured.childSessionId, code => refreshKey(`settings/batch/save/${codes.join('-')}/${code}`, token))
     }
   }
 
-  private async captureSettingsDraft(inv: Invocation, codes: readonly string[], excerpts: readonly string[]): Promise<{ readonly dimensions: SettingsBatchOutput['dimensions']; readonly childSessionId: CapturedStage['childSessionId'] }> {
+  private async captureSettingsDraft(inv: Invocation, codes: readonly string[], excerpts: readonly string[], token: string | undefined): Promise<{ readonly dimensions: SettingsBatchOutput['dimensions']; readonly childSessionId: CapturedStage['childSessionId'] }> {
     const count = inv.run.executionLimits.settingsCandidateCount ?? 1
     const kinds = dimensionKinds(codes)
     const runOne = async (key: string, validationError: string | null) => {
@@ -1242,7 +1341,7 @@ export class WritingRunner {
       return { dimensions: parseSettingsBatch(stage.structured, { codes, maxOutputBytes: inv.run.limits.maxOutputBytes, kinds }).dimensions, childSessionId: stage.childSessionId }
     }
     let chosen: { readonly dimensions: SettingsBatchOutput['dimensions']; readonly childSessionId: CapturedStage['childSessionId'] } | undefined
-    const batchKey = `settings/batch/${codes.join('-')}/draft`
+    const batchKey = refreshKey(`settings/batch/${codes.join('-')}/draft`, token)
     try { chosen = await this.admitted(inv, 'Settings batch', repair => repair === 0 ? batchKey : `${batchKey}/repair/${repair}`, runOne) }
     catch (cause) {
       if (count === 1 || !(cause instanceof WritingError) || !cause.message.startsWith('Settings batch repair limit')) throw cause
@@ -1257,11 +1356,11 @@ export class WritingRunner {
     return chosen
   }
 
-  private async reviewSettingsBatch(inv: Invocation, plan: ReturnType<typeof planSettings>, collection: ArtifactRef): Promise<readonly SettingsConsistencyIssue[]> {
+  private async reviewSettingsBatch(inv: Invocation, plan: ReturnType<typeof planSettings>, collection: ArtifactRef, collectionKey: string): Promise<readonly SettingsConsistencyIssue[]> {
     const codes = [...plan.selectedCodes]
     const bodies = this.dimensionBodies(inv, codes)
     const brief = this.service.getNovel(inv.actor, inv.run.novelId).brief
-    return this.admitted(inv, 'Settings consistency', repair => `settings/collection/0/review/${repair}`, async (key, validationError) => {
+    return this.admitted(inv, 'Settings consistency', repair => `${collectionKey}/review/${repair}`, async (key, validationError) => {
       const stage = await this.stage(inv, key, 'settings', [brief, collection], {
         batch: 'consistency', codes, ...(validationError === null ? {} : { validationError }),
         ...(promptVersionOf(inv.run) >= 21 ? { catalog: batchCatalog(codes) } : {}),
@@ -1270,10 +1369,10 @@ export class WritingRunner {
     })
   }
 
-  private async repairSettings(inv: Invocation, plan: ReturnType<typeof planSettings>, issues: readonly SettingsConsistencyIssue[], brief: ArtifactRef): Promise<void> {
+  private async repairSettings(inv: Invocation, plan: ReturnType<typeof planSettings>, issues: readonly SettingsConsistencyIssue[], brief: ArtifactRef, token: string | undefined): Promise<void> {
     const named = plan.layers.flat().filter(code => issues.some(issue => issue.dimension === code) && !isOpenChecklistCode(code))
     for (const code of plan.layers.flat()) {
-      if (issues.some(issue => issue.dimension === code) && isOpenChecklistCode(code)) await this.dimension(inv, code, 1, [])
+      if (issues.some(issue => issue.dimension === code) && isOpenChecklistCode(code)) await this.dimension(inv, code, 1, [], undefined, token)
     }
     if (named.length === 0) return
     const planId = await this.ensureSettingsResearch(inv, brief)
@@ -1281,7 +1380,7 @@ export class WritingRunner {
     for (const codes of groups) {
       const relevant = issues.filter(issue => codes.includes(issue.dimension))
       const kinds = dimensionKinds(codes)
-      const repairKey = `settings/repair/${codes.join('-')}`
+      const repairKey = refreshKey(`settings/repair/${codes.join('-')}`, token)
       const captured = await this.admitted(inv, 'Settings repair', repair => repair === 0 ? repairKey : `${repairKey}/repair/${repair}`, async (key, validationError) => {
         const stage = await this.stage(inv, key, 'settings', this.draftRefs(inv, codes), {
           batch: 'repair', codes, issues: relevant, ...(validationError === null ? {} : { validationError }),
@@ -1292,7 +1391,7 @@ export class WritingRunner {
       // One repair batch may name an ancestor and a dimension below it. Saving the ancestor makes every dependent stale,
       // and a sibling's `settingsInputs` refuses a stale dependency, so the batch is saved in dependency order with the
       // stale heads re-bound before each save. The batch keeps one model call and one request-key prefix.
-      const keyOf = (code: string): string => `settings/repair/${codes.join('-')}/save/${code}`
+      const keyOf = (code: string): string => refreshKey(`settings/repair/${codes.join('-')}/save/${code}`, token)
       for (const code of plan.layers.flat()) {
         if (!codes.includes(code)) continue
         await this.restabilizeSettings(inv, planId)
@@ -1471,9 +1570,9 @@ export class WritingRunner {
     return item.artifact
   }
 
-  private async dimension(inv: Invocation, code: string, round: number, crossFeedback: ArtifactRef[], revision?: NonNullable<WritingRun['revision']>): Promise<void> {
+  private async dimension(inv: Invocation, code: string, round: number, crossFeedback: ArtifactRef[], revision?: NonNullable<WritingRun['revision']>, token?: string): Promise<void> {
     const old = this.service.getSettings(inv.actor, inv.run.novelId).applied.find(item => item.dimensionCode === code)
-    const key = revision === undefined ? `settings/${round}/${code}` : `revision/${revision.baseArtifactId}/settings/${code}`
+    const key = revision === undefined ? refreshKey(`settings/${round}/${code}`, token) : `revision/${revision.baseArtifactId}/settings/${code}`
     const completed = this.runs.get(inv.actor, inv.run.id).attempts.some(attempt => attempt.key.startsWith(`${key}/candidate/`) && attempt.childSessionId === old?.childSessionId)
     if (old !== undefined && !old.stale && revision === undefined && (round === 0 || completed)) return
     const dimension = settingsCatalog.find(item => item.code === code)
@@ -2971,7 +3070,7 @@ function uniqueRefs(refs: readonly ArtifactRef[]): ArtifactRef[] {
  * A version-24 pitch card is a few hundred characters and is prepended, so this budget still shows the hook card, the
  * story overview and a substantial run of chapter beats. Longer text is cut from the end, which keeps the card on screen.
  */
-const MAX_APPROVAL_SUMMARY_CHARS = 3600
+const MAX_APPROVAL_SUMMARY_CHARS = 5600
 /** Most chapter-outline identities named in one approval hint; the rest stay readable through story_get_manuscript. */
 const MAX_HINT_ARTIFACTS = 40
 
@@ -2982,6 +3081,15 @@ const MAX_HINT_ARTIFACTS = 40
  */
 export function effectiveOutlinePause(run: Pick<WritingRun, 'executionLimits'>): OutlineReviewPause {
   return run.executionLimits.outlineReviewPause ?? 'none'
+}
+
+/**
+ * @param run - Any run, new or stored.
+ * @returns The chapter-rhythm preset it captured. A run stored before the field existed is `custom`, so a historical
+ * run is never silently given the new default preset or its recommended word range.
+ */
+export function effectivePacingPreset(run: Pick<WritingRun, 'executionLimits'>): PacingPreset {
+  return run.executionLimits.pacingPreset ?? 'custom'
 }
 
 /**
@@ -3082,6 +3190,67 @@ function clampApprovalSummary(text: string): string {
  * @param artifactId - Exact applied book outline the author may revise.
  * @returns Chinese instructions the parent Agent follows: present the story, invite a revision, then resume.
  */
+/** Core rules shown first in a settings approval summary, when those dimensions were actually applied. */
+const SETTINGS_CORE_CODES = ['a1', 'a2', 'a3', 'a4', 'a5', 'g1', 'g2', 'c1', 'd1'] as const
+/** Cast dimensions gathered into the character section of a settings approval summary. */
+const SETTINGS_CHARACTER_CODES = ['e1', 'e2', 'e3', 'e4', 'e5', 'e6'] as const
+/** Characters named in one settings next-step hint; the rest stay readable through story_get_settings. */
+const MAX_SETTINGS_HINT_DIMENSIONS = 24
+
+/**
+ * @param base - First-pass settings key.
+ * @param token - Refresh fingerprint, absent when the inputs are still the first-pass inputs.
+ * @returns `base` unchanged for an unchanged crash resume, or `base` plus the fingerprint after a revision.
+ */
+function refreshKey(base: string, token: string | undefined): string {
+  return token === undefined ? base : `${base}/in-${token}`
+}
+
+function dimensionName(code: string): string {
+  return settingsCatalog.find(item => item.code === code)?.name ?? code
+}
+
+function orderedDimensionCodes(present: readonly string[], preferred: readonly string[]): string[] {
+  const front = preferred.filter(code => present.includes(code))
+  return [...front, ...present.filter(code => !front.includes(code))]
+}
+
+function parsedCharacterSheet(text: { readonly markdown: string }, maxCharacters: number): CharacterSheet | undefined {
+  try { return parseCharacterSheet(text.markdown, { maxCharacters }) }
+  catch { return undefined }
+}
+
+function formatCharacterSheet(sheet: CharacterSheet): string {
+  const lines = ['| 角色 | 身份 | 欲望/恐惧/缺陷 | 误读框架与反差 | 出场章 |', '| --- | --- | --- | --- | --- |']
+  for (const core of sheet.core) {
+    const motive = [core.want, core.fear, core.flaw].filter(item => item.length > 0).join(' / ')
+    const contrast = [core.misread, core.contrast].filter(item => item.length > 0).join('；')
+    const chapters = core.chapters.length === 0 ? '未定' : core.chapters.join('、')
+    lines.push(`| ${oneLine(core.name)} | ${oneLine(core.role)} | ${oneLine(motive)} | ${oneLine(contrast)} | ${chapters} |`)
+  }
+  return lines.join('\n')
+}
+
+function settingsProseExcerpt(text: { readonly markdown: string; readonly facts: readonly string[] }): string {
+  const withoutTables = text.markdown.split(/\r?\n/u).filter(line => !line.trim().startsWith('|')).join('\n')
+  const stripped = withoutTables.replace(/^#{1,6}\s+/gmu, '').replace(/[`*_>#-]/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const prose = stripped.length > 0 ? stripped : text.facts.map(fact => fact.trim()).filter(item => item.length > 0).join(' ')
+  const characters = [...prose]
+  return characters.length <= 280 ? prose : `${characters.slice(0, 280).join('')}…`
+}
+
+/**
+ * @param runId - Paused write run the author resumes.
+ * @param dimensions - Applied settings dimensions, in plan order.
+ * @returns Chinese instructions: present the summary, invite a revision of a named dimension, then resume.
+ */
+function settingsNextStep(runId: RunId, dimensions: readonly { readonly code: string; readonly name: string; readonly artifactId: ArtifactId }[]): string {
+  const shown = dimensions.slice(0, MAX_SETTINGS_HINT_DIMENSIONS)
+  const map = shown.map(item => `${item.code}(${item.name}): ${item.artifactId}`).join('；')
+  const more = dimensions.length > shown.length ? `（只列出前 ${shown.length} 个，其余维度的 artifactId 用 story_get_settings 读取）` : ''
+  return `核心设定与主要人物已生成，尚未开始全书大纲。请先用自然、好读的中文把 awaitingApproval.summary 里的核心设定与主要人物作用表完整呈现给用户，不要输出原始 JSON 或机器字段名。然后主动询问用户是否有设定、系统成长规则、或人物定位/去留需要调整，优先使用 ask_user_question 或清晰选项。可修订维度：${map}${more}。若要修订某一维，调用 story_revise，baseArtifactId 用该维的 artifactId，instructions 写清具体修改要求。用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续生成全书大纲。`
+}
+
 function bookOutlineNextStep(runId: RunId, artifactId: ArtifactId): string {
   return `全书大纲已通过系统审核并应用。请先用自然、好读的中文把 awaitingApproval.summary 里的卖点与钩子（若有）、故事简介与分章剧情梗概完整呈现给用户，不要改写成结构术语，也不要只给一句摘要。然后请用户确认：如果用户提出修改意见，调用 story_revise，baseArtifactId 用本次已应用的全书大纲 ${artifactId}，instructions 写清具体修改要求，修订通过后再次呈现新的大纲并重新征求确认；用户确认满意后，调用 story_resume，runId 为 ${runId}，retryUnknown 为 false，继续规划章节大纲并写作正文。`
 }
