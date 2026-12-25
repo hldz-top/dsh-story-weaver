@@ -211,9 +211,15 @@ function readVoice(row: readonly string[], index: number): CharacterVoice {
 }
 
 function readFrame(name: string, value: string): MisreadFrame {
-  if ((MISREAD_FRAMES as readonly string[]).includes(value)) return value as MisreadFrame
-  if (value.startsWith('其它:')) {
-    const note = value.slice('其它:'.length)
+  const trimmed = value.trim()
+  if ((MISREAD_FRAMES as readonly string[]).includes(trimmed)) return trimmed as MisreadFrame
+  // Models sometimes annotate a standard frame ("利益：怕赔本") even though only the bare label is valid.
+  // Normalize that to the bare frame instead of failing the whole settings card.
+  for (const frame of MISREAD_FRAMES) {
+    if (trimmed.startsWith(`${frame}:`) || trimmed.startsWith(`${frame}：`)) return frame
+  }
+  if (trimmed.startsWith('其它:') || trimmed.startsWith('其它：')) {
+    const note = trimmed.slice('其它:'.length)
     const length = [...note].length
     if (note.trim().length === 0 || length > 10) {
       reject(`Character ${quoteName(name)} field 误读框架 is ${JSON.stringify(value)}; expected 利益, 礼法, 逻辑, 技艺, or 生计, or 其它: followed by 1 to 10 characters.`)

@@ -40,6 +40,15 @@ it('parses three characters from the two tables', () => {
   expect(parsed.voice[2]).toMatchObject({ lexicon: ['不服', '试探', '剑'], addressForProtagonist: '前辈', selfReference: '我', mannerism: '按剑', forbidden: '当众示弱' })
 })
 
+it('normalizes an annotated standard misread frame to its bare label', () => {
+  const parsed = parseCharacterSheet(sheet([
+    { name: '云望舒', frame: '利益：怕赔本' },
+    { name: '苏清鸢', frame: '其它：怕输' },
+  ]))
+  expect(parsed.core[0]?.misread).toBe('利益')
+  expect(parsed.core[1]?.misread).toBe('其它:怕输')
+})
+
 it('names the character and the field for each structural defect', () => {
   expect(messageOf(`${voiceHead}\n${voice('苏清鸢')}`)).toContain('苏清鸢')
   expect(messageOf([
