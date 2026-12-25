@@ -26,6 +26,10 @@ kind: "package-bundle"
 
 > 在线体验真实成稿档案：[打开《我靠运气当上了最强长老》互动 HTML 阅读档案（3 章完整示例）](https://hldz-top.github.io/dsh-story-weaver/demo/strongest-elder.html)
 
+| 离线 HTML 阅读档案 · 鲸蓝深潜暗夜 | 离线 HTML 阅读档案 · 日间素雅主题 |
+| --- | --- |
+| ![Story Weaver 暗夜阅读档案首页](assets/screenshots/04-archive-hero.png) | ![Story Weaver 日间阅读档案首页](assets/screenshots/08-archive-light.png) |
+
 | 开书前多轮「头脑风暴」与方案推荐 | 设定/大纲/章纲三级确认卡点与实时创作进度 |
 | --- | --- |
 | ![Story Weaver 开书前多轮头脑风暴](assets/screenshots/09-brainstorm.jpg) | ![Story Weaver 三级确认卡点与实时进度](assets/screenshots/10-checkpoint-resume.jpg) |
@@ -33,10 +37,6 @@ kind: "package-bundle"
 | 原生六环节模型与思考强度设置页 | 实时任务进度面板与当前模型展示 |
 | --- | --- |
 | ![Story Weaver 设置页](assets/screenshots/02-settings.png) | ![Story Weaver 实时任务进度面板](assets/screenshots/05-run-progress.png) |
-
-| 离线 HTML 阅读档案 · 鲸蓝深潜暗夜 | 离线 HTML 阅读档案 · 日间素雅主题 |
-| --- | --- |
-| ![Story Weaver 暗夜阅读档案首页](assets/screenshots/04-archive-hero.png) | ![Story Weaver 日间阅读档案首页](assets/screenshots/08-archive-light.png) |
 
 | 多源动态交互人物关系网 | 沉浸正文阅读模式与章节目录 |
 | --- | --- |
