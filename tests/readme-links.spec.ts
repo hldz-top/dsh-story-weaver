@@ -17,6 +17,8 @@ const SCREENSHOTS = [
   '06-archive-reader.png',
   '07-archive-outline.png',
   '08-archive-light.png',
+  '09-brainstorm.jpg',
+  '10-checkpoint-resume.jpg',
 ] as const
 const SCREENSHOT_LINKS = SCREENSHOTS.map(file => `${SCREENSHOT_DIR}/${file}`)
 const ICON_PATH = 'assets/icon-256.png'
