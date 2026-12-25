@@ -30,6 +30,10 @@ export const CHAPTER_END_HOOK_PASS = 60
 export const SHORT_PARAGRAPH_TARGET = 0.6
 /** Reader-friendly prose usually keeps dialogue at or above this share of Han characters. */
 export const DIALOGUE_TARGET = 0.15
+/** Dialogue above this share starts reading like a bare script lacking spatial and interior grounding. */
+export const DIALOGUE_UPPER_TARGET = 0.35
+/** Minimum combined Han characters for a contiguous non-dialogue interiority pause block. */
+export const INTERIORITY_BLOCK_HAN = 120
 /** Share of chapters that should end on a real hook for a serialized reading rhythm. */
 export const CHAPTER_END_HOOK_RATE_TARGET = 0.6
 /** Chapter totals within this coefficient of variation are consistent. */
@@ -89,6 +93,12 @@ export interface ChapterPacingMetrics {
   readonly longestParagraphHan: number
   /** Paragraphs at or above {@link DENSE_EXPOSITION_HAN} with little dialogue or action. */
   readonly denseExpositionParagraphs: number
+  /** Distinct non-visual sensory cues (smell, sound, touch, bodily sensation) detected in this chapter. */
+  readonly nonVisualSensoryHits: number
+  /** Count of distinct non-visual sensory channels present in this chapter (0–4). */
+  readonly nonVisualSensoryChannels: number
+  /** Count of contiguous non-dialogue interiority pause blocks (≥{@link INTERIORITY_BLOCK_HAN} Han) in this chapter. */
+  readonly interiorityBlocks: number
   /** Chapter-end hook score, 0–100. Higher is a stronger cliffhanger. */
   readonly endHookScore: number
   readonly endHookGrade: PacingGrade
@@ -102,6 +112,10 @@ export interface ReadabilityReport {
   readonly grade: PacingGrade
   readonly shortParagraphRatio: number
   readonly dialogueRatio: number
+  /** Share of chapters that carry grounded non-visual sensory cues, 0–1. */
+  readonly nonVisualSensoryRate: number
+  /** Share of chapters that carry at least one interiority pause block, 0–1. */
+  readonly interiorityChapterRate: number
   /** Share of chapters whose end hook reaches {@link CHAPTER_END_HOOK_PASS}, 0–1. */
   readonly chapterEndHookRate: number
   readonly averageParagraphHan: number
@@ -135,11 +149,18 @@ const HAN = /[\u3400-\u4dbf\u4e00-\u9fff]/u
 const DIALOGUE = /「[^」\n]*」|“[^”\n]*”/gu
 
 /** Physical movement that puts the reader in a scene now. */
-const ACTION_CUES = /推开|推门|撞开|冲进|冲出|拽住|扯住|抓住|握住|攥紧|捏住|拔出|拔腿|抽出|砍下|劈开|砸碎|踹开|逃出|追上|扑向|扑倒|甩开|夺过|按住|掀翻|踢开|踏进|转身|退后|逼近|抬手|扣住|低头|抬头|皱眉|咬牙|冷笑|低喝|沉声|吼道|喊道|叫道|翻窗|破门|拉开|冲上|闪身|跪|摔倒|撞上|拦住|挡在|奔向|追出|摸出|掏出|砸|摔|扯|拽|推|抓|拔|劈|砍|踢|踹|扑|甩|按|掀|握|攥/u
+const ACTION_CUES = /推开|推门|撞开|冲进|冲出|拽住|扯住|抓住|握住|攥紧|捏住|拔出|拔腿|抽出|砍下|劈开|砸碎|踹开|逃出|追上|扑向|扑倒|甩开|夺过|按住|掀翻|踢开|踏进|转身|退后|逼近|抬手|扣住|低头|抬头|皱眉|咬牙|冷笑|低喝|沉声|吼道|喊道|叫道|翻窗|破门|拉开|冲上|闪身|跪|摔倒|撞上|拦住|挡在|奔向|追出|摸出|掏出|砸|摔|扯|拽|推|抓|拔|劈|砍|踢|踹|扑|甩|按|掀|握|攥|踩|敲|递|伸手|擦|掰|叠|折/u
 /** Pressure, opposition, reversal or cost that makes a scene dramatic. */
 const CONFLICT_CUES = /不许|不能|不敢|别动|否则|威胁|逼问|逼|质问|怒|冷声|冷笑|讥|讽|嘲|羞辱|滚|求饶|抢|夺|欠|债|退婚|离婚|逐出|开除|封杀|陷阱|骗|误会|拒绝|反对|冲突|争执|吵|打|杀|刀|枪|血|伤|死|报警|举报|告发|判决|条件|交易|代价|筹码|赌|输|赢|怕|恐惧|紧张|危机|危险|来不及|只剩|倒计时|不可能|凭什么|竟然|竟|居然|反而|却|可是|然而|突然|没想到|谁知|原来/u
 /** Concrete sensory detail that grounds an opening in a body and a place. */
-const SENSORY_DETAIL = /血|腥|汗|痛|抖|麻|烫|冰|凉|湿|闷|香|臭|响|亮|暗|雾|烟|雨|雪|冷|热|硬|软|刺|酸|苦|甜|咸|粗糙|光滑|脚步声|钟声|门铃|光|影|风/u
+const SENSORY_DETAIL = /血|腥|汗|痛|抖|麻|烫|冰|凉|湿|闷|香|臭|响|亮|暗|雾|烟|雨|雪|冷|热|硬|软|刺|酸|苦|甜|咸|粗糙|光滑|脚步声|钟声|门铃|光|影|风|锈|油|馊|灰|晒|黏|发白/u
+/** Non-visual sensory channels for organic texture diagnostics (no fixed quota). */
+const SMELL_CUES = /味儿|气味|臭|腥|香|馊|霉|焦油|油烟|油条烟|烟味|锈味|铜锈|机油|酒气|血腥|汗味|墨粉|青汁|汽油|炭烟|潮气|八角|辣椒|面粉|发酸|发腻|呛/u
+const SOUND_CUES = /噼啪|嗡嗡|哐当|哐哐|咣|啪嗒|吱呀|哗啦|砰砰|窸窣|算盘|喇叭|知了|压缩机|脚步声|钟声|门铃|笑声|哭声|咳|喘|响|敲|拍|摔|磕|响起|静得/u
+const TOUCH_CUES = /烫手|发烫|发凉|冰凉|凉气|潮湿|汗湿|湿透|黏腻|黏鞋|粗糙|磨手|硌脚|硌腰|勒进|扎|蛰|洇软|发软|打滑|光滑|发硬|沉甸甸|热风|冷气|热浪|闷热/u
+const BODY_CUES = /汗|饿|胃里|腰眼|脊沟|手心|掌心|指尖|虎口|后槽牙|腮帮|喉咙|嗓子|胸口|膝盖|脚趾|耳根|眼皮|脑仁|发酸|发麻|发紧|发抖|抽搐|眼前一黑|直抽|顶胃|发黏|发烧|痛|疼/u
+/** Free indirect discourse, memory, self-weighing and interior struggle cues. */
+const INTERIORITY_CUES = /心里|心口|心头|想起|记得|那天|那年|当年|以前|从前|昨晚|算账|算盘|盘算|权衡|划算|凭什么|偏偏|憋屈|委屈|亏欠|心虚|难堪|羞耻|体面|自嘲|忍不住|不由得|暗自|嘴上|面上|论理|按理|宁可|哪怕|万一|可他|可她|明白|醒悟|舍不得|后悔|庆幸|底线|说不清/u
 /** A number with a unit, which reads as a fact rather than a mood. */
 const NUMERIC_DETAIL = /[0-9]+(?:\.\d+)?|[零一二三四五六七八九十百千万亿两半]+(?:秒|分钟|小时|天|日|年|岁|米|公里|步|层|级|块|元|针|刀|口|人|次|遍|度|斤|分|刻|成|倍|尺|寸|万|亿|名|条|张|件|把|辆|间|座|只|匹|根|枚|颗|滴|缕|阵|场|声|页|章|卷|里|丈)/u
 /** Abstract world-building vocabulary that reads as a prologue dump before any scene. */
@@ -256,6 +277,12 @@ export function chapterPacingAdvisory(chapter: PacingChapterInput): readonly str
   else if (analyzed.metrics.dialogueRatio < DIALOGUE_TARGET) {
     notes.push(`第${number}章对话占比 ${percentText(analyzed.metrics.dialogueRatio)}，建议把部分说明改成人物对话，让信息带着冲突出现。`)
   }
+  else if (analyzed.metrics.dialogueRatio > DIALOGUE_UPPER_TARGET) {
+    notes.push(`第${number}章对话占比 ${percentText(analyzed.metrics.dialogueRatio)}（高于 35%），偏像对白剧本，建议在换场与情绪节点补两三句简约空间白描与人物内心。`)
+  }
+  if (notes.length < 2 && analyzed.metrics.hanChars >= 600 && analyzed.metrics.nonVisualSensoryHits < 2) {
+    notes.push(`第${number}章非视觉感官偏薄，建议依场景自然带入气味、声音、触感或身体体感，增强代入感。`)
+  }
   if (notes.length === 0 && analyzed.denseParagraphs > 0) {
     notes.push(`第${number}章有 ${analyzed.denseParagraphs} 段超过 ${DENSE_EXPOSITION_HAN} 字的连续说明，建议拆成对话与动作。`)
   }
@@ -304,6 +331,8 @@ function analyzeChapter(chapter: ChapterText): AnalyzedChapter {
   const shortParagraphs = counts.filter(value => value <= MOBILE_PARAGRAPH_HAN).length
   const dialogueHan = countHanChars(dialogueMatches(chapter.text).join(''))
   const denseParagraphs = prose.filter(paragraph => isDenseExposition(paragraph)).length
+  const sensory = analyzeNonVisualSensory(chapter.text)
+  const interiorityBlocks = countInteriorityBlocks(prose)
   const endHook = analyzeEndHook(chapter.text)
   return {
     chapter,
@@ -322,11 +351,53 @@ function analyzeChapter(chapter: ChapterText): AnalyzedChapter {
       averageParagraphHan: prose.length === 0 ? 0 : Math.round(hanChars / prose.length),
       longestParagraphHan: counts.length === 0 ? 0 : Math.max(...counts),
       denseExpositionParagraphs: denseParagraphs,
+      nonVisualSensoryHits: sensory.hits,
+      nonVisualSensoryChannels: sensory.channels,
+      interiorityBlocks,
       endHookScore: endHook.score,
       endHookGrade: pacingGrade(endHook.score),
       endHookDetail: endHookDetail(endHook),
     },
   }
+}
+
+function analyzeNonVisualSensory(text: string): { readonly hits: number; readonly channels: number } {
+  const smell = cueVariety(text, SMELL_CUES)
+  const sound = cueVariety(text, SOUND_CUES)
+  const touch = cueVariety(text, TOUCH_CUES)
+  const body = cueVariety(text, BODY_CUES)
+  const channels = (smell > 0 ? 1 : 0) + (sound > 0 ? 1 : 0) + (touch > 0 ? 1 : 0) + (body > 0 ? 1 : 0)
+  return { hits: smell + sound + touch + body, channels }
+}
+
+/**
+ * Count contiguous non-dialogue interiority pause blocks.
+ * Modern mobile prose often splits a 150–300 character interior pause across 2–4 short breathing paragraphs, so
+ * adjacent low-dialogue paragraphs are grouped before checking length and interiority/body cues.
+ */
+function countInteriorityBlocks(paragraphs: readonly string[]): number {
+  let blocks = 0
+  let runHan = 0
+  let runText = ''
+  const flush = (): void => {
+    if (runHan >= INTERIORITY_BLOCK_HAN) {
+      const interior = cueVariety(runText, INTERIORITY_CUES)
+      const body = cueVariety(runText, BODY_CUES)
+      if (interior >= 2 || (interior >= 1 && body >= 2)) blocks += 1
+    }
+    runHan = 0
+    runText = ''
+  }
+  for (const paragraph of paragraphs) {
+    const han = countHanChars(paragraph)
+    if (han === 0) { flush(); continue }
+    const dialogueHan = countHanChars(dialogueMatches(paragraph).join(''))
+    if (dialogueHan / han >= 0.35) { flush(); continue }
+    runHan += han
+    runText = runText.length === 0 ? paragraph : `${runText}\n${paragraph}`
+  }
+  flush()
+  return blocks
 }
 
 function analyzeOpening(chapter: ChapterText | undefined): OpeningAnalysis {
@@ -338,11 +409,11 @@ function analyzeOpening(chapter: ChapterText | undefined): OpeningAnalysis {
   const dialogue = dialogueMatches(window).length > 0
   const abstract = cueVariety(window, ABSTRACT_CUES)
   const firstParagraphHan = countHanChars(chapter.paragraphs[0] ?? '')
-  const wallOfText = firstParagraphHan > 200 && action === 0 && !dialogue ? 12 : 0
+  const wallOfText = firstParagraphHan > 200 && action === 0 && !dialogue && concrete < 4 ? 12 : 0
   const score = clamp(0, 100, Math.round(15
     + Math.min(28, action * 7)
     + Math.min(24, conflict * 8)
-    + Math.min(14, concrete * 5)
+    + Math.min(26, concrete * 4)
     + (dialogue ? 8 : 0)
     - Math.min(36, abstract * 9)
     - wallOfText))
@@ -391,7 +462,13 @@ function isDenseExposition(paragraph: string): boolean {
   const han = countHanChars(paragraph)
   if (han < DENSE_EXPOSITION_HAN) return false
   const dialogueHan = countHanChars(dialogueMatches(paragraph).join(''))
-  return dialogueHan / han < 0.08 && cueVariety(paragraph, ACTION_CUES) < 2
+  if (dialogueHan / han >= 0.08 || cueVariety(paragraph, ACTION_CUES) >= 2) return false
+  // Distinguish abstract setting/rule dumps from grounded sensory sketching or free-indirect interiority.
+  if (cueVariety(paragraph, ABSTRACT_CUES) >= 2) return true
+  const nonVisual = analyzeNonVisualSensory(paragraph)
+  if (nonVisual.hits >= 3 && nonVisual.channels >= 2) return false
+  if (cueVariety(paragraph, INTERIORITY_CUES) >= 2) return false
+  return true
 }
 
 function analyzeEndHook(text: string): EndHookAnalysis {
@@ -474,7 +551,7 @@ function goldenReport(
 function readabilityReport(analyzed: readonly AnalyzedChapter[]): ReadabilityReport {
   if (analyzed.length === 0) {
     return {
-      score: 0, grade: '待优化', shortParagraphRatio: 0, dialogueRatio: 0, chapterEndHookRate: 0,
+      score: 0, grade: '待优化', shortParagraphRatio: 0, dialogueRatio: 0, nonVisualSensoryRate: 0, interiorityChapterRate: 0, chapterEndHookRate: 0,
       averageParagraphHan: 0, longestParagraphHan: 0, chapterWordConsistency: 1, pacingTrend: '平稳', averageChapterHan: 0,
     }
   }
@@ -484,21 +561,34 @@ function readabilityReport(analyzed: readonly AnalyzedChapter[]): ReadabilityRep
   const hanChars = analyzed.reduce((sum, item) => sum + item.metrics.hanChars, 0)
   const chapterCount = analyzed.length
   const hooks = analyzed.filter(item => item.metrics.endHookScore >= CHAPTER_END_HOOK_PASS).length
+  const sensoryChapters = analyzed.filter(item => item.metrics.nonVisualSensoryHits >= 2).length
+  const interiorityChapters = analyzed.filter(item => item.metrics.interiorityBlocks >= 1).length
   const counts = analyzed.map(item => item.metrics.hanChars)
   const averageChapterHan = Math.round(hanChars / chapterCount)
   const consistency = chapterWordConsistency(counts)
   const shortParagraphRatio = ratio(shortParagraphs, paragraphs)
   const dialogueRatio = ratio(dialogueHan, hanChars)
+  const nonVisualSensoryRate = ratio(sensoryChapters, chapterCount)
+  const interiorityChapterRate = ratio(interiorityChapters, chapterCount)
   const chapterEndHookRate = ratio(hooks, chapterCount)
   const longestParagraphHan = analyzed.reduce((max, item) => Math.max(max, item.metrics.longestParagraphHan), 0)
   const shortScore = clamp(0, 100, Math.round((shortParagraphRatio / SHORT_PARAGRAPH_TARGET) * 100))
-  const dialogueScore = clamp(0, 100, Math.round((dialogueRatio / 0.25) * 100))
-  const score = Math.round(0.35 * shortScore + 0.25 * dialogueScore + 0.25 * chapterEndHookRate * 100 + 0.15 * consistency * 100)
+  const dialogueScore = dialogueBandScore(dialogueRatio)
+  const score = Math.round(
+    0.30 * shortScore
+    + 0.22 * dialogueScore
+    + 0.23 * chapterEndHookRate * 100
+    + 0.13 * consistency * 100
+    + 0.06 * nonVisualSensoryRate * 100
+    + 0.06 * interiorityChapterRate * 100,
+  )
   return {
     score,
     grade: pacingGrade(score),
     shortParagraphRatio,
     dialogueRatio,
+    nonVisualSensoryRate,
+    interiorityChapterRate,
     chapterEndHookRate,
     averageParagraphHan: paragraphs === 0 ? 0 : Math.round(hanChars / paragraphs),
     longestParagraphHan,
@@ -506,6 +596,14 @@ function readabilityReport(analyzed: readonly AnalyzedChapter[]): ReadabilityRep
     pacingTrend: pacingTrendOf(counts),
     averageChapterHan,
   }
+}
+
+/** Band score for dialogue share: 15%–35% is healthy; below 15% or above 35% (bare script) tapers down smoothly. */
+function dialogueBandScore(dialogueRatio: number): number {
+  if (dialogueRatio <= 0) return 0
+  if (dialogueRatio < DIALOGUE_TARGET) return clamp(0, 100, Math.round((dialogueRatio / DIALOGUE_TARGET) * 90))
+  if (dialogueRatio <= DIALOGUE_UPPER_TARGET) return 100
+  return clamp(30, 100, Math.round(100 - ((dialogueRatio - DIALOGUE_UPPER_TARGET) / 0.45) * 70))
 }
 
 function combinedGrade(golden: GoldenThreeReport | null, readability: ReadabilityReport): PacingGrade {
@@ -542,6 +640,16 @@ function buildSuggestions(input: SuggestionInput): readonly string[] {
     const quietest = lowestDialogueChapter(input.analyzed)
     suggestions.push(`对话占比 ${percentText(input.readability.dialogueRatio)}，低于建议的 15%${quietest === null ? '' : `，第${quietest.chapter.chapterNumber}章尤其偏少`}，建议把说明性内容改由人物对话带出，让信息带着冲突出现。`)
   }
+  else if (input.readability.dialogueRatio > DIALOGUE_UPPER_TARGET) {
+    const chattiest = highestDialogueChapter(input.analyzed)
+    suggestions.push(`对话占比 ${percentText(input.readability.dialogueRatio)}，高于建议区间（15–35%）${chattiest === null ? '' : `，第${chattiest.chapter.chapterNumber}章尤为集中`}，读感偏像对白剧本，建议在换场与情绪节点补简约空间白描与人物内心。`)
+  }
+  if (input.readability.nonVisualSensoryRate < 0.6 && input.readability.averageChapterHan >= 600) {
+    suggestions.push(`非视觉感官覆盖率 ${percentText(input.readability.nonVisualSensoryRate)}，建议依场景自然融入气味、声音、触感或身体体感，增强代入感。`)
+  }
+  if (input.readability.interiorityChapterRate < 0.5 && input.readability.averageChapterHan >= 1200) {
+    suggestions.push(`内心停顿覆盖率 ${percentText(input.readability.interiorityChapterRate)}，建议在受辱、抉择或独处节点留出自由间接引语心理呼吸。`)
+  }
   if (input.readability.chapterEndHookRate < CHAPTER_END_HOOK_RATE_TARGET) {
     const flat = input.analyzed
       .filter(item => item.metrics.endHookScore < CHAPTER_END_HOOK_PASS)
@@ -575,6 +683,15 @@ function lowestDialogueChapter(analyzed: readonly AnalyzedChapter[]): AnalyzedCh
     if (lowest === null || item.metrics.dialogueRatio < lowest.metrics.dialogueRatio) lowest = item
   }
   return lowest
+}
+
+function highestDialogueChapter(analyzed: readonly AnalyzedChapter[]): AnalyzedChapter | null {
+  let highest: AnalyzedChapter | null = null
+  for (const item of analyzed) {
+    if (item.metrics.hanChars === 0) continue
+    if (highest === null || item.metrics.dialogueRatio > highest.metrics.dialogueRatio) highest = item
+  }
+  return highest
 }
 
 function farthestChapter(analyzed: readonly AnalyzedChapter[], averageHan: number): AnalyzedChapter | null {

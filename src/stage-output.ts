@@ -255,6 +255,15 @@ const cliffhangerField = text.optional().describe('Unresolved closing beat for t
 export const scenePayoffShape = {
   payoff: text.optional().describe('Core reader hook, comedy gag or payoff landing in this scene, plus the opponent or witness concrete reaction/breakdown. One short sentence of about 15–60 characters.'),
 }
+/**
+ * Prompt version 26 optional scene texture anchors. `atmosphere` notes the place plus one or two grounded sensory cues
+ * in 20–40 characters for the body stage to sketch concisely, and `innerBeat` names the protagonist's emotional turning
+ * point in 15–40 characters. Both are concise planning anchors, not body prose. Versions 1–25 never publish them.
+ */
+export const sceneTextureShape = {
+  atmosphere: text.optional().describe('Optional concise place and one or two grounded sensory anchors (about 20–40 characters) for the body stage to sketch briefly.'),
+  innerBeat: text.optional().describe('Optional one-line emotional or interior turning point for the viewpoint character in this scene (about 15–40 characters).'),
+}
 const sceneCard = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text) })).nonempty()
 const sceneCardCast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape })).nonempty()
 /** Prompt version 20 scene with the dramatic skeleton and no cast fields. */
@@ -265,8 +274,12 @@ const sceneCardDramaCast = z.array(z.strictObject({ id: text, purpose: text, act
 const sceneCardV23 = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneDramaShape, ...scenePayoffShape })).nonempty()
 /** Prompt version 23 scene with both the dramatic skeleton, the scene-cast fields and the payoff. */
 const sceneCardV23Cast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape })).nonempty()
-/** Admission scene shape: every historical field plus the optional version-23 payoff, so a stored version-23 outline reads back. */
-const sceneCardDramaCastPayoff = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape })).nonempty()
+/** Prompt version 26 scene with the version-23 fields plus optional atmosphere and innerBeat, and no cast fields. */
+const sceneCardV26 = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneDramaShape, ...scenePayoffShape, ...sceneTextureShape })).nonempty()
+/** Prompt version 26 scene with cast, dramatic skeleton, payoff, and optional atmosphere and innerBeat. */
+const sceneCardV26Cast = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape, ...sceneTextureShape })).nonempty()
+/** Admission scene shape: every historical field plus optional version-23 payoff and version-26 texture anchors. */
+const sceneCardDramaCastPayoff = z.array(z.strictObject({ id: text, purpose: text, action: text, obligationIds: z.array(text), ...sceneCastShape, ...sceneDramaShape, ...scenePayoffShape, ...sceneTextureShape })).nonempty()
 /** Optional free-text state list (prompt version 2). No enums, so a loose note never costs a repair attempt. */
 const stateNotes = z.array(text).optional()
 /** Prompt versions 2–6 publish this schema. `targetWords` stays between `title` and `throughLine`, as in the frozen schema. */
@@ -311,7 +324,19 @@ export const chapterOutlineSchemaV23Hook = chapterOutlineSchemaV15.extend({ clif
 export const chapterOutlineSchemaV23Cast = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23Cast })
 /** Version 23 with hook rotation and scene cast. */
 export const chapterOutlineSchemaV23HookCast = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV23Cast })
-/** Admission accepts a historical `targetWords`, optional hookType, optional scene cast fields, the version-20 drama fields and the version-23 payoff. */
+/**
+ * Version 26 publications. Each keeps every version-23 field and adds optional per-scene `atmosphere` and `innerBeat`.
+ * `hookRotation` and `sceneCast` stay orthogonal: exactly one of the four is published.
+ * Versions 1–25 never publish `atmosphere` or `innerBeat`.
+ */
+export const chapterOutlineSchemaV26 = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV26 })
+/** Version 26 with hook rotation and without scene cast. */
+export const chapterOutlineSchemaV26Hook = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV26 })
+/** Version 26 with scene cast and without hook rotation. */
+export const chapterOutlineSchemaV26Cast = chapterOutlineSchemaV7.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV26Cast })
+/** Version 26 with hook rotation and scene cast. */
+export const chapterOutlineSchemaV26HookCast = chapterOutlineSchemaV15.extend({ cliffhanger: cliffhangerField, scenes: sceneCardV26Cast })
+/** Admission accepts a historical `targetWords`, optional hookType, optional scene cast fields, version-20 drama, version-23 payoff and version-26 texture anchors. */
 const chapterOutlineSchema = inputsSchema.extend({
   chapterNumber: z.number().int().positive(), title: text, targetWords: targetWords.optional(), throughLine: text,
   constraints: z.array(text), obligations: z.array(obligationSchema), scenes: sceneCardDramaCastPayoff, stateNotes,
@@ -355,17 +380,38 @@ export const continuitySchemaV14 = inputsSchema.extend({
  */
 const hookTypeField = z.enum(HOOK_TYPES).optional().describe('Closing hook copied from the chapter outline. Omit it when the outline did not set one.')
 const plantsField = z.array(foreshadowPlantSchema).optional().describe('Optional foreshadowing ledger. Omit it when this chapter carries and plants nothing.')
+/** Version 26 cross-chapter sensory place anchor written or updated by this chapter's actual prose. */
+export const placeAnchorSchema = z.strictObject({
+  place: text.describe('Name of a recurring location shown in this chapter.'),
+  sensory: text.describe('Concise recurring sensory anchors or signature objects shown here (smell, sound, touch, key prop).'),
+})
+/** Version 26 cross-chapter character detail, physical tell, new minor fact or already-used flashback from this chapter. */
+export const characterDetailSchema = z.strictObject({
+  name: text.describe('Character name.'),
+  detail: text.describe('Concise habit, physical tell, minor established detail or flashback already used in prose so later chapters stay consistent and avoid verbatim repetition.'),
+})
+const placeAnchorsField = z.array(placeAnchorSchema).optional().describe('Optional recurring location sensory anchors newly established or updated by this chapter. Omit when none.')
+const characterDetailsField = z.array(characterDetailSchema).optional().describe('Optional character physical tells, minor facts or already-used flashbacks established by this chapter. Omit when none.')
 /** Version 15 continuity with plants and without hookType. */
 export const continuitySchemaPlants = continuitySchemaV14.extend({ plants: plantsField })
 /** Version 15 continuity with hookType and without plants. */
 export const continuitySchemaHook = continuitySchemaV14.extend({ hookType: hookTypeField })
-/**
- * Admission, and the schema version 15 publishes when both switches are on.
- * `plants` and `hookType` are optional.
- */
-const continuitySchema = continuitySchemaV14.extend({
+/** Version 15–25 continuity when both plants and hookType are on. Frozen for versions 15–25. */
+export const continuitySchemaV15 = continuitySchemaV14.extend({
   plants: plantsField,
   hookType: hookTypeField,
+})
+/** Version 26 continuity publications: optional placeAnchors and characterDetails added orthogonally to plants and hookType. */
+export const continuitySchemaV26 = continuitySchemaV14.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+export const continuitySchemaV26Plants = continuitySchemaPlants.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+export const continuitySchemaV26Hook = continuitySchemaHook.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+/**
+ * Admission, and the schema version 26 publishes when both plants and hookType are on.
+ * `plants`, `hookType`, `placeAnchors` and `characterDetails` are all optional.
+ */
+const continuitySchema = continuitySchemaV15.extend({
+  placeAnchors: placeAnchorsField,
+  characterDetails: characterDetailsField,
 })
 
 /** Exact immutable source identity declared by a stage output. */
@@ -407,12 +453,21 @@ export const continuitySnapshotSchemaPlants = continuitySnapshotSchemaV14.extend
 })
 /** Version 15 snapshot with hookType and without plants. */
 export const continuitySnapshotSchemaHook = continuitySnapshotSchemaV14.extend({ hookType: hookTypeField })
-/**
- * Admission, and the schema version 15 publishes when both switches are on.
- */
-const continuitySnapshotSchema = continuitySnapshotSchemaV14.extend({
+/** Version 15–25 snapshot when both plants and hookType are on. Frozen for versions 15–25. */
+export const continuitySnapshotSchemaV15 = continuitySnapshotSchemaV14.extend({
   plants: z.array(foreshadowPlantSchema).optional().describe('Optional foreshadowing ledger copied from admitted continuity.'),
   hookType: hookTypeField,
+})
+/** Version 26 snapshot publications with optional cross-chapter sensory place anchors and character details. */
+export const continuitySnapshotSchemaV26 = continuitySnapshotSchemaV14.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+export const continuitySnapshotSchemaV26Plants = continuitySnapshotSchemaPlants.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+export const continuitySnapshotSchemaV26Hook = continuitySnapshotSchemaHook.extend({ placeAnchors: placeAnchorsField, characterDetails: characterDetailsField })
+/**
+ * Admission, and the schema version 26 publishes when both switches are on.
+ */
+const continuitySnapshotSchema = continuitySnapshotSchemaV15.extend({
+  placeAnchors: placeAnchorsField,
+  characterDetails: characterDetailsField,
 })
 /** One reviewed chapter's compact continuity snapshot. */
 export type ContinuitySnapshotOutput = z.infer<typeof continuitySnapshotSchema>
@@ -424,6 +479,10 @@ export const MAX_SNAPSHOT_NOTES = 6
 export const MAX_SNAPSHOT_NAME_CHARS = 40
 /** Host cap on one status or note, in Unicode code points. */
 export const MAX_SNAPSHOT_NOTE_CHARS = 160
+/** Host cap on cross-chapter place sensory anchors and character detail rows carried in one snapshot. */
+export const MAX_SNAPSHOT_ANCHORS = 10
+/** Host cap on one place sensory summary or character detail note, in Unicode code points. */
+export const MAX_SNAPSHOT_ANCHOR_CHARS = 140
 /** An exact excerpt cited by a model output. */
 export type EvidenceCitation = z.infer<typeof citationSchema>
 /** Host-verified text available for exact quotation checks. */
@@ -925,6 +984,22 @@ export function parseContinuitySnapshot(value: unknown, expected: { inputRefs: r
     boundedNote(character.status, MAX_SNAPSHOT_NOTE_CHARS, `status of ${echo(character.name)}`)
   }
   for (const note of [...output.unrecoveredForeshadowing, ...output.usedPlotBridges]) boundedNote(note.note, MAX_SNAPSHOT_NOTE_CHARS, 'snapshot note')
+  if (output.placeAnchors !== undefined) {
+    if (output.placeAnchors.length > MAX_SNAPSHOT_ANCHORS) throw new StageValidationRejection(`Continuity snapshot lists ${output.placeAnchors.length} place anchors; at most ${MAX_SNAPSHOT_ANCHORS}`)
+    unique(output.placeAnchors.map(item => item.place), 'snapshot place anchor')
+    for (const item of output.placeAnchors) {
+      boundedNote(item.place, MAX_SNAPSHOT_NAME_CHARS, `place ${echo(item.place)}`)
+      boundedNote(item.sensory, MAX_SNAPSHOT_ANCHOR_CHARS, `sensory of ${echo(item.place)}`)
+    }
+  }
+  if (output.characterDetails !== undefined) {
+    if (output.characterDetails.length > MAX_SNAPSHOT_ANCHORS) throw new StageValidationRejection(`Continuity snapshot lists ${output.characterDetails.length} character details; at most ${MAX_SNAPSHOT_ANCHORS}`)
+    unique(output.characterDetails.map(item => item.name), 'snapshot character detail')
+    for (const item of output.characterDetails) {
+      boundedNote(item.name, MAX_SNAPSHOT_NAME_CHARS, `character detail ${echo(item.name)}`)
+      boundedNote(item.detail, MAX_SNAPSHOT_ANCHOR_CHARS, `detail of ${echo(item.name)}`)
+    }
+  }
   if (output.plants !== undefined) checkPlantList(output.plants, output.chapterNumber)
   return output
 }

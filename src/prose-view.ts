@@ -58,11 +58,13 @@ export function bodyFeed(kind: string, text: string, chapterNumber: number): str
   // more readable line; an outline without any of these fields keeps the historical feed byte for byte.
   const scenes = outline.data.scenes
   const dramatic = outline.data.cliffhanger !== undefined
-    || scenes.some(scene => scene.pressure !== undefined || scene.turn !== undefined || scene.valueShift !== undefined || scene.payoff !== undefined)
+    || scenes.some(scene => scene.pressure !== undefined || scene.turn !== undefined || scene.valueShift !== undefined || scene.payoff !== undefined || scene.atmosphere !== undefined || scene.innerBeat !== undefined)
   if (dramatic) {
     const lines = [outline.data.title, outline.data.throughLine]
     for (const scene of scenes) {
       lines.push(`### 场景 ${scene.id}`, `目标：${scene.purpose}`)
+      if (scene.atmosphere !== undefined) lines.push(`场景氛围：${scene.atmosphere}`)
+      if (scene.innerBeat !== undefined) lines.push(`内心拐点：${scene.innerBeat}`)
       if (scene.pressure !== undefined) lines.push(`施压与赌注：${scene.pressure}`)
       if (scene.turn !== undefined) lines.push(`受阻升级：${scene.turn}`)
       if (scene.valueShift !== undefined) lines.push(`极性反转：${scene.valueShift}`)
@@ -79,13 +81,19 @@ export function bodyFeed(kind: string, text: string, chapterNumber: number): str
 
 /** Default cap of the version-19 hard-fact card, in Unicode code points. */
 export const SETTINGS_FACT_CARD_CHARS = 2500
+/** Expanded cap used by prompt version 26 so place sensory anchors and character interiority seeds survive alongside hard facts. */
+export const SETTINGS_FACT_CARD_V26_CHARS = 3800
 /** Longest line that may still count as one hard-fact sentence rather than an essay paragraph. */
 const MAX_FACT_LINE_CHARS = 50
+/** Longest texture-anchor line (sensory place cues or character interiority/tells) kept in a version-26 card. */
+const MAX_TEXTURE_LINE_CHARS = 120
 /**
  * A short line that states a fact rather than narrating: it carries a number, a colon, a bracketed name, or a Latin
  * proper noun. A longer paragraph, however factual, is dropped so the card keeps facts and loses the gazetteer prose.
  */
 const SHORT_FACT_LINE = /[\d０-９]|[：:]|[\u4e00-\u9fff]{2,4}[（(]|\b[A-Z][A-Za-z]{1,}\b/u
+/** Keywords identifying concise sensory place anchors or character interiority/habit seeds. */
+const TEXTURE_SEED_LINE = /气味|声音|触感|温度|体感|标志物件|感官|锚点|底色|软肋|愧疚|身体信号|闪回|习惯|说话|外貌|口头禅/u
 
 /** @param text - Any text. @param maxChars - Positive code-point cap. @returns The text cut to the cap without splitting a surrogate pair. */
 function boundedText(text: string, maxChars: number): string {
@@ -100,14 +108,16 @@ function boundedText(text: string, maxChars: number): string {
  * @param markdown - The dimension's stored `contentMarkdown`.
  * @returns The retained lines in their original order.
  */
-function hardFactLines(markdown: string): string[] {
+function hardFactLines(markdown: string, keepTextureSeeds = false): string[] {
   const kept: string[] = []
   const seen = new Set<string>()
   for (const raw of markdown.split(/\r?\n/u)) {
     const line = raw.trim()
     if (line.length === 0 || seen.has(line)) continue
     const structured = /^#{1,3}\s/u.test(line) || /^[-*•]\s/u.test(line) || line.startsWith('|')
-    if (!structured && ([...line].length > MAX_FACT_LINE_CHARS || !SHORT_FACT_LINE.test(line))) continue
+    const chars = [...line].length
+    const textureSeed = keepTextureSeeds && chars <= MAX_TEXTURE_LINE_CHARS && TEXTURE_SEED_LINE.test(line)
+    if (!structured && !textureSeed && (chars > MAX_FACT_LINE_CHARS || !SHORT_FACT_LINE.test(line))) continue
     seen.add(line)
     kept.push(line)
   }
@@ -123,8 +133,9 @@ function hardFactLines(markdown: string): string[] {
  * @param maxChars - Code-point cap of the card. Defaults to {@link SETTINGS_FACT_CARD_CHARS}.
  * @returns The hard-fact card, never longer than `maxChars`.
  */
-export function settingsFactCard(text: string, maxChars = SETTINGS_FACT_CARD_CHARS): string {
+export function settingsFactCard(text: string, maxChars = SETTINGS_FACT_CARD_CHARS, options?: { readonly keepTextureSeeds?: boolean }): string {
   const cap = Number.isSafeInteger(maxChars) && maxChars > 0 ? maxChars : SETTINGS_FACT_CARD_CHARS
+  const keepTextureSeeds = options?.keepTextureSeeds === true
   if (!/^\s*[[{]/u.test(text)) return boundedText(text, cap)
   let parsed: unknown
   try { parsed = JSON.parse(text) } catch { return boundedText(text, cap) }
@@ -145,8 +156,12 @@ export function settingsFactCard(text: string, maxChars = SETTINGS_FACT_CARD_CHA
       if (statement.length > 0 && take(statement)) priority.push(statement)
     }
     const table = dimension.dimensionCode === 'e5' || dimension.dimensionCode === 'e6'
-    for (const line of hardFactLines(dimension.contentMarkdown)) {
+    for (const line of hardFactLines(dimension.contentMarkdown, keepTextureSeeds)) {
       if (table && line.startsWith('|')) { if (take(line)) priority.push(line); continue }
+      if (keepTextureSeeds && TEXTURE_SEED_LINE.test(line) && [...line].length <= MAX_TEXTURE_LINE_CHARS) {
+        if (take(line)) priority.push(line)
+        continue
+      }
       if (take(line)) secondary.push(line)
     }
     return { header, priority, secondary, secondaryTaken: 0 }

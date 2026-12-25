@@ -30,10 +30,10 @@ const frozenV21 = {
 
 describe('version 22 stays rebuildable while version 25 is the new run version', () => {
   it('records version 25 for new runs and keeps every earlier version rebuildable', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(25)
+    expect(CURRENT_PROMPT_VERSION).toBe(26)
     expect(PROMPT_VERSIONS).toContain(21)
     expect(PROMPT_VERSIONS).toContain(22)
-    expect(PROMPT_VERSIONS.at(-1)).toBe(25)
+    expect(PROMPT_VERSIONS.at(-1)).toBe(26)
     expect([...PROMPT_VERSIONS]).toEqual([...PROMPT_VERSIONS].sort((left, right) => left - right))
     expect(new Set(PROMPT_VERSIONS).size).toBe(PROMPT_VERSIONS.length)
   })

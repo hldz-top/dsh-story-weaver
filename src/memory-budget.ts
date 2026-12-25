@@ -21,6 +21,10 @@ export interface TieredMemorySnapshot {
   readonly usedPlotBridges: readonly { readonly note: string }[]
   /** Explicit hard contracts a caller already knows, kept verbatim ahead of anything derived. */
   readonly contracts?: readonly string[]
+  /** Version-26 accumulated recurring place sensory anchors. */
+  readonly placeAnchors?: readonly { readonly place: string; readonly sensory: string }[] | undefined
+  /** Version-26 accumulated character physical tells, minor facts and already-used flashbacks. */
+  readonly characterDetails?: readonly { readonly name: string; readonly detail: string }[] | undefined
 }
 
 /** Assembly bounds. Every default keeps the full recent window lean at chapter 50–100+. */
@@ -109,7 +113,9 @@ export function assembleTieredMemory(snapshots: readonly TieredMemorySnapshot[],
   const l0Contracts = collectContracts(ordered)
   const l1Recent = collectRecent(recent)
   const l2Distant = collectArchive(distant, maxChars, relevanceTerms(options, recent))
-  const renderedBrief = renderBrief(l0Contracts, l1Recent, l2Distant, distant, recent)
+  const placeAnchors = collectPlaceAnchors(ordered)
+  const characterDetails = collectCharacterDetails(ordered)
+  const renderedBrief = renderBrief(l0Contracts, l1Recent, l2Distant, distant, recent, placeAnchors, characterDetails)
   const rawChars = ordered.reduce((sum, snapshot) => sum + snapshotChars(snapshot), 0)
   const compactChars = charCount(renderedBrief)
   const savedRatio = rawChars === 0 ? 0 : Math.max(0, Math.round((1 - compactChars / rawChars) * 10_000) / 10_000)
@@ -238,14 +244,47 @@ function clipLine(line: string): string {
  * @param recent - Recent snapshots, for the window range.
  * @returns The compact brief, or an empty string when nothing is carried.
  */
+/** @param ordered - Snapshots in chapter order. @returns Latest sensory anchor per recurring place. */
+function collectPlaceAnchors(ordered: readonly TieredMemorySnapshot[]): string[] {
+  const byPlace = new Map<string, string>()
+  for (const snapshot of ordered) {
+    for (const item of snapshot.placeAnchors ?? []) {
+      const place = item.place.trim()
+      const sensory = item.sensory.trim()
+      if (place.length === 0 || sensory.length === 0) continue
+      byPlace.delete(place)
+      byPlace.set(place, sensory)
+    }
+  }
+  return [...byPlace.entries()].map(([place, sensory]) => `${place}：${sensory}`)
+}
+
+/** @param ordered - Snapshots in chapter order. @returns Latest accumulated character tell/detail/flashback note per person. */
+function collectCharacterDetails(ordered: readonly TieredMemorySnapshot[]): string[] {
+  const byName = new Map<string, string>()
+  for (const snapshot of ordered) {
+    for (const item of snapshot.characterDetails ?? []) {
+      const name = item.name.trim()
+      const detail = item.detail.trim()
+      if (name.length === 0 || detail.length === 0) continue
+      byName.delete(name)
+      byName.set(name, detail)
+    }
+  }
+  return [...byName.entries()].map(([name, detail]) => `${name}：${detail}`)
+}
+
 function renderBrief(l0Contracts: readonly string[], l1Recent: readonly string[], l2Distant: readonly string[],
-  distant: readonly TieredMemorySnapshot[], recent: readonly TieredMemorySnapshot[]): string {
+  distant: readonly TieredMemorySnapshot[], recent: readonly TieredMemorySnapshot[],
+  placeAnchors: readonly string[] = [], characterDetails: readonly string[] = []): string {
   const sections: string[] = []
   if (l0Contracts.length > 0) sections.push(...section('不可违逆契约', l0Contracts))
   const recentRange = chapterRange(recent)
   const archiveRange = chapterRange(distant)
   if (l1Recent.length > 0 && recentRange !== null) sections.push(...section(`近期承接 第${recentRange}章`, l1Recent))
   if (l2Distant.length > 0 && archiveRange !== null) sections.push(...section(`远景档案 第${archiveRange}章 · 压缩`, l2Distant))
+  if (placeAnchors.length > 0) sections.push(...section('场所感官锚点（可呼应变体，勿逐字照搬）', placeAnchors))
+  if (characterDetails.length > 0) sections.push(...section('人物细节与已用闪回（保持一致，已用闪回勿重复展开）', characterDetails))
   return sections.join('\n')
 }
 
@@ -269,6 +308,8 @@ function snapshotChars(snapshot: TieredMemorySnapshot): number {
   for (const character of snapshot.characterStatus) chars += charCount(character.name) + charCount(character.status)
   for (const note of snapshot.unrecoveredForeshadowing) chars += charCount(note.note)
   for (const bridge of snapshot.usedPlotBridges) chars += charCount(bridge.note)
+  for (const anchor of snapshot.placeAnchors ?? []) chars += charCount(anchor.place) + charCount(anchor.sensory)
+  for (const detail of snapshot.characterDetails ?? []) chars += charCount(detail.name) + charCount(detail.detail)
   return chars
 }
 

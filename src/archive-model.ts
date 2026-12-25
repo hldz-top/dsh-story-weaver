@@ -89,6 +89,10 @@ export interface ArchiveScene {
   readonly valueShift: string
   /** Version-23 planned payoff and opponent/witness reaction. Empty when the outline did not record one. */
   readonly payoff: string
+  /** Version-26 optional concise place & sensory cue anchor. Omitted when absent. */
+  readonly atmosphere?: string
+  /** Version-26 optional one-line protagonist interior beat. Omitted when absent. */
+  readonly innerBeat?: string
 }
 
 /**
@@ -663,6 +667,8 @@ function parseOutline(text: string, revision: number): ArchiveChapterOutlineInpu
       cast: scene.cast ?? [], pov: scene.pov ?? '', misread: scene.misread ?? '',
       pressure: scene.pressure ?? '', turn: scene.turn ?? '', valueShift: scene.valueShift ?? '',
       payoff: scene.payoff ?? '',
+      ...(scene.atmosphere === undefined ? {} : { atmosphere: scene.atmosphere }),
+      ...(scene.innerBeat === undefined ? {} : { innerBeat: scene.innerBeat }),
     })),
     dapc: readDapc(record?.dapc ?? record?.DAPC),
     emotion: asText(record?.emotion) ?? asText(record?.emotionalMotive) ?? '',
@@ -798,6 +804,8 @@ function normalizeOutlines(rows: readonly ArchiveChapterOutlineInput[]): Archive
           turn: clean(scene.turn),
           valueShift: clean(scene.valueShift),
           payoff: clean(scene.payoff),
+          ...(clean(scene.atmosphere).length === 0 ? {} : { atmosphere: clean(scene.atmosphere) }),
+          ...(clean(scene.innerBeat).length === 0 ? {} : { innerBeat: clean(scene.innerBeat) }),
         }]
       }),
       dapc,
@@ -1366,7 +1374,7 @@ function classifyPlants(plants: readonly ForeshadowPlant[], chapterNumber: numbe
   }))
 }
 
-function readScene(value: unknown): { id: string; purpose: string; action: string; obligationIds: string[]; cast?: string[]; pov?: string; misread?: string; pressure?: string; turn?: string; valueShift?: string; payoff?: string }[] {
+function readScene(value: unknown): { id: string; purpose: string; action: string; obligationIds: string[]; cast?: string[]; pov?: string; misread?: string; pressure?: string; turn?: string; valueShift?: string; payoff?: string; atmosphere?: string; innerBeat?: string }[] {
   const row = asRecord(value)
   if (row === undefined) return []
   const id = asText(row.id)
@@ -1377,6 +1385,8 @@ function readScene(value: unknown): { id: string; purpose: string; action: strin
   const turn = asText(row.turn)
   const valueShift = asText(row.valueShift)
   const payoff = asText(row.payoff)
+  const atmosphere = asText(row.atmosphere)
+  const innerBeat = asText(row.innerBeat)
   const cast = asArray(row.cast).flatMap(item => {
     const name = asText(item)
     return name === undefined ? [] : [name]
@@ -1394,6 +1404,8 @@ function readScene(value: unknown): { id: string; purpose: string; action: strin
     ...(turn === undefined ? {} : { turn }),
     ...(valueShift === undefined ? {} : { valueShift }),
     ...(payoff === undefined ? {} : { payoff }),
+    ...(atmosphere === undefined ? {} : { atmosphere }),
+    ...(innerBeat === undefined ? {} : { innerBeat }),
   }]
 }
 

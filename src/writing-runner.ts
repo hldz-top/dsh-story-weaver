@@ -19,7 +19,7 @@ import { CharacterSheetRejection, DEFAULT_MAX_CHARACTERS, parseCharacterSheet, t
 import { applyCharacterSheetPatch, buildCharacterSheetRepairPrompt, CHARACTER_SHEET_PATCH_OUTPUT_SCHEMA, characterSheetPatchError } from './character-sheet-repair.ts'
 import { assertKnownCast, assertSceneCastFields, buildCastInjection, castTaskFields, DEFAULT_MAX_CAST_CARD_CHARS, mergeCharacterSheets, uniformMisreadNote, type CastCard, type MisreadMapEntry } from './scene-cast.ts'
 import { AI_TONE_ISSUE_PREFIX, buildStagePrompt, characterDimensionsForStage, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
-import { bodyFeed, proseView, settingsFactCard } from './prose-view.ts'
+import { bodyFeed, proseView, SETTINGS_FACT_CARD_V26_CHARS, settingsFactCard } from './prose-view.ts'
 import { aiToneHits, gradeAiTone, selectPoisonRepairHits, type AiToneRepairFloor } from './ai-tone.ts'
 import { buildResearchPrompt, synthesizeInputOnlyResearch, validateResearchStageResult, RESEARCH_STAGE_OUTPUT_SCHEMA, researchStageTools, researchToolAuthorization, type ResearchStageRequest } from './research-stage.ts'
 import { buildResearchPlanningPrompt, researchNecessity, RESEARCH_PLANNING_OUTPUT_SCHEMA, type ResearchNecessity } from './research-planning.ts'
@@ -45,7 +45,7 @@ import { buildCitationRepairPrompt, CITATION_REPAIR_OUTPUT_SCHEMA, mergeCitation
 import { BODY_PROSE_SYSTEM, buildBodyProsePrompt, meaningfulResearchEvidence, normalizeBodyProseText, parseBodyProseOutput } from './body-prose.ts'
 import { applyOutlinePatch, buildOutlineRepairPrompt, OUTLINE_PATCH_OUTPUT_SCHEMA, outlineRepairUsesPatch, type OutlineRepairKind } from './outline-repair.ts'
 import { applyBodyPatch, BODY_PATCH_OUTPUT_SCHEMA, bodyPatchSchemaError, bodyRepairAfterRejectedPatch, bodyRepairUsesPatch, buildBodyRepairPrompt } from './body-repair.ts'
-import { validatePolishedBody } from './body-polish.ts'
+import { POLISH_WORD_GROWTH_RATIO, validatePolishedBody } from './body-polish.ts'
 import { collectQuoteRepairs, evidenceQuoteOccurs } from './evidence-quote.ts'
 import type { AppliedChapterView, GeneratedManuscriptTarget, ManuscriptCandidateView, ManuscriptContext, ManuscriptTarget } from './manuscript.ts'
 import type { ImportSettingsRequest, SettingsCandidateView } from './settings.ts'
@@ -1014,10 +1014,17 @@ export class WritingRunner {
     if (outline === undefined) throw new WritingError('corrupt-artifact', 'Body polish requires the applied chapter outline')
     const outlineValue = StageOutputSchemas['chapter-outline'].parse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: outline.artifact.id }).text))
     const castNames = [...new Set(outlineValue.scenes.flatMap(scene => scene.cast ?? []))]
+    const promptVersion = promptVersionOf(inv.run)
+    const memoryBrief = promptVersion >= 26 ? this.polishMemoryBrief(inv, snapshotThrough, castNames) : null
     // The refined model reads the approved draft and its plan, both as reader-facing prose. Character cards ride in the
-    // task, so dialogue voice survives the rewrite exactly as it did in the body stage.
+    // task, so dialogue voice survives the rewrite exactly as it did in the body stage. Version 26 also carries the
+    // compact cross-chapter sensory/character memory brief when earlier snapshots exist.
     const refs: ArtifactRef[] = [draftBody.candidate.artifact, outline.artifact]
-    const task = { chapterNumber, title: outlineValue.title, sceneIds: draft.scenes.map(scene => scene.sceneId), castNames, ...this.bodyCastTask(inv, chapterNumber) }
+    const task = {
+      chapterNumber, title: outlineValue.title, sceneIds: draft.scenes.map(scene => scene.sceneId), castNames,
+      ...this.bodyCastTask(inv, chapterNumber),
+      ...(memoryBrief === null ? {} : { memoryBrief }),
+    }
     let validationError: string | null = null
     for (let attempt = 0; attempt <= POLISH_GUARDRAIL_RETRIES; attempt += 1) {
       const captured = await this.polishStage(inv, `polish/${chapterNumber}/candidate/${attempt}`, refs, task, validationError)
@@ -1031,6 +1038,7 @@ export class WritingRunner {
       }
       const verdict = validatePolishedBody({
         draft, polished, minChapterWords: inv.run.executionLimits.minChapterWords, maxChapterWords: inv.run.executionLimits.maxChapterWords, castNames,
+        ...(promptVersion >= 26 ? { maxGrowthRatio: POLISH_WORD_GROWTH_RATIO } : {}),
       })
       if (!verdict.ok) {
         validationError = verdict.instruction
@@ -2608,11 +2616,25 @@ export class WritingRunner {
     return memory.renderedBrief.trim().length === 0 ? null : memory.renderedBrief
   }
 
+  private polishMemoryBrief(inv: Invocation, snapshotThrough: number, cast: readonly string[]): string | null {
+    if (snapshotThrough <= 0) return null
+    const refs = this.service.getManuscript(inv.actor, inv.run.novelId).appliedChapters
+      .filter(item => item.chapterNumber <= snapshotThrough && item.snapshot != null)
+      .map(item => item.snapshot!)
+    if (refs.length === 0) return null
+    const snapshots = refs.map(ref => StageOutputSchemas['continuity-snapshot'].parse(JSON.parse(this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: ref.id }).text)))
+    const memory = assembleTieredMemory(snapshots, cast.length === 0 ? {} : { cast })
+    return memory.renderedBrief.trim().length === 0 ? null : memory.renderedBrief
+  }
+
   private bodyProseMaterials(inv: Invocation, refs: readonly ArtifactRef[], chapterNumber: number): { readonly kind: string; readonly text: string }[] {
+    const texture = promptVersionOf(inv.run) >= 26
     return refs.flatMap((ref): { readonly kind: string; readonly text: string }[] => {
       const artifact = this.service.getArtifact(inv.actor, { novelId: inv.run.novelId, artifactId: ref.id })
       if (ref.kind === 'research-evidence') return meaningfulResearchEvidence(artifact.text) ? [{ kind: ref.kind, text: artifact.text }] : []
-      if (ref.kind === 'settings' || ref.kind === 'settings-dimension') return [{ kind: ref.kind, text: settingsFactCard(artifact.text) }]
+      if (ref.kind === 'settings' || ref.kind === 'settings-dimension') {
+        return [{ kind: ref.kind, text: texture ? settingsFactCard(artifact.text, SETTINGS_FACT_CARD_V26_CHARS, { keepTextureSeeds: true }) : settingsFactCard(artifact.text) }]
+      }
       if (ref.kind === 'book-outline' || ref.kind === 'chapter-outline') {
         const feed = bodyFeed(ref.kind, artifact.text, chapterNumber)
         return feed.trim().length === 0 ? [] : [{ kind: ref.kind, text: feed }]

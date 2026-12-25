@@ -57,6 +57,31 @@ export const BODY_PUNCH_V23 = [
   '高密度开场与反注水：每场直接切入矛盾现场，不拿大段天气、赶路或干坐心理独白垫字数；严禁把书名硬塞进角色的官方文书或台词里造成出戏。',
 ]
 
+/**
+ * Version-26 natural sensory, concise spatial sketching and interiority craft brief.
+ * Replaces the version-19/23 rules that inadvertently suppressed environment and interiority as padding.
+ * Applies to every pacing preset on version 26+, while versions 19–25 stay byte-identical.
+ */
+export const BODY_CRAFT_V26 = [
+  '活人魂与心理纵深（最重要）：主角首先是个活人，然后才是棋手。除了一瞬间的狼狈与求生反应，更要在关键情绪停顿点（受辱后、做决定前、独处时、拿到或失去重要筹码时）自然留出内心呼吸——写他的往事闪回、算账权衡、自嘲或自我拉扯。用自由间接引语贴着视角自然流淌，不写“他心想：”“他内心十分……”；情绪优先通过身体反应与微动作外化，少用“愤怒”“紧张”“委屈”这类抽象标签词。重点冲突大戏给足推拉篇幅，严禁病历卡式草草过场。',
+  '世界与配角写“重”、写“真”，严禁降智捧哏。大人物按自己的身份、城府、规矩与骄傲行事，不围着主角转；喜感与张力来自庄重威压与主角务实求生之间的真实落差，不靠配角说傻话、装呆萌或刻意抖包袱。',
+  '感官落地与经验比喻：九成扎实自然的叙事，一成精准的反差落地。感官不要只停在视觉，依场景自然带入气味、声音、触感与身体体感（冷热、汗、疼、饿、黏腻等），优先呼应参考材料里已确立的场所感官锚点与人物习惯并随处境微调，绝不机械凑数或逐字照搬前章。鼓励自然贴切的比喻，喻体应来自主角自己的职业、生活与经验世界；禁止空泛文艺腔、物化身体部位、堆砌花哨类比，旁白不借用现代技术或金融术语打比方。大纲明确要求的面板、账单、表格照原样保留，冷短独立成段，不多编一行。',
+  BODY_CRAFT_V19[3]!,
+  BODY_CRAFT_V19[4]!,
+  BODY_CRAFT_V19[5]!,
+  BODY_CRAFT_V19[6]!,
+]
+
+/**
+ * Version-26 anti-mime and concise spatial sketching rule.
+ * Narrows the immediate-conflict opening rule to the opening 300 characters of chapter 1, and turns scene openings into
+ * concise two-to-three-sentence spatial sketches that ground the reader without dragging into weather filler.
+ */
+export const BODY_PUNCH_V26 = [
+  BODY_PUNCH_V23[0]!,
+  '简约空间白描与开篇边界：全书第一章开头前 300 字内尽快立住人物与冲突；此后每进入一个新场景（换地点或隔了一段时间），顺手用简约的两三句话立住空间（光线、温度、关键物件或环境动静，带着主角当下的眼光与情绪），再自然切入冲突——绝不写成冗长铺陈或与情绪无关的天气预报流水账。严禁把书名硬塞进角色的官方文书或台词里造成出戏。',
+]
+
 /** One material document handed to the prose brief, already reduced to what the writer should see. */
 export interface BodyProseMaterial {
   /** Stored artifact kind, or another known material label. */
@@ -193,6 +218,9 @@ function sceneReferenceLine(input: BodyProseInput): string | null {
   const perScene = Math.round(input.aimWords / Math.max(1, count))
   const low = Math.max(100, Math.round(perScene * 0.8 / 100) * 100)
   const high = Math.max(low + 100, Math.round(perScene * 1.15 / 100) * 100)
+  if ((input.promptVersion ?? 19) >= 26) {
+    return `全章共 ${count} 场，每场参考约 ${low}–${high} 字，冲突重头戏可略重、过渡略收，并自然留出空间白描与人物内心呼吸的余地，避免沦为干瘪对白稿或整章写超上限。`
+  }
   return `全章共 ${count} 场，每场参考约 ${low}–${high} 字，冲突重头戏可略重、过渡略收，避免整章写超上限。`
 }
 
@@ -231,9 +259,9 @@ export function buildBodyProsePrompt(input: BodyProseInput): string {
     `本章为第 ${input.chapterNumber} 章，目标篇幅约 ${input.aimWords} 字，可接受范围 ${input.minChapterWords}–${input.maxChapterWords} 字（按中文计字：每个汉字算一字，每个英文词或数字算一字，标点与空白不计）。`,
     drama ? sceneReferenceLine(input) : null,
     input.openingIn50 === true && input.chapterNumber === 1 ? '本章是第一章，前 50 字内必须出现具体人物、具体事件与具体冲突，不要用风景或背景介绍开场。' : null,
-    ...BODY_CRAFT_V19,
+    ...(version >= 26 ? BODY_CRAFT_V26 : BODY_CRAFT_V19),
     ...(drama ? BODY_DRAMA_V20 : []),
-    ...(version >= 23 ? BODY_PUNCH_V23 : []),
+    ...(version >= 26 ? BODY_PUNCH_V26 : version >= 23 ? BODY_PUNCH_V23 : []),
     ...bodyPacingLines(input.promptVersion, input.pacingPreset),
     cast.length === 0 ? null : '## 人物与误读',
     ...cast,

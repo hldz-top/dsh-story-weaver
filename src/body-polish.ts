@@ -19,6 +19,11 @@ export interface PolishGuardrailInput {
   readonly maxChapterWords: number
   /** Names the chapter outline places on stage. A name the draft shows must still appear after polish. */
   readonly castNames?: readonly string[]
+  /**
+   * Optional upper growth ratio allowed above the draft word count (for example 0.40 on prompt version 26 so polish
+   * can enrich spatial, sensory and interior texture). Omitted keeps the symmetric {@link POLISH_WORD_DRIFT_RATIO}.
+   */
+  readonly maxGrowthRatio?: number
 }
 
 /** Passing counts, or the exact violated rules with one actionable Chinese repair instruction. */
@@ -27,10 +32,16 @@ export type PolishGuardrailResult =
   | { readonly ok: false; readonly reasons: readonly string[]; readonly instruction: string; readonly draftWords: number; readonly polishedWords: number }
 
 /**
- * Largest allowed distance between the approved draft and the polish reply, as a fraction of the draft.
- * The prompt asks for ±15%; the host admits ±20% so ordinary trimming or densifying is not treated as a rewrite.
+ * Largest allowed downward distance (and legacy symmetric distance) between the approved draft and the polish reply.
+ * The prompt asks for -15%; the host admits -20% so ordinary trimming or tightening is not treated as a rewrite.
  */
 export const POLISH_WORD_DRIFT_RATIO = 0.20
+
+/**
+ * Largest allowed upward growth ratio for prompt version 26 polish, giving room to add concise spatial sketching,
+ * non-visual sensory detail and character interiority while staying inside the configured chapter ceiling.
+ */
+export const POLISH_WORD_GROWTH_RATIO = 0.40
 
 /**
  * One deterministic AI-tone scan of assembled chapter prose: the version-7 detector with its density grade.
@@ -65,8 +76,14 @@ export function validatePolishedBody(input: PolishGuardrailInput): PolishGuardra
   if (polishedWords < input.minChapterWords || polishedWords > input.maxChapterWords) {
     reasons.push(`全章字数 ${polishedWords} 不在允许范围 ${input.minChapterWords}–${input.maxChapterWords} 内`)
   }
-  if (draftWords > 0 && Math.abs(polishedWords - draftWords) / draftWords > POLISH_WORD_DRIFT_RATIO) {
-    reasons.push(`全章字数 ${polishedWords} 与原稿 ${draftWords} 相差 ${Math.round(Math.abs(polishedWords - draftWords) / draftWords * 1000) / 10}%，超过允许的 ${Math.round(POLISH_WORD_DRIFT_RATIO * 100)}%`)
+  const maxGrowth = input.maxGrowthRatio ?? POLISH_WORD_DRIFT_RATIO
+  if (draftWords > 0) {
+    const deltaRatio = (polishedWords - draftWords) / draftWords
+    if (deltaRatio < -POLISH_WORD_DRIFT_RATIO) {
+      reasons.push(`全章字数 ${polishedWords} 比原稿 ${draftWords} 缩减 ${Math.round(Math.abs(deltaRatio) * 1000) / 10}%，超过允许的 ${Math.round(POLISH_WORD_DRIFT_RATIO * 100)}%`)
+    } else if (deltaRatio > maxGrowth) {
+      reasons.push(`全章字数 ${polishedWords} 与原稿 ${draftWords} 相差 ${Math.round(deltaRatio * 1000) / 10}%，超过允许的 ${Math.round(maxGrowth * 100)}%`)
+    }
   }
   const lostCast = [...new Set((input.castNames ?? []).map(name => name.trim()))].filter(name => name.length > 0 && draftText.includes(name) && !polishedText.includes(name))
   if (lostCast.length > 0) reasons.push(`原稿中的出场人物在润色稿里消失：${lostCast.join('、')}`)
@@ -74,13 +91,16 @@ export function validatePolishedBody(input: PolishGuardrailInput): PolishGuardra
   const polishedHeavy = scanAiTone(polishedText).filter(marker => marker.grade === 'heavy').length
   if (polishedHeavy > draftHeavy) reasons.push(`重度 AI 腔标记从 ${draftHeavy} 类增加到 ${polishedHeavy} 类（破折号、顿号罗列、翻案腔、句首连接词等）`)
   if (reasons.length === 0) return { ok: true, draftWords, polishedWords }
-  return { ok: false, reasons, instruction: polishRepairInstruction({ reasons, draftWords, minChapterWords: input.minChapterWords, maxChapterWords: input.maxChapterWords }), draftWords, polishedWords }
+  return { ok: false, reasons, instruction: polishRepairInstruction({ reasons, draftWords, minChapterWords: input.minChapterWords, maxChapterWords: input.maxChapterWords, maxGrowth }), draftWords, polishedWords }
 }
 
 /** @returns One concise Chinese instruction that names every violated rule, so a single retry can fix it. */
-function polishRepairInstruction(input: { readonly reasons: readonly string[]; readonly draftWords: number; readonly minChapterWords: number; readonly maxChapterWords: number }): string {
+function polishRepairInstruction(input: { readonly reasons: readonly string[]; readonly draftWords: number; readonly minChapterWords: number; readonly maxChapterWords: number; readonly maxGrowth: number }): string {
+  const driftClause = input.maxGrowth === POLISH_WORD_DRIFT_RATIO
+    ? `并与原稿 ${input.draftWords} 字相差不超过 ${Math.round(POLISH_WORD_DRIFT_RATIO * 100)}%`
+    : `并相对原稿 ${input.draftWords} 字控制在 -${Math.round(POLISH_WORD_DRIFT_RATIO * 100)}% 至 +${Math.round(input.maxGrowth * 100)}% 之内`
   return `润色稿未通过宿主校验，请只修正下列问题后重新返回完整章节：${input.reasons.map((reason, index) => `${index + 1}) ${reason}`).join('；')}。` +
     `硬性要求：章节号、场景 id 及顺序与原稿完全一致；不得增删人物或删改情节、伏笔与既有事实；` +
-    `全章字数必须落在 ${input.minChapterWords}–${input.maxChapterWords} 之间，并与原稿 ${input.draftWords} 字相差不超过 ${Math.round(POLISH_WORD_DRIFT_RATIO * 100)}%；` +
+    `全章字数必须落在 ${input.minChapterWords}–${input.maxChapterWords} 之间，${driftClause}；` +
     `不得新增原稿没有的重度 AI 腔表达。`
 }

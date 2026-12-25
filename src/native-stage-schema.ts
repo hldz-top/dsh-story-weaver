@@ -2,7 +2,7 @@
 import { assertObjectJsonSchema, type ObjectJsonSchema } from '@deepseek-ai/dsh-tools'
 import { z } from 'zod'
 import { openChecklistModelSchema, type OpenChecklistCode } from './open-dimension-checklist.ts'
-import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, bookOutlineSchemaV24, bookOutlineSchemaV25, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, chapterOutlineSchemaV20, chapterOutlineSchemaV20Cast, chapterOutlineSchemaV20Hook, chapterOutlineSchemaV20HookCast, chapterOutlineSchemaV23, chapterOutlineSchemaV23Cast, chapterOutlineSchemaV23Hook, chapterOutlineSchemaV23HookCast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
+import { bookOutlineSchemaLegacy, bookOutlineSchemaV7, bookOutlineSchemaV24, bookOutlineSchemaV25, chapterOutlineSchemaCast, chapterOutlineSchemaLegacy, chapterOutlineSchemaV1, chapterOutlineSchemaV7, chapterOutlineSchemaV15, chapterOutlineSchemaV15Cast, chapterOutlineSchemaV20, chapterOutlineSchemaV20Cast, chapterOutlineSchemaV20Hook, chapterOutlineSchemaV20HookCast, chapterOutlineSchemaV23, chapterOutlineSchemaV23Cast, chapterOutlineSchemaV23Hook, chapterOutlineSchemaV23HookCast, chapterOutlineSchemaV26, chapterOutlineSchemaV26Cast, chapterOutlineSchemaV26Hook, chapterOutlineSchemaV26HookCast, continuitySchemaHook, continuitySchemaLegacy, continuitySchemaPlants, continuitySchemaV14, continuitySchemaV15, continuitySchemaV26, continuitySchemaV26Hook, continuitySchemaV26Plants, continuitySnapshotSchemaHook, continuitySnapshotSchemaPlants, continuitySnapshotSchemaV14, continuitySnapshotSchemaV15, continuitySnapshotSchemaV26, continuitySnapshotSchemaV26Hook, continuitySnapshotSchemaV26Plants, reviewParagraphSchema, reviewParagraphSchemaV8, reviewParagraphSchemaV11, reviewParagraphSchemaV13, reviewParagraphSchemaV15, StageOutputSchemas } from './stage-output.ts'
 import { CURRENT_PROMPT_VERSION, type PromptVersion, type StagePromptKind } from './stage-prompts.ts'
 import { ARTIFACT_ID_PATTERN, LEGACY_ARTIFACT_ID_PATTERN } from './contracts.ts'
 
@@ -120,12 +120,17 @@ export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: Pr
   const chapterOutlinePublishedV20 = hookOn && sceneOn ? chapterOutlineSchemaV20HookCast : hookOn ? chapterOutlineSchemaV20Hook : sceneOn ? chapterOutlineSchemaV20Cast : chapterOutlineSchemaV20
   // Version 23 adds the per-scene `payoff` on top of the version-20 shape. Versions 1–22 never publish it.
   const chapterOutlinePublishedV23 = hookOn && sceneOn ? chapterOutlineSchemaV23HookCast : hookOn ? chapterOutlineSchemaV23Hook : sceneOn ? chapterOutlineSchemaV23Cast : chapterOutlineSchemaV23
-  const continuityPublished = plantsOn && hookOn ? StageOutputSchemas.continuity : plantsOn ? continuitySchemaPlants : hookOn ? continuitySchemaHook : continuitySchemaV14
-  const snapshotPublished = plantsOn && hookOn ? StageOutputSchemas['continuity-snapshot'] : plantsOn ? continuitySnapshotSchemaPlants : hookOn ? continuitySnapshotSchemaHook : continuitySnapshotSchemaV14
+  // Version 26 adds optional per-scene `atmosphere` and `innerBeat` on top of the version-23 shape. Versions 1–25 never publish them.
+  const chapterOutlinePublishedV26 = hookOn && sceneOn ? chapterOutlineSchemaV26HookCast : hookOn ? chapterOutlineSchemaV26Hook : sceneOn ? chapterOutlineSchemaV26Cast : chapterOutlineSchemaV26
+  const continuityPublishedV15 = plantsOn && hookOn ? continuitySchemaV15 : plantsOn ? continuitySchemaPlants : hookOn ? continuitySchemaHook : continuitySchemaV14
+  const continuityPublishedV26 = plantsOn && hookOn ? StageOutputSchemas.continuity : plantsOn ? continuitySchemaV26Plants : hookOn ? continuitySchemaV26Hook : continuitySchemaV26
+  const snapshotPublishedV15 = plantsOn && hookOn ? continuitySnapshotSchemaV15 : plantsOn ? continuitySnapshotSchemaPlants : hookOn ? continuitySnapshotSchemaHook : continuitySnapshotSchemaV14
+  const snapshotPublishedV26 = plantsOn && hookOn ? StageOutputSchemas['continuity-snapshot'] : plantsOn ? continuitySnapshotSchemaV26Plants : hookOn ? continuitySnapshotSchemaV26Hook : continuitySnapshotSchemaV26
   const schema = kind === 'book-outline'
     ? promptVersion >= 25 ? bookOutlineSchemaV25 : promptVersion >= 24 ? bookOutlineSchemaV24 : promptVersion >= 7 ? bookOutlineSchemaV7 : bookOutlineSchemaLegacy
     : kind === 'chapter-outline'
-      ? promptVersion >= 23 ? chapterOutlinePublishedV23
+      ? promptVersion >= 26 ? chapterOutlinePublishedV26
+        : promptVersion >= 23 ? chapterOutlinePublishedV23
         : promptVersion >= 20 ? chapterOutlinePublishedV20
           : promptVersion >= 15 ? chapterOutlinePublished
             : promptVersion >= 7 ? chapterOutlineSchemaV7
@@ -136,8 +141,8 @@ export function nativeStageOutputSchema(kind: StagePromptKind, promptVersion: Pr
           : kind === 'review' && promptVersion >= 8 ? reviewParagraphSchemaV8
             : kind === 'review' && promptVersion >= 7 ? reviewParagraphSchema
               : kind === 'continuity' && promptVersion < 9 ? continuitySchemaLegacy
-                : kind === 'continuity' ? continuityPublished
-                  : kind === 'continuity-snapshot' ? snapshotPublished
+                : kind === 'continuity' ? (promptVersion >= 26 ? continuityPublishedV26 : continuityPublishedV15)
+                  : kind === 'continuity-snapshot' ? (promptVersion >= 26 ? snapshotPublishedV26 : snapshotPublishedV15)
                     // The body-polish stage returns the identical scene-array body shape.
                     : kind === 'polish' ? StageOutputSchemas.body
                       : StageOutputSchemas[kind]

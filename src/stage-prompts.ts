@@ -92,15 +92,19 @@ import { ENUM_SETTINGS_KINDS, MAX_ENUM_SETTINGS_CONTENT_CHARS, MAX_ENUM_SETTINGS
  * Version 25, for new runs only, adds the pacing-preset engine, deeper character function, story-gene anchors, three
  * golden openings and long-book volume notes. `pacingPreset` and `chapterCount` are ignored before version 25, so
  * versions 1–24 rebuild byte-identical prompts and published schemas even when those fields are supplied.
- * The optional body-polish stage (`polish`) is a brand-new stage kind, not a revision of an existing one, so it needs no
- * version bump: versions 1–24 rebuild byte-identical prompts for every stage kind that already existed, and only a run
- * with polish enabled records `polish` attempts.
+ * Version 26, for new runs only, upgrades prose texture across every pacing preset: concise two-to-three-sentence
+ * spatial sketching, organic non-visual sensory grounding, free-indirect-discourse interiority, experience-rooted
+ * metaphors without rigid quotas, optional chapter-outline `atmosphere` and `innerBeat` anchors, advisory body-review
+ * texture checks, lightweight cross-chapter `placeAnchors` / `characterDetails` accumulation in continuity, and a
+ * texture-enriching body polish prompt. Versions 1–25 keep their exact prompt bytes and published schemas.
+ * The optional body-polish stage (`polish`) keeps its frozen prompt bytes for versions 1–25 and uses the version-26
+ * polish brief on version 26 and later.
  */
-export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25
+export type PromptVersion = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26
 /** Every prompt version this build can rebuild, in ascending order. */
-export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]
+export const PROMPT_VERSIONS: readonly PromptVersion[] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26]
 /** The version new runs record. */
-export const CURRENT_PROMPT_VERSION: PromptVersion = 25
+export const CURRENT_PROMPT_VERSION: PromptVersion = 26
 
 /** Business purpose of one independently executed stage. */
 export type StagePromptKind = 'settings' | 'review' | 'book-outline' | 'chapter-outline' | 'body' | 'polish' | 'continuity' | 'continuity-snapshot'
@@ -361,7 +365,19 @@ function characterSheetLines(request: StagePromptRequest): readonly string[] {
   return [characterSheetInstruction(dimensions, request.maxCharacters ?? DEFAULT_MAX_CHARACTERS)]
 }
 
-/** @param request - The stage being prompted. @returns Version-8 review constraints, or none before version 8 and for every other stage. */
+/** Version 26 body-polish instructions: polish may also enrich flat dialogue-script passages with concise spatial cues, non-visual senses and interiority while preserving story and facts. Frozen versions 1–25 keep stageInstructions.polish. */
+const POLISH_V26: readonly string[] = [
+  'This is the body-polish stage. The task draft passed system review and is approved; elevate its literary texture, natural immersion and comedic or dramatic voice while strictly preserving every plot event, character action, foreshadowing plant, number and established fact. Enrich expression and lived-in texture — never alter story.',
+  'Craft guidance: (1) where a scene switch reads like a floating dialogue script, add two or three concise sentences of grounded spatial sketching (light, temperature, key prop or ambient movement filtered through the viewpoint character, never long weather filler); (2) weave natural non-visual senses (smell, sound, touch, bodily sensation) and reuse any recurring place sensory anchors or character details in task.memoryBrief with fresh variation rather than copying verbatim; (3) deepen key emotional pauses (humiliation, hard choice, solitude, gain or loss) with free indirect discourse and physicalized emotion rather than abstract emotion labels; (4) sharpen dialogue so every speaker has a distinct mouth and subtext, keep metaphors grounded in the viewpoint character\'s own lived experience, remove AI-tone clichés and narrator joke-translation, and make the closing hook hit harder.',
+  'Hard preservation rules: (1) keep the exact chapterNumber, the exact sceneId list in the given order, and any title the draft already carries — never invent a new one; (2) never change plot outcomes, drop or add characters, invent conflicting settings or abilities, contradict established numbers, timeline or injuries, or omit any required event or foreshadowing plant from the draft; (3) total word count may trim by up to 15% (host floor -20%) or expand by up to 40% to add genuine spatial, sensory and interior texture, while staying strictly inside the accepted range stated in TASK_DATA.requirements. Return the complete chapter, every scene included.',
+]
+
+/** Version 26 continuity instructions: record newly established recurring place sensory anchors and character details/used flashbacks from actual prose. */
+const CONTINUITY_V26 = 'When the reviewed body actually establishes or updates concrete sensory anchors or signature objects for a recurring location, record concise entries in optional placeAnchors (`{ place, sensory }`). When the reviewed body establishes a character\'s physical tell, minor habit/fact, or uses a past flashback, record a concise entry in optional characterDetails (`{ name, detail }`) so later chapters stay consistent and do not repeat the same flashback or wording verbatim. Only record what the prose explicitly shows; omit either array when nothing new was established.'
+
+/**
+ * Version 8 review constraints, or none before version 8 and for every other stage.
+ */
 function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   const version = request.promptVersion ?? 1
   if (version < 8 || request.kind !== 'review') return []
@@ -381,6 +397,9 @@ function reviewConstraintLines(request: StagePromptRequest): readonly string[] {
   if (version >= 25 && request.reviewedKind === 'book-outline') lines.push(...REVIEW_BOOK_OUTLINE_V25)
   // Version 23 adds the fourth editor-in-chief check: a chapter with no confrontation and no perceptible payoff.
   if (version >= 23 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V23)
+  // Version 26 clarifies that chapter-outline atmosphere/innerBeat anchors are welcome and adds advisory body texture checks.
+  if (version >= 26 && request.reviewedKind === 'chapter-outline') lines.push(...REVIEW_CHAPTER_OUTLINE_V26)
+  if (version >= 26 && request.reviewedKind === 'body') lines.push(...REVIEW_BODY_V26)
   return lines
 }
 
@@ -483,6 +502,18 @@ const REVIEW_BOOK_OUTLINE_V24 = [
 
 /** People dimensions that receive the version-25 function and relationship deepening. */
 const PEOPLE_SETTINGS_CODES = new Set(['e1', 'e2', 'e3', 'e4', 'e5', 'e6'])
+/** Space/world/scene dimensions that receive the version-26 lightweight place-sensory anchor guidance. */
+const PLACE_SETTINGS_CODES = new Set(['b1', 'b2', 'b8', 'i1'])
+
+/** Version 26 lightweight interiority and tell seeds for people dimensions. Preserves e5/e6 double-table headers verbatim. */
+const SETTINGS_PEOPLE_V26 = [
+  '在既有角色设定基础上，顺手补出后续写正文最管用的生活底色：主角简明写出内心软肋或愧疚、情绪紧张/受辱/憋火时的习惯身体信号，以及 2–3 条可在关键时刻自然闪回的往事种子；主要配角简明写出最容易一眼认出的外貌标志与说话习惯。e5、e6 仍严守原有 8 列与 7 列双表表头一字不改，补充底色写在紧邻表格的一两句说明里。',
+]
+
+/** Version 26 lightweight recurring sensory anchors for spatial/world dimensions. */
+const SETTINGS_PLACE_V26 = [
+  '对故事里会反复出现的核心地点，顺手用简短几条写清最抓人的固定感官锚点（气味、声音、触感、温度或能反映处境的标志物件），供后续各章做简约空间白描与跨章呼应，不要写成冗长风景游记。',
+]
 
 /**
  * Version 25 character-function deepening. e5/e6 keep the version-15 double-table headers; the new facts fold into
@@ -651,6 +682,33 @@ const REVIEW_CHAPTER_OUTLINE_V23 = [
 ]
 
 /**
+ * Version 26 chapter outlines keep the concise 240-char scene action ceiling and add two optional short planning
+ * anchors per scene: `atmosphere` (place + one or two sensory cues, 20–40 chars) and `innerBeat` (protagonist's
+ * emotional/interior turning point, 15–40 chars). They tell the body writer where to ground space and interiority
+ * without turning the outline into prose. Versions 1–25 never receive these sentences.
+ */
+const CHAPTER_OUTLINE_V26 = [
+  ...CHAPTER_OUTLINE_V23,
+  '每场可填写两个精炼规划锚点（不占 action 240 字上限，也不写正文段落）：atmosphere（约 20–40 字，写清地点 + 1–2 个能立住氛围的感官/物件锚点，供正文做两三句简约空间白描）；innerBeat（约 15–40 字，一句话点明本场主角的内心拐点、顾忌或情绪落点，供正文写心理纵深）。',
+]
+
+/**
+ * Version 26 chapter-outline review clarification: sensory and interior planning anchors (`atmosphere`, `innerBeat`)
+ * are welcome structured cues, never "padding", while the outline itself still stays a concise plan rather than prose.
+ */
+const REVIEW_CHAPTER_OUTLINE_V26 = [
+  'v26 补充说明：章纲中的 atmosphere 与 innerBeat 是留给正文的简约氛围与内心规划锚点，不属于「注水」；评审依然不要求在章纲里扩写大段正文描写或整句台词，也绝不把合法的 atmosphere/innerBeat 锚点判为多余。',
+]
+
+/**
+ * Version 26 body review adds three advisory-only texture checks so dialogue-only scripts or floating scenes get
+ * actionable feedback without enforcing rigid numeric quotas or blocking valid chapters.
+ */
+const REVIEW_BODY_V26 = [
+  'v26 质感补充核查（全部仅记为 category: style, severity: advisory，永远不得判 blocking 或阻断发布，且不卡固定次数或比例）：① 换场进入新场景时，是否完全浮在空中、沦为干瘪对白剧本而缺两三句简约空间白描；② 全章是否几乎只有视觉描写与抽象情绪词，缺少自然的气味、声音、触感或身体体感；③ 关键情绪停顿点（受辱、抉择、独处、得失）是否一笔带过，缺少贴近主角的自由间接引语内心纵深。只有明显失衡或缺失时才给具体改写建议，不要为了凑数字挑刺。',
+]
+
+/**
  * Version 18 body craft. One positive Chinese brief replaces the version-2/4/6/16 patches for this stage: they
  * accumulated negative rules that contradicted one another, and two of them (a four-character-sentence quota and a
  * proportional length rule) produced mechanical or padded prose. The six paragraphs below are the whole craft brief;
@@ -697,6 +755,21 @@ export function hasPeopleSettingsDimension(task: string | object): boolean {
 
 function isPeopleCode(value: unknown): boolean {
   return typeof value === 'string' && PEOPLE_SETTINGS_CODES.has(value)
+}
+
+function isPlaceCode(value: unknown): boolean {
+  return typeof value === 'string' && PLACE_SETTINGS_CODES.has(value)
+}
+
+/** Whether a settings task names a spatial/world/scene dimension (b1, b2, b8, i1). */
+export function hasPlaceSettingsDimension(task: string | object): boolean {
+  const value = typeof task === 'string' ? parseTaskRecord(task) : task
+  if (value === null || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  if (isPlaceCode(record.dimensionCode)) return true
+  if (Array.isArray(record.codes) && record.codes.some(code => isPlaceCode(code))) return true
+  const catalog = record.catalog
+  return catalog !== null && typeof catalog === 'object' && isPlaceCode((catalog as { code?: unknown }).code)
 }
 
 function parseTaskRecord(task: string): object | undefined {
@@ -758,6 +831,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       const lines = [request.settingsDimensionKind !== undefined && ENUM_SETTINGS_KINDS.has(request.settingsDimensionKind) ? SETTINGS_CLASSIFICATION_BOUND : SETTINGS_PEOPLE, SETTINGS_READER, REVISION_SCOPE]
       // Version 25 deepens people dimensions only. A classification or world dimension such as b1 stays on the version-6 text.
       if ((request.promptVersion ?? 1) >= 25 && hasPeopleSettingsDimension(request.task)) lines.push(...SETTINGS_PEOPLE_V25)
+      if ((request.promptVersion ?? 1) >= 26 && hasPeopleSettingsDimension(request.task)) lines.push(...SETTINGS_PEOPLE_V26)
+      if ((request.promptVersion ?? 1) >= 26 && hasPlaceSettingsDimension(request.task)) lines.push(...SETTINGS_PLACE_V26)
       return lines
     }
     case 'book-outline': {
@@ -787,7 +862,8 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       // script-free plan: shorter scene actions and a five-constraint ceiling. Version 20 keeps every version-19
       // rule and adds the pressure / turn / valueShift / cliffhanger skeleton. Version 23 keeps the whole version-20
       // skeleton and adds the per-scene payoff plus the anti-monologue chapter rule.
-      if (version >= 23) lines.push(...CHAPTER_OUTLINE_V23)
+      if (version >= 26) lines.push(...CHAPTER_OUTLINE_V26)
+      else if (version >= 23) lines.push(...CHAPTER_OUTLINE_V23)
       else if (version >= 20) lines.push(...CHAPTER_OUTLINE_V20)
       else if (version >= 19) lines.push(...CHAPTER_OUTLINE_V19)
       else if (version >= 18) lines.push(...CHAPTER_OUTLINE_V18)
@@ -810,8 +886,12 @@ function qualityParagraphs(request: StagePromptRequest): readonly string[] {
       if (version >= 16) lines.push(...PROSE_CRAFT_V16, ...BODY_LENGTH_V16)
       return lines
     }
-    case 'continuity':
-      return (request.promptVersion ?? 1) >= 15 && request.plantLedger !== false ? [CONTINUITY_MOTIVE, CONTINUITY_PLANTS] : [CONTINUITY_MOTIVE]
+    case 'continuity': {
+      const version = request.promptVersion ?? 1
+      const lines = version >= 15 && request.plantLedger !== false ? [CONTINUITY_MOTIVE, CONTINUITY_PLANTS] : [CONTINUITY_MOTIVE]
+      if (version >= 26) lines.push(CONTINUITY_V26)
+      return lines
+    }
     // Polish carries its whole craft brief in stageInstructions.polish; no version-6 sentence applies to it.
     case 'polish':
     case 'continuity-snapshot':
@@ -909,8 +989,9 @@ function reviewInstructions(request: StagePromptRequest): readonly string[] {
 function stageLines(request: StagePromptRequest): readonly string[] {
   if (request.kind === 'settings') return settingsInstructions(request.settingsDimensionKind)
   if (request.kind === 'review') return reviewInstructions(request)
-  const lines = stageInstructions[request.kind]
   const version = request.promptVersion ?? 1
+  if (request.kind === 'polish' && version >= 26) return POLISH_V26
+  const lines = stageInstructions[request.kind]
   if (request.kind === 'chapter-outline' && version >= 7) return lines.map(line => line === CHAPTER_PACING ? CHAPTER_PACING_V7 : line)
   return lines
 }

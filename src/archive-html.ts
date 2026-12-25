@@ -641,10 +641,12 @@ function diagnosticsPanel(diagnostics: NovelDiagnosticsReport): string {
   const readability = diagnostics.readability
   const metrics: readonly { readonly label: string; readonly value: string; readonly hint: string }[] = [
     { label: '短段比例', value: percentText(readability.shortParagraphRatio), hint: '≤120 字短段 · 建议 ≥60%' },
-    { label: '对话占比', value: percentText(readability.dialogueRatio), hint: '引号内汉字 · 建议 ≥15%' },
+    { label: '对话占比', value: percentText(readability.dialogueRatio), hint: '引号内汉字 · 建议 15–35%' },
+    { label: '非视觉感官', value: percentText(readability.nonVisualSensoryRate), hint: '含气味/声/触/体感章占比' },
+    { label: '内心停顿', value: percentText(readability.interiorityChapterRate), hint: '含情绪心理纵深章占比' },
     { label: '章末钩子率', value: percentText(readability.chapterEndHookRate), hint: '章末 ≥60 分占比' },
     { label: '平均段长', value: `${readability.averageParagraphHan} 字`, hint: '移动端建议 ≤120 字' },
-    { label: '最长段', value: `${readability.longestParagraphHan} 字`, hint: '超过 220 字需拆分' },
+    { label: '最长段', value: `${readability.longestParagraphHan} 字`, hint: '纯说教 >220 字建议拆分' },
     { label: '字数一致性', value: percentText(readability.chapterWordConsistency), hint: '1.00 为完全一致' },
   ]
   const rows = diagnostics.chapters.map(chapter => `<tr>
@@ -652,6 +654,8 @@ function diagnosticsPanel(diagnostics: NovelDiagnosticsReport): string {
   <td class="num">${chapter.hanChars}</td>
   <td class="num">${percentText(chapter.shortParagraphRatio)}</td>
   <td class="num">${percentText(chapter.dialogueRatio)}</td>
+  <td class="num">${chapter.nonVisualSensoryHits}</td>
+  <td class="num">${chapter.interiorityBlocks}</td>
   <td class="num"><span class="dx-dot dx-${diagnosticGradeClass(chapter.endHookGrade)}"></span>${chapter.endHookScore}</td>
 </tr>`).join('')
   const suggestions = diagnostics.suggestions.map(item => `<li>${escapeHtml(item)}</li>`).join('')
@@ -675,7 +679,7 @@ function diagnosticsPanel(diagnostics: NovelDiagnosticsReport): string {
     <ol class="dx-list">${suggestions}</ol>
   </div>
   <details class="dx-details"><summary>查看逐章体检（${diagnostics.chapterCount} 章 · ${diagnostics.hanChars} 字）</summary>
-    <div class="dx-scroll"><table class="dx-table"><thead><tr><th>章节</th><th>字数</th><th>短段</th><th>对话</th><th>章末钩子</th></tr></thead><tbody>${rows}</tbody></table></div>
+    <div class="dx-scroll"><table class="dx-table"><thead><tr><th>章节</th><th>字数</th><th>短段</th><th>对话</th><th>非视觉感官</th><th>内心块</th><th>章末钩子</th></tr></thead><tbody>${rows}</tbody></table></div>
   </details>
 </aside>`
 }
@@ -993,7 +997,7 @@ details.sec{margin-top:10px}details>summary{cursor:pointer;list-style:none;displ
 details>summary::before{content:"";width:7px;height:7px;border-right:2px solid var(--ink-3);border-bottom:2px solid var(--ink-3);transform:rotate(-45deg);flex:none}details[open]>summary::before{transform:rotate(45deg)}
 .chtabs{display:flex;gap:4px;border-bottom:1px solid var(--line);overflow:auto}.chtab{border:0;background:transparent;padding:10px 14px;color:var(--ink-2);cursor:pointer;border-bottom:3px solid transparent}.chtab[aria-selected="true"]{color:var(--accent-ink);border-bottom-color:var(--accent);font-weight:700}
 .chart{width:100%;height:auto}.chart .band{fill:var(--accent-soft)}.chart .bar{fill:var(--accent)}.chart .target{stroke:var(--metal);stroke-width:2;stroke-dasharray:4 3}.chart .axis{stroke:var(--line)}.chart .tick,.chart .lab{font-size:11px;fill:var(--ink-3)}.chart .big{font-size:13px;font-weight:700;fill:var(--ink)}
-.dx{padding:20px 22px}
+.dx{padding:20px 22px;scroll-margin-top:calc(var(--toolbar-h,58px) + 16px)}
 .dx-head{display:flex;flex-wrap:wrap;gap:14px;align-items:flex-start;justify-content:space-between}
 .dx-head-copy{min-width:0;flex:1 1 320px}
 .dx-chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;letter-spacing:.06em;padding:2px 9px;border-radius:999px;background:var(--accent-soft);color:var(--accent-ink);border:1px solid color-mix(in srgb,var(--accent) 26%,transparent);font-family:ui-sans-serif,system-ui,-apple-system,"PingFang SC",sans-serif}
@@ -1022,7 +1026,7 @@ details>summary::before{content:"";width:7px;height:7px;border-right:2px solid v
 .dx-meter span{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,var(--accent),var(--metal))}
 .dx-dim-score{display:flex;align-items:baseline;gap:3px}.dx-dim-score b{font-size:18px;line-height:1}.dx-dim-score span{font-size:10.5px;color:var(--ink-3)}
 .dx-dim p{font-size:11.5px;line-height:1.6;color:var(--ink-2)}
-.dx-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px;margin-top:14px}
+.dx-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:14px}
 .dx-metric{display:flex;flex-direction:column;gap:1px;padding:9px 11px;border-radius:10px;background:color-mix(in srgb,var(--surface-2) 66%,transparent);border:1px solid color-mix(in srgb,var(--line) 74%,transparent)}
 .dx-metric span{font-size:11px;color:var(--ink-3)}.dx-metric b{font-size:17px;line-height:1.3}.dx-metric small{font-size:10px;line-height:1.4;color:var(--ink-3)}
 .dx-suggest{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}

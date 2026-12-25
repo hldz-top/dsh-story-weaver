@@ -66,6 +66,12 @@ export const V20_CHAPTER_OUTLINE_PATCH_RULE = `${V19_CHAPTER_OUTLINE_PATCH_RULE}
  * the version-19/20 bytes.
  */
 export const V23_CHAPTER_OUTLINE_PATCH_RULE = `${V20_CHAPTER_OUTLINE_PATCH_RULE} 这只章纲还要求每场填写 payoff：可用 op "set" 补齐或强化 scenes[i].payoff（如 path 写 scenes[0].payoff），一句话写清本场核心看点、爽点或喜剧包袱的落地方式，以及对手或围观者的具象破防、变脸或行动反应，约 15–60 字，只写结构、不写整句台词原话。补强 payoff 时严禁把场景改回主角独角戏、纯开会客套扯皮或纯算小账走过场，必须保留正面交锋或当众反差兑现。`
+/**
+ * Version 26 chapter-outline patch. Keeps every version-23 repair rule and allows filling or tightening the optional
+ * `scenes[i].atmosphere` (20–40 chars) and `scenes[i].innerBeat` (15–40 chars) planning anchors with `op: "set"`.
+ * Versions 1–25 keep their exact bytes.
+ */
+export const V26_CHAPTER_OUTLINE_PATCH_RULE = `${V23_CHAPTER_OUTLINE_PATCH_RULE} v26 章纲还允许用 op "set" 补齐或精炼 scenes[i].atmosphere（约 20–40 字，地点 + 1–2 个感官/物件锚点，供正文做简约空间白描）与 scenes[i].innerBeat（约 15–40 字，一句话点明主角本场内心拐点），它们是合法的规划锚点而非注水，不计入 action 240 字上限。`
 /** Requirement that marks a repair prompt whose reply must be a patch, not a complete outline. */
 export const OUTLINE_PATCH_REQUIREMENT = 'Return an outline patch of only the fields or paragraphs that change. Do not return the complete outline.'
 const PATCH_REQUIREMENTS = [OUTLINE_PATCH_REQUIREMENT]
@@ -104,7 +110,9 @@ export function buildOutlineRepairPrompt(request: {
   // same version-19 rule, so an in-place patch can fill a missing pressure, turn, valueShift or cliffhanger. Version 23
   // adds the per-scene payoff path on top of the version-20 rule. Every other case keeps the version-7 instructions
   // verbatim.
-  const instructions = request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 23
+  const instructions = request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 26
+    ? [...PATCH_INSTRUCTIONS, V26_CHAPTER_OUTLINE_PATCH_RULE]
+    : request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 23
     ? [...PATCH_INSTRUCTIONS, V23_CHAPTER_OUTLINE_PATCH_RULE]
     : request.kind === 'chapter-outline' && (request.promptVersion ?? 1) >= 20
       ? [...PATCH_INSTRUCTIONS, V20_CHAPTER_OUTLINE_PATCH_RULE]

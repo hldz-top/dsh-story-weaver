@@ -1,6 +1,6 @@
 /** Deterministic continuity snapshot copied from admitted continuity. The runner does not call a model for this. */
 import {
-  MAX_SNAPSHOT_CHARACTERS, MAX_SNAPSHOT_NAME_CHARS, MAX_SNAPSHOT_NOTE_CHARS, MAX_SNAPSHOT_NOTES,
+  MAX_SNAPSHOT_ANCHOR_CHARS, MAX_SNAPSHOT_ANCHORS, MAX_SNAPSHOT_CHARACTERS, MAX_SNAPSHOT_NAME_CHARS, MAX_SNAPSHOT_NOTE_CHARS, MAX_SNAPSHOT_NOTES,
   type ContinuitySnapshotOutput, type StageInputRef,
 } from './stage-output.ts'
 
@@ -12,10 +12,16 @@ export interface ContinuitySnapshotProjection {
     readonly characters: readonly { readonly name: string; readonly state: string }[]
     readonly obligations: readonly { readonly status: 'open' | 'fulfilled'; readonly explanation: string }[]
     readonly timeline: readonly { readonly event: string }[]
+    readonly placeAnchors?: readonly { readonly place: string; readonly sensory: string }[] | undefined
+    readonly characterDetails?: readonly { readonly name: string; readonly detail: string }[] | undefined
   }
   /** Assembled chapter prose. A carried note of at least eight code points that occurs here is recovered. */
   readonly bodyText: string
-  readonly earlier: readonly { readonly unrecoveredForeshadowing: readonly { readonly note: string }[] }[]
+  readonly earlier: readonly {
+    readonly unrecoveredForeshadowing: readonly { readonly note: string }[]
+    readonly placeAnchors?: readonly { readonly place: string; readonly sensory: string }[] | undefined
+    readonly characterDetails?: readonly { readonly name: string; readonly detail: string }[] | undefined
+  }[]
 }
 
 /**
@@ -64,10 +70,54 @@ export function projectContinuitySnapshot(input: ContinuitySnapshotProjection): 
   if (bridgeSource.length === 0) bridgeSource = events
   if (bridgeSource.length === 0) bridgeSource = notes([input.bodyText])
   for (const note of bridgeSource) pushUnique(bridges, note)
+  const placeAnchors = mergeNamedNotes(
+    input.earlier.flatMap(snapshot => (snapshot.placeAnchors ?? []).map(item => ({ key: item.place, value: item.sensory }))),
+    (input.continuity.placeAnchors ?? []).map(item => ({ key: item.place, value: item.sensory })),
+  ).map(item => ({ place: item.key, sensory: item.value }))
+  const characterDetails = mergeNamedNotes(
+    input.earlier.flatMap(snapshot => (snapshot.characterDetails ?? []).map(item => ({ key: item.name, value: item.detail }))),
+    (input.continuity.characterDetails ?? []).map(item => ({ key: item.name, value: item.detail })),
+  ).map(item => ({ name: item.key, detail: item.value }))
   return {
     version: 1, inputRefs: [...input.inputRefs], chapterNumber: input.chapterNumber, characterStatus,
     unrecoveredForeshadowing: unrecovered.map(note => ({ note })), usedPlotBridges: bridges.map(note => ({ note })),
+    ...(placeAnchors.length === 0 ? {} : { placeAnchors }),
+    ...(characterDetails.length === 0 ? {} : { characterDetails }),
   }
+}
+
+/**
+ * Merge carried cross-chapter anchors with newly extracted entries from the current chapter.
+ * Same-key entries combine non-duplicate clauses up to {@link MAX_SNAPSHOT_ANCHOR_CHARS}; when more than
+ * {@link MAX_SNAPSHOT_ANCHORS} keys exist, the most recently touched entries win so long books stay bounded.
+ */
+function mergeNamedNotes(
+  earlier: readonly { readonly key: string; readonly value: string }[],
+  current: readonly { readonly key: string; readonly value: string }[],
+): { readonly key: string; readonly value: string }[] {
+  const byKey = new Map<string, string>()
+  const add = (rawKey: string, rawValue: string): void => {
+    const key = clip(rawKey.trim(), MAX_SNAPSHOT_NAME_CHARS)
+    const value = clip(rawValue.trim(), MAX_SNAPSHOT_ANCHOR_CHARS)
+    if (key === null || value === null) return
+    const existing = byKey.get(key)
+    let merged = value
+    if (existing !== undefined) {
+      if (existing.includes(value)) merged = existing
+      else if (value.includes(existing)) merged = value
+      else {
+        const joined = `${existing}；${value}`
+        merged = [...joined].length <= MAX_SNAPSHOT_ANCHOR_CHARS ? joined : value
+      }
+      // Move updated key to the end so recent chapters stay inside the cap.
+      byKey.delete(key)
+    }
+    byKey.set(key, merged)
+  }
+  for (const item of earlier) add(item.key, item.value)
+  for (const item of current) add(item.key, item.value)
+  const entries = [...byKey.entries()].slice(-MAX_SNAPSHOT_ANCHORS)
+  return entries.map(([key, value]) => ({ key, value }))
 }
 
 function notes(values: readonly string[]): string[] {

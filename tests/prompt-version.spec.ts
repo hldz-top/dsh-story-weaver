@@ -115,7 +115,7 @@ describe('version 3 AI-tone review', () => {
 
 describe('version 2 guardrails', () => {
   it('is followed by version 25 for new runs', () => {
-    expect(CURRENT_PROMPT_VERSION).toBe(25)
+    expect(CURRENT_PROMPT_VERSION).toBe(26)
     const replayKinds = [...kinds, 'continuity-snapshot'] as const
     for (const kind of replayKinds) {
       expect(buildStagePrompt({ ...base, kind, promptVersion: 11 }), kind).toBe(buildStagePrompt({ ...base, kind, promptVersion: 10 }))
@@ -273,7 +273,7 @@ describe('runs keep their prompt version', () => {
     const fixture = await useWritingFixture({ maxReadChars: 8192, onChildRequest: record.onChildRequest })
     const outcome = await fixture.run(exec => fixture.runner.start(exec, { ...fixture.input, chapterCount: 1, throughChapter: 1 }))
     if (outcome.status === 'rejected') throw outcome.reason
-    expect(outcome.value).toMatchObject({ status: 'completed', promptVersion: 25, executionLimits: { aiToneBlocking: true, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
+    expect(outcome.value).toMatchObject({ status: 'completed', promptVersion: 26, executionLimits: { aiToneBlocking: true, metricsBlocking: false, aiToneRepairFloor: 'heavy' } })
     expect(record.seen.find(item => item.stage.kind === 'settings')?.prompt).toContain('Do not expand this classification into motives')
     expect(record.seen.find(item => item.stage.kind === 'book-outline')?.prompt).toContain('starting want, the pressure that changes it')
     expect(record.seen.find(item => item.stage.kind === 'chapter-outline')?.prompt).toContain('who chooses, what they want in that moment')

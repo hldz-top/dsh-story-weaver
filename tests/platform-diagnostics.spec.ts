@@ -239,6 +239,8 @@ describe('offline archive integration', () => {
     expect(html).toContain('章末悬念')
     expect(html).toContain('短段比例')
     expect(html).toContain('对话占比')
+    expect(html).toContain('非视觉感官')
+    expect(html).toContain('内心停顿')
     expect(html).toContain('章末钩子率')
     expect(html).toContain('优化建议')
     expect(html).toContain('查看逐章体检')
@@ -262,5 +264,40 @@ describe('offline archive integration', () => {
     const html = renderNovelArchiveHtml(model)
     expect(html).not.toContain('</script><b>夜航</b>')
     expect(html).toContain('&lt;/script&gt;&lt;b&gt;夜航&lt;/b&gt;')
+  })
+
+  it('gives bidirectional advice for dialogue-heavy scripts and exempts sensory/interior paragraphs from dense exposition', () => {
+    const scriptChapter = {
+      chapterNumber: 1,
+      title: '纯对白',
+      paragraphs: [
+        '“你今天必须签字。”赖长顺说。',
+        '“我不签。”周砚回答。',
+        '“不签我就把你举报到管理处，明天让你清场走人。”赖长顺冷笑。',
+        '“你凭什么压我九块钱一斤，行价明明是三十一！”周砚反问。',
+        '“凭我在这条街干了十年，凭你现在账上连两千块都拿不出来。”赖长顺说。',
+        '“好，那咱们三天后走着瞧，你看我凑不凑得齐这三万块？”周砚问。',
+      ],
+    }
+    const scriptReport = diagnoseNovelPacing([scriptChapter])
+    expect(scriptReport.readability.dialogueRatio).toBeGreaterThan(0.35)
+    expect(scriptReport.suggestions.some(item => item.includes('偏像对白剧本'))).toBe(true)
+    expect(chapterPacingAdvisory(scriptChapter).some(item => item.includes('高于 35%'))).toBe(true)
+
+    const texturedLongParagraph =
+      '九点不到，太阳翻过对面招牌把彩钢瓦晒得噼啪轻响，空气里拧着铜锈发酸、机油发腻和受潮纸壳闷出来的馊气。' +
+      '周砚手心全是汗，指尖碰到那张薄纸时把边角洇得发软，胃里空得直抽，腰眼一阵阵发酸。' +
+      '这才是最憋屈的地方，要是对方血口喷人他还能跳起来骂娘，偏偏四条里条条都是实话，偏偏挑在他刚被搬空家底的时候贴到头上。' +
+      '他忽然想起被裁那天，人事把协议推到面前客客气气说大家都体面，电梯一层层往下停却没一个熟人跟他说话，如今他剩下的也就这点体面了。'
+    const texturedReport = diagnoseNovelPacing([{
+      chapterNumber: 1,
+      paragraphs: [
+        texturedLongParagraph,
+        '“周老板，二十二一斤，卖不卖？”赖长顺敲着回执问。',
+      ],
+    }])
+    expect(texturedReport.chapters[0]?.denseExpositionParagraphs).toBe(0)
+    expect(texturedReport.chapters[0]?.nonVisualSensoryHits).toBeGreaterThanOrEqual(4)
+    expect(texturedReport.chapters[0]?.interiorityBlocks).toBeGreaterThanOrEqual(1)
   })
 })
