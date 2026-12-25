@@ -1,6 +1,6 @@
 {
   "name": "dsh-story-weaver",
-  "version": "0.9.3",
+  "version": "1.0.0",
   "description": "Independent novel-writing tools, versioned artifacts and review workflows for DSH.",
   "icon": "./assets/icon-256.png",
   "license": "MIT",

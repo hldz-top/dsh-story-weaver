@@ -13,7 +13,7 @@ kind: "package-bundle"
 
 ![Story Weaver — 长篇小说创作引擎](assets/screenshots/01-banner.png)
 
-`dsh-story-weaver` 是运行在 DeepSeek Harness 中的独立长篇小说创作插件，覆盖从题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@0.9.3` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
+`dsh-story-weaver` 是运行在 DeepSeek Harness 中的独立长篇小说创作插件，覆盖从开书头脑风暴、题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@1.0.0` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
 
 ## 界面预览
 
@@ -37,15 +37,16 @@ kind: "package-bundle"
 
 ## 一键安装
 
-### DSH Desktop / Web 一键命令
+### DSH Desktop（推荐应用内安装）
 
-DSH Desktop：
+> DSH `0.3.0-rc.2` 起，`desktop` profile 由 Electron 桌面应用独占管理，CLI 不再支持 `dsh plugin --profile desktop ...` 命令。
 
-```sh
-dsh plugin --profile desktop add dsh-story-weaver
-```
+在 DSH Desktop 中任选其一即可完成安装：
 
-DSH Web：
+- 在对话框中直接发送「安装插件 `dsh-story-weaver`」，由宿主完成安装；
+- 打开「设置 → 插件管理」，搜索 `dsh-story-weaver` 后点击安装。
+
+### DSH Web 一键命令
 
 ```sh
 dsh plugin --profile web add dsh-story-weaver
@@ -54,7 +55,6 @@ dsh plugin --profile web add dsh-story-weaver
 国内 npm 镜像同步存在延迟，如果命令提示找不到 `dsh-story-weaver` 或找不到最新版本，在命令末尾追加 `--registry=https://registry.npmjs.org`，直接走官方源安装：
 
 ```sh
-dsh plugin --profile desktop add dsh-story-weaver --registry=https://registry.npmjs.org
 dsh plugin --profile web add dsh-story-weaver --registry=https://registry.npmjs.org
 ```
 
@@ -70,35 +70,19 @@ npm install dsh-story-weaver
 pnpm add dsh-story-weaver
 ```
 
-### 图形化安装
-
-不习惯用终端也没关系，两种等价方式任选其一：
-
-- 在 DSH 对话框中直接输入「安装插件 `dsh-story-weaver`」，由宿主完成安装；
-- 打开「设置 → 插件管理」，搜索 `dsh-story-weaver` 后点击安装。
-
 ### 升级与卸载
 
-升级到最新版本：
+- **DSH Desktop**：在「设置 → 插件管理」中直接点击更新或移除，或在对话框发送「升级插件 `dsh-story-weaver`」。
+- **DSH Web / npm / pnpm**：
 
 ```sh
-# DSH 插件
-dsh plugin --profile desktop update dsh-story-weaver
+# DSH Web 插件升级 / 卸载
 dsh plugin --profile web update dsh-story-weaver
-
-# npm / pnpm 依赖
-npm update dsh-story-weaver
-pnpm update dsh-story-weaver
-```
-
-卸载（仅移除插件本身）：
-
-```sh
-# DSH 插件
-dsh plugin --profile desktop remove dsh-story-weaver
 dsh plugin --profile web remove dsh-story-weaver
 
-# npm / pnpm 依赖
+# npm / pnpm 依赖升级 / 卸载
+npm update dsh-story-weaver
+pnpm update dsh-story-weaver
 npm uninstall dsh-story-weaver
 pnpm remove dsh-story-weaver
 ```
@@ -112,7 +96,7 @@ pnpm remove dsh-story-weaver
 - **高密度戏剧张力与看点驱动的大纲与正文**：基于生效设定规划全书脉络与分章细纲，要求开篇即撞冲突、每场明确设计核心看点/爽点/喜剧包袱与对手或围观者的具象破防反应，并在总编级评审中拦截纯开会、独角戏与无看点水章，打破冷冰冰的“文艺哑剧”；全书大纲首屏以自然大白话讲清「故事简介」与「分章剧情梗概」（无结构黑话）。开书前先做头脑风暴确认；默认在设定与人物、全书大纲与章纲三处逐级暂停，确认或提出修订后再继续，确认卡点也可在设置页调整；过审正文还可经独立「正文润色」环节精修对白、节奏与口语表达，宿主零额外消耗复核场景顺序、字数浮动与人物完整度，异常时自动回退保留已过审初稿不丢稿。每一章都经过正文质量评审与前后剧情连贯性校验，字数偏差、设定矛盾与剧情断层会被自动修复。已采纳正文的修补默认只返回补丁，补丁套用失败会带着错误重试一次，仍然失败则保留已采纳正文，不静默回退。
 - **局部修订与断点续跑**：可以只修订某一项设定、全书大纲或章节细纲，并按需重建受影响的下游内容；所有阶段产物与运行状态都持久化在本地存储，中断后可从断点继续，不会重发结果未知的模型请求。
 - **深度去 AI 味审校**：检测翻案腔、套话、名词化总结与高频结构病，按密度分为 hint / notice / heavy 三级；文风问题带可选 `poison` 标记（`false-target`、`synonym`、`forced`、`none`），只有达到门槛的真实问题才会进入额外修补，干净正文不会被硬性退回。硬性阻断只针对义务缺失、设定或人设矛盾、跨章连续性冲突与宿主字数验收。
-- **互动 HTML 阅读档案**：一键生成默认「鲸蓝深潜」配色的离线互动阅读档案，内置 DeepSeek 蓝鲸动态视觉、多源人物关系网，以及设定、大纲、正文、伏笔的分类浏览；另有零 Token 的「创作体检与节奏诊断」面板，用黄金三章四维与移动端可读性诊断提前照出节奏问题，窄屏自适应布局让手机阅读同样顺手；子智能体执行时显示中文步骤标签，长任务进度一眼可读。
+- **互动 HTML 阅读档案**：一键生成默认「鲸蓝深潜」配色的离线互动阅读档案，内置 DeepSeek 蓝鲸动态视觉、市场卖点卡（含一句话钩子、故事基因标签与三选一黄金开篇方案）、多源人物关系网，以及设定、大纲、正文、伏笔的分类浏览；另有零 Token 的「创作体检与节奏诊断」面板，用黄金三章四维与移动端可读性诊断提前照出节奏问题，窄屏自适应布局让手机阅读同样顺手；子智能体执行时显示中文步骤标签，长任务进度一眼可读。
 
 ## 推荐模型搭配
 
@@ -140,7 +124,7 @@ pnpm remove dsh-story-weaver
 
 完整的安装、升级与卸载命令见上方「一键安装」。三条常用排查思路：
 
-- 安装后设置页未出现：确认当前 profile 与安装时使用的 `--profile` 一致（`desktop` 或 `web`）；
+- 安装后设置页未出现：DSH Desktop 请确认是在应用内插件管理完成安装；DSH Web 请确认命令使用了 `--profile web`；
 - 提示找不到版本：确认包名拼写为 `dsh-story-weaver`，且 npm registry 指向公共仓库；
 - 安装后功能异常：先升级到最新版本并重启 DSH，再重试。
 
