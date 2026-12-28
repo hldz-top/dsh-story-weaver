@@ -13,7 +13,12 @@ kind: "package-bundle"
 
 ![Story Weaver — 长篇小说创作引擎](assets/screenshots/01-banner.png)
 
-`dsh-story-weaver` 是运行在 DeepSeek Harness 中的独立长篇小说创作插件，覆盖从开书头脑风暴、题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@1.1.0` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
+`dsh-story-weaver` 是运行在 DeepSeek Harness 中的独立长篇小说创作插件，覆盖从开书头脑风暴、题材调研、多维设定、全书大纲、章节细纲到正文创作、连贯性校验与去 AI 味审校的完整流程。全部阶段产物与运行状态持久化保存在本地，随时可以停、随时可以续。插件以 `dsh-story-weaver@1.1.1` 发布在 npm 公共仓库，DSH Desktop 与 DSH Web 均可一键安装。
+
+## v1.1.1 更新亮点
+
+- **原生兼容 DSH 0.4+（`0.4.0-rc.1` 起）**：升级 `engines.dsh`、全部 `@deepseek-ai/dsh-*` peerDependencies 及运行时宿主版本契约至 `>=0.4.0-rc.1 <0.5.0-0`（DSH `0.3.x` 用户请停留在 `1.1.0`）。
+- **适配 DSH 0.4 系统提示词与子代理机制**：工作流引导段位切换至 `TOOLS_SDK`；写作子代理改由插件在子作用域内自挂载 `structured_output` 工具与终止守卫，兼容 DSH 0.4 移除宿主 `outputSchema` 后的子代理执行流程。
 
 ## v1.1.0 更新亮点
 
@@ -139,7 +144,7 @@ pnpm remove dsh-story-weaver
 运行环境要求：
 
 - Node.js `^22.19.0 || >=24`；
-- DSH `>=0.3.0-rc.2 <0.4.0-0`（整个 `0.3.x` 系列均可加载，`0.4.0` 及以上需要新的插件版本）；
+- DSH `>=0.4.0-rc.1 <0.5.0-0`（整个 `0.4.x` 系列均可加载，`0.3.x` 请使用 `1.1.0`）；
 - 包管理器推荐 pnpm `11.7.0`。
 
 完整的安装、升级与卸载命令见上方「一键安装」。三条常用排查思路：
