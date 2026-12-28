@@ -11,8 +11,8 @@ import type { ToolGuidance } from '@deepseek-ai/dsh-tools'
 
 export const STORY_WORKFLOW_GUIDANCE: ToolGuidance = {
   section: 'story:workflow',
-  // Named placement beside other workflow instructions. The section name is independent of the host workflow tool.
-  order: 'TOOL_WORKFLOW',
+  // Named placement for plugin workflow instructions in DSH 0.4+ (TOOL_WORKFLOW was removed in 0.4.0-rc.1).
+  order: 'TOOLS_SDK',
   retirement: '故事工作流引导已卸下。开书前的头脑风暴、节奏预设和逐级确认卡点不再由本段约束。',
   text: [
     '开书与续写按下面的闭环走，不要跳步。',

@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { expect, it } from 'vitest'
 
-const DSH_RANGE = '>=0.3.0-rc.2 <0.4.0-0'
+const DSH_RANGE = '>=0.4.0-rc.1 <0.5.0-0'
 const REPOSITORY = 'https://github.com/hldz-top/dsh-story-weaver'
 
 interface Manifest {
@@ -36,11 +36,11 @@ it('keeps 1.1.0 on the public npm registry with the real GitHub links and engine
 
 it('declares the host brand as one optional peer, never as a pinned dependency', async () => {
   const pkg = await manifest()
-  expect(pkg.dependencies).toEqual({ '@deepseek-ai/schemastery': '^3.20.0', zod: '^4.6.6' })
-  expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('^4.2.0')
+  expect(pkg.dependencies).toEqual({ '@deepseek-ai/schemastery': '^3.21.0', zod: '^4.6.6' })
+  expect(pkg.peerDependencies['@deepseek-ai/cordis']).toBe('^4.3.0')
   expect(pkg.peerDependencies['@deepseek-ai/dsh-brand']).toBe(DSH_RANGE)
   expect(pkg.peerDependenciesMeta['@deepseek-ai/dsh-brand']).toEqual({ optional: true })
-  expect(pkg.devDependencies['@deepseek-ai/dsh-brand']).toBe('0.3.0-rc.2')
+  expect(pkg.devDependencies['@deepseek-ai/dsh-brand']).toBe('0.4.0-rc.1')
   for (const [name, range] of Object.entries(pkg.peerDependencies)) {
     if (name.startsWith('@deepseek-ai/dsh-')) expect(range, name).toBe(DSH_RANGE)
     expect(pkg.peerDependenciesMeta[name]?.optional, name).toBe(true)

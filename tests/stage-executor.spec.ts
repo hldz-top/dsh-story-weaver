@@ -239,7 +239,7 @@ it('rejects a published run without its local Agent and still disposes the nativ
   expect(fixture.ctx.agents.list()).toEqual([fixture.parent])
 })
 
-it.each(['outputSchema', 'depthLimit'] as const)('rejects providers without %s before starting native work', async capability => {
+it.each(['depthLimit'] as const)('rejects providers without %s before starting native work', async capability => {
   const fixture = await useStageFixture(() => call('structured_output', { prose: 'Must not run.' }))
   const native = fixture.ctx.subagents.getProvider('stage-spawn')
   if (native === undefined) throw new Error('Missing native fixture provider')

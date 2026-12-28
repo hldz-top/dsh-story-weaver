@@ -2,7 +2,8 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import { assertObjectJsonSchema, type ToolExecution } from '@deepseek-ai/dsh-tools'
+import { assertObjectJsonSchema, ToolArgsError, validateJsonSchemaValue, type ObjectJsonSchema, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import type {} from '@deepseek-ai/dsh-system-prompt'
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import type {} from '@deepseek-ai/dsh-subagent'
 import type { LlmFailure, ReasoningEffortId, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -42,8 +43,80 @@ export interface StageResult {
 // The DSH 0.2.0-rc.2 DeepSeek adapter's LlmError code for a completed model call whose output could not be
 // decoded (invalid structured_output JSON, invalid SSE JSON, a stream protocol violation, or bad tool arguments).
 const MALFORMED_RESPONSE_CODE = 'MALFORMED_RESPONSE'
-// The in-process driver registers the child's structured capture tool under this name in the child's own scope.
+// Plugin-mounted structured capture tool registered in each writing child's own scope (DSH 0.4 removed host outputSchema).
 const STRUCTURED_OUTPUT_TOOL = 'structured_output'
+const STRUCTURED_OUTPUT_INSTRUCTION = `When you have your final answer, you MUST report it by calling the \`${STRUCTURED_OUTPUT_TOOL}\` tool with arguments matching its parameter schema exactly. Do not finish with a plain text answer: only the tool call counts as your result.`
+
+interface StructuredCaptureHandle {
+  readonly captured: () => { readonly value: unknown } | undefined
+}
+
+/**
+ * Mount the child-scoped `structured_output` tool, instruction, terminal guard and authoritative `tools/result`
+ * capture on one local writing child. Disposal of the child's Cordis scope removes every registration cleanly.
+ */
+function attachStructuredCapture(childCtx: Context, schema: ObjectJsonSchema): StructuredCaptureHandle {
+  const staged = new Map<Readonly<ToolExecution>, { readonly value: unknown }>()
+  let pending: { readonly parent: ToolExecutionToken; readonly value: unknown } | undefined
+  let captured: { readonly value: unknown } | undefined
+  childCtx.tools.register({
+    name: STRUCTURED_OUTPUT_TOOL,
+    description: "Report your final structured result. Call this exactly once, when your answer is complete; the arguments must match this tool's parameter schema exactly.",
+    parameters: { ...schema },
+    host: 'independent',
+    output: {
+      schema: {
+        type: 'object',
+        properties: { recorded: { type: 'boolean', const: true } },
+        required: ['recorded'],
+        additionalProperties: false,
+      },
+      render: () => [{ type: 'text', text: 'Structured output recorded.' }],
+    },
+    execute(args, toolExec) {
+      const violations = validateJsonSchemaValue(schema, args)
+      if (violations.length > 0) throw new ToolArgsError(violations)
+      staged.set(toolExec, { value: args })
+      toolExec.concludeTurn()
+      return Promise.resolve({ recorded: true as const })
+    },
+  })
+  const systemPrompt = (childCtx as { get(name: string): unknown }).get('systemPrompt') as
+    | { section(spec: { readonly name: string; readonly order: number; readonly text: string }): () => void; getSectionOrder(name: 'DEPLOYMENT_PERSONA_SUFFIX'): number }
+    | undefined
+  if (systemPrompt !== undefined) {
+    systemPrompt.section({
+      name: `tool:${STRUCTURED_OUTPUT_TOOL}`,
+      order: systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX') - 1,
+      text: STRUCTURED_OUTPUT_INSTRUCTION,
+    })
+  }
+  childCtx.tools.guard(toolExec => (
+    captured === undefined && pending === undefined
+      ? undefined
+      : `structured output already recorded: the run is complete, so \`${toolExec.name}\` is not executed`
+  ))
+  childCtx.on('tools/result', (toolExec, result) => {
+    if (toolExec.name === STRUCTURED_OUTPUT_TOOL) {
+      const entry = staged.get(toolExec)
+      if (entry === undefined) return
+      staged.delete(toolExec)
+      if (result.isError) return
+      if (toolExec.parent === undefined) {
+        if (captured === undefined) captured = { value: entry.value }
+      } else if (captured === undefined && pending === undefined) {
+        pending = { parent: toolExec.parent.token, value: entry.value }
+      }
+      return
+    }
+    if (pending?.parent !== toolExec.token) return
+    const entry = pending
+    pending = undefined
+    if (result.isError) return
+    if (captured === undefined) captured = { value: entry.value }
+  })
+  return { captured: () => captured }
+}
 // ToolRuntime's reserved programmatic-calling transport. It only sub-dispatches tools that are themselves visible to the
 // caller, and each nested call passes through the same per-child execution admission below.
 const RUN_CODE_TOOL = 'run_code'
@@ -120,6 +193,7 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
   const deadline = setTimeout(() => controller.abort(new StageExecutionError('stage-timeout', 'Writing stage exceeded its execution deadline')), config.stageTimeoutMs)
   let childId: SessionId | undefined
   let childAgent: ToolExecution['agent']
+  let structuredCapture: StructuredCaptureHandle | undefined
   let requests = 0
   let unmountedCalls = 0
   // The exact tool surface a stage child may use. The host's inherited-tool restriction cannot filter registrations in
@@ -206,12 +280,13 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
     childId = agent.id
     childAgent = agent
     agent.ctx.tools.restrict({ allow: [...config.allowedTools] })
+    structuredCapture = attachStructuredCapture(agent.ctx, request.outputSchema as ObjectJsonSchema)
   }, { global: true })
   try {
     activation = await ctx.subagents.startActivation({
       provider: config.stageProvider, label, parent,
       prompt: [{ type: 'text', text: request.prompt }], signal, delivery: 'caller',
-      outputSchema: request.outputSchema, maxDepth: config.maxDelegationDepth,
+      maxDepth: config.maxDelegationDepth,
       ...(config.model === undefined && config.reasoningEffort === undefined ? {} : { agentOptions: {
         ...(config.model === undefined ? {} : { provider: config.model.provider, model: config.model.model }),
         ...(config.reasoningEffort === undefined ? {} : { reasoningEffort: brandString<ReasoningEffortId>(config.reasoningEffort) }),
@@ -242,20 +317,21 @@ export async function executeStage(ctx: Context, exec: ToolExecution, request: S
         if (result.value.stopReason === 'max-tokens' || truncated) {
           throw new StageExecutionError('stage-truncated', "Writing stage output was truncated at the model's output-token limit before a complete structured result")
         }
-        if (result.value.stopReason !== 'completed' || result.value.structured === undefined) {
+        const structured = structuredCapture?.captured()?.value
+        if (result.value.stopReason !== 'completed' || structured === undefined) {
           // A captured structured value alongside a later-step error is not a malformed response: keep it stage-incomplete/unknown rather than discarding a valid capture to retry.
-          if (result.value.stopReason === 'error' && result.value.structured === undefined && turnFailure?.code === MALFORMED_RESPONSE_CODE) {
+          if (result.value.stopReason === 'error' && structured === undefined && turnFailure?.code === MALFORMED_RESPONSE_CODE) {
             throw new StageExecutionError('stage-malformed', `Writing stage's model response could not be decoded (${MALFORMED_RESPONSE_CODE}): ${boundedProviderMessage(turnFailure.message)}`)
           }
           // The child's turn ended normally (for example with plain assistant text) without calling structured_output:
           // a completed model call with a known, unusable result rather than an uncertain outcome.
-          if (result.value.structured === undefined && turnCompleted && turnFailure === undefined
+          if (structured === undefined && turnCompleted && turnFailure === undefined
             && (result.value.stopReason === 'completed' || result.value.stopReason === 'error')) {
             throw new StageExecutionError('stage-missing-result', 'Writing stage turn ended without returning its structured result')
           }
           throw new StageExecutionError('stage-incomplete', `Writing stage ended without a complete structured result: ${result.value.stopReason}`)
         }
-        return { childSessionId: published.childId, structured: result.value.structured }
+        return { childSessionId: published.childId, structured }
       } catch (error) {
         controller.abort(error)
         throw error
